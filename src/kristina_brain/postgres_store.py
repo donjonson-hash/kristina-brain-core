@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -209,7 +210,9 @@ class AsyncPostgresStateStore:
     async def _ensure_pool(self) -> Any:
         if self._pool is None:
             try:
-                import asyncpg  # type: ignore[import-not-found, import-untyped]
+                # лениво через importlib: без статического импорта mypy-strict
+                # не требует ни ignore, ни стабов asyncpg (extra `postgres`)
+                asyncpg = importlib.import_module("asyncpg")
             except ImportError as exc:
                 raise RuntimeError(
                     "asyncpg is required for PostgreSQL mode: pip install 'kristina-brain-core[postgres]'"
