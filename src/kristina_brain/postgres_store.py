@@ -209,7 +209,7 @@ class AsyncPostgresStateStore:
     async def _ensure_pool(self) -> Any:
         if self._pool is None:
             try:
-                import asyncpg  # type: ignore[import-not-found]
+                import asyncpg  # type: ignore[import-not-found, import-untyped]
             except ImportError as exc:
                 raise RuntimeError(
                     "asyncpg is required for PostgreSQL mode: pip install 'kristina-brain-core[postgres]'"
