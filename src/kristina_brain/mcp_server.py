@@ -20,6 +20,7 @@ import sys
 from typing import Any
 
 from .appraisal import Appraisal
+from .drydock_bridge import export_shipit_bundle
 from .engine import BrainEngine
 from .homeostasis import NeurotransmitterPool, NociceptivePulse
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
@@ -225,6 +226,22 @@ MCP_TOOLS_SCHEMA = [
         },
     },
     {
+        "name": "brain_export_shipit_bundle",
+        "description": "Run SubAgentBus and export a Zero-PII Shipit Drydock SaaS bundle (4-role client_runtime_chain, conformal finding, and 3-valued Merit).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_id": {"type": "string", "default": "default"},
+                "event_id": {"type": "string"},
+                "stimulus_text": {"type": "string"},
+                "context_slot": {"type": "string", "enum": ["day", "evening", "any"], "default": "day"},
+                "rule_id": {"type": "string"},
+                "crisis_code": {"type": "string"},
+            },
+            "required": ["event_id", "stimulus_text"],
+        },
+    },
+    {
         "name": "brain_verify_bus_receipt",
         "description": "Cryptographically verify the 5-hop SHA-256 receipt of a SubAgentBus dispatch payload.",
         "inputSchema": {
@@ -258,7 +275,7 @@ class BrainMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "kristina-brain-core", "version": "1.4.2"},
+                    "serverInfo": {"name": "kristina-brain-core", "version": "1.4.4"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":
@@ -364,6 +381,18 @@ class BrainMCPServer:
                     "synaptic_entropy": round(st.priors.synaptic_entropy(), 4),
                     "priors": {k: v.to_dict() for k, v in st.priors.priors.items()},
                 }
+
+        if name == "brain_export_shipit_bundle":
+            scope_id = str(args.get("scope_id") or "default")
+            bus_res = await self.engine.dispatch_subagents(
+                scope_id=scope_id,
+                event_id=str(args["event_id"]),
+                stimulus_text=str(args.get("stimulus_text", "")),
+                context_slot=str(args.get("context_slot") or "day"),
+                rule_id=str(args["rule_id"]) if args.get("rule_id") else None,
+                crisis_code=str(args["crisis_code"]) if args.get("crisis_code") else None,
+            )
+            return export_shipit_bundle(bus_res, run_id=str(args["event_id"]))
 
         if name == "brain_verify_bus_receipt":
             payload = args.get("dispatch_payload")

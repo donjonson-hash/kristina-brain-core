@@ -303,6 +303,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
                 "brain_homeostasis_status",
                 "brain_manage_priors",
                 "brain_verify_bus_receipt",
+                "brain_export_shipit_bundle",
                     },
                 )
 
