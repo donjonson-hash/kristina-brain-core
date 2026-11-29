@@ -96,6 +96,86 @@ class NociceptivePulse:
     timestamp: float = field(default_factory=time.time)
 
 
+SOMA_SCOPE = "kristina:core"
+"""Соматический скоуп Кристины: шины энергии, сон, torpor — один на всю систему."""
+
+
+def is_person_scope(scope_id: str) -> bool:
+    """Реляционный скоуп person:{id}: priors/доверие/привычки конкретного человека."""
+    return str(scope_id).startswith("person:")
+
+
+def person_scope(person_id: Any) -> str:
+    return f"person:{person_id}"
+
+
+@dataclass
+class PersonEnergyBudget:
+    """Leaky Bucket + гистерезис на person:{id} — защита соматических шин.
+
+    Контракт Этапа A (red-team: 40-залповый спамер против добросовестного
+    собеседника — статическое окно за 3-4 хода ловило самоблокировку):
+    - burst_cap — предел залпа;
+    - refill_rate — плавное истечение V/сек: нормальный темп диалога не
+      копит штраф;
+    - throttled_until_ts — карантин при пробое залпа: вызовы person не
+      списывают ни милливольта с соматического kristina:core.
+    """
+
+    burst_cap: float = 0.18
+    refill_rate: float = 0.0025
+    quarantine_sec: float = 60.0
+    level: float = 0.0
+    updated_at: float = -1.0
+    """Сентинел -1.0 = «ещё не было ни одного хода»; t=0 — валидное время."""
+    throttled_until_ts: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "burst_cap": self.burst_cap,
+            "refill_rate": self.refill_rate,
+            "quarantine_sec": self.quarantine_sec,
+            "level": round(self.level, 6),
+            "updated_at": self.updated_at,
+            "throttled_until_ts": self.throttled_until_ts,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> PersonEnergyBudget:
+        return cls(
+            burst_cap=float(raw.get("burst_cap", 0.18)),
+            refill_rate=float(raw.get("refill_rate", 0.0025)),
+            quarantine_sec=float(raw.get("quarantine_sec", 60.0)),
+            level=max(0.0, float(raw.get("level", 0.0))),
+            updated_at=float(raw.get("updated_at", -1.0)),
+            throttled_until_ts=float(raw.get("throttled_until_ts", 0.0)),
+        )
+
+    def _refill(self, now: float) -> None:
+        if self.updated_at >= 0.0 and now > self.updated_at:
+            self.level = max(
+                0.0, self.level - self.refill_rate * (now - self.updated_at)
+            )
+        self.updated_at = now
+
+    def try_draw(self, amount: float, now: float | None = None) -> tuple[bool, str]:
+        """Списание залпа: (allowed, reason). Пробой залпа -> карантин."""
+        ts = time.time() if now is None else float(now)
+        if ts < self.throttled_until_ts:
+            return False, "QUARANTINE"
+        self._refill(ts)
+        if self.level + amount > self.burst_cap:
+            self.throttled_until_ts = ts + self.quarantine_sec
+            self.level = self.burst_cap
+            return False, "BURST_CAP"
+        self.level += amount
+        return True, "OK"
+
+    def refund(self, amount: float) -> None:
+        """Возврат неизрасходованного резерва после диспетчеризации."""
+        self.level = max(0.0, self.level - max(0.0, float(amount)))
+
+
 @dataclass(slots=True)
 class EnergyHomeostasis:
     v_vital: float = 1.00
@@ -694,6 +774,7 @@ def build_homeostasis_telemetry(
 @dataclass(slots=True)
 class ScopeHomeostasisState:
     energy: EnergyHomeostasis = field(default_factory=EnergyHomeostasis)
+    energy_budget: PersonEnergyBudget = field(default_factory=PersonEnergyBudget)
     priors: EpistemicPriorEngine = field(
         default_factory=lambda: EpistemicPriorEngine(clutter_capacity=20.0)
     )
@@ -709,6 +790,7 @@ class ScopeHomeostasisState:
     def to_dict(self) -> dict[str, Any]:
         return {
             "energy": self.energy.to_dict(),
+            "energy_budget": self.energy_budget.to_dict(),
             "priors": self.priors.to_dict(),
             "sleep_coord": self.sleep_coord.to_dict(),
             "nt_override": (
@@ -729,6 +811,11 @@ class ScopeHomeostasisState:
             energy=EnergyHomeostasis.from_dict(
                 raw.get("energy", {})
                 if isinstance(raw.get("energy"), Mapping)
+                else {}
+            ),
+            energy_budget=PersonEnergyBudget.from_dict(
+                raw.get("energy_budget", {})
+                if isinstance(raw.get("energy_budget"), Mapping)
                 else {}
             ),
             priors=EpistemicPriorEngine.from_dict(

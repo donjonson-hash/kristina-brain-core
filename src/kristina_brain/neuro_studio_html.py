@@ -77,6 +77,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
           <button type="button" id="tab-btn-drydock" class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-amber-500/40 text-amber-200 hover:border-amber-400 transition">Drydock v1.3 · Математика и SHA-256</button>
           <button type="button" id="tab-btn-tests" class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-700 text-slate-300 hover:border-slate-500 transition">Онлайн-автотесты (14)</button>
           <button type="button" id="tab-btn-matrix" class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-700 text-slate-300 hover:border-slate-500 transition">Матрица и эмоции</button>
+          <button type="button" id="tab-btn-identity" class="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-700 text-slate-300 hover:border-slate-500 transition">Identity Graph</button>
         </nav>
       </div>
     </header>
@@ -205,6 +206,43 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
     </section>
 
     <!-- VIEW 2: LIVE CLOUD AUTOMATED TESTS -->
+    <section id="view-identity" class="hidden space-y-4">
+      <div class="glass rounded-xl p-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="mono text-[11px] tracking-widest text-slate-400">IDENTITY GRAPH · PERSONS / ACCOUNTS / OPS</div>
+            <div class="text-sm text-slate-300 mt-1">Публичный режим — только обезличенные счётчики. Операторский режим — под X-API-Key, 0 символов переписок.</div>
+          </div>
+          <div class="flex items-center gap-2">
+            <input id="identity-api-key" type="password" placeholder="X-API-Key" class="mono text-xs px-2 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-200 w-44" />
+            <button type="button" id="btn-identity-refresh" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-600/80 hover:bg-sky-500 text-white transition">Обновить</button>
+          </div>
+        </div>
+        <div id="identity-status" class="mono text-xs text-amber-300 mt-2">mode: —</div>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 mt-3 text-xs">
+          <div class="rounded-lg border border-slate-700 p-2.5"><div class="text-slate-400">total_persons</div><div id="idc-total" class="mono text-lg text-sky-300">0</div></div>
+          <div class="rounded-lg border border-slate-700 p-2.5"><div class="text-slate-400">linked_accounts</div><div id="idc-linked" class="mono text-lg text-sky-300">0</div></div>
+          <div class="rounded-lg border border-slate-700 p-2.5"><div class="text-slate-400">active_24h</div><div id="idc-active" class="mono text-lg text-sky-300">0</div></div>
+          <div class="rounded-lg border border-slate-700 p-2.5"><div class="text-slate-400">ttl_compactions</div><div id="idc-ttl" class="mono text-lg text-sky-300">0</div></div>
+        </div>
+        <div id="identity-operator" class="hidden mt-3">
+          <table class="w-full text-left text-xs">
+            <thead><tr class="text-slate-400 border-b border-slate-700">
+              <th class="py-1.5">person</th><th>имя/алиас</th><th>каналы</th><th>last_active</th><th>authority_trust</th>
+            </tr></thead>
+            <tbody id="identity-persons" class="text-slate-200"></tbody>
+          </table>
+          <div class="mono text-[11px] text-slate-400 mt-3">ЖУРНАЛ /link · /forgetme (метаданные, 0 текста переписок)</div>
+          <table class="w-full text-left text-xs mt-1">
+            <thead><tr class="text-slate-400 border-b border-slate-700">
+              <th class="py-1.5">person</th><th>op</th><th>created_at</th>
+            </tr></thead>
+            <tbody id="identity-oplog" class="text-slate-200"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section id="view-tests" class="hidden space-y-4">
       <div class="glass rounded-2xl p-5 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1368,10 +1406,47 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       showToast('Атака подмены SHA-256 успешно перехвачена сервером!');
     });
 
+    async function refreshIdentityGraph() {
+      const key = document.getElementById('identity-api-key').value.trim();
+      const headers = key ? { 'X-API-Key': key } : {};
+      const st = document.getElementById('identity-status');
+      try {
+        const r = await fetch('/neuro-studio/api/identity', { headers });
+        if (r.status === 401) {
+          st.textContent = 'mode: 401 — невалидный X-API-Key (без деградации в public)';
+          st.className = 'mono text-xs text-rose-300 mt-2';
+          document.getElementById('identity-operator').classList.add('hidden');
+          return;
+        }
+        const d = await r.json();
+        document.getElementById('idc-total').textContent = d.total_persons ?? 0;
+        document.getElementById('idc-linked').textContent = d.linked_accounts_count ?? 0;
+        document.getElementById('idc-active').textContent = d.active_persons_24h ?? 0;
+        document.getElementById('idc-ttl').textContent = d.ttl_compactions_count ?? 0;
+        if (d.mode === 'operator') {
+          st.textContent = 'mode: operator (X-API-Key валиден) · 0 символов переписок';
+          st.className = 'mono text-xs text-emerald-300 mt-2';
+          document.getElementById('identity-operator').classList.remove('hidden');
+          document.getElementById('identity-persons').innerHTML = (d.persons || []).map((p) =>
+            `<tr class="border-b border-slate-800"><td class="py-1.5 mono">${p.person_id}</td><td>${p.display_name || '—'}</td><td class="mono">${(p.channels || []).join(', ') || '—'}</td><td class="mono">${p.last_active_at || '—'}</td><td class="mono">${p.authority_trust}</td></tr>`).join('') || '<tr><td colspan="5" class="py-1.5 text-slate-500">персон нет</td></tr>';
+          document.getElementById('identity-oplog').innerHTML = (d.op_log || []).map((o) =>
+            `<tr class="border-b border-slate-800"><td class="py-1.5 mono">${o.person_id}</td><td class="mono">${o.op}</td><td class="mono">${o.created_at}</td></tr>`).join('') || '<tr><td colspan="3" class="py-1.5 text-slate-500">журнал пуст</td></tr>';
+        } else {
+          st.textContent = 'mode: public · только обезличенные счётчики';
+          st.className = 'mono text-xs text-sky-300 mt-2';
+          document.getElementById('identity-operator').classList.add('hidden');
+        }
+      } catch (e) {
+        st.textContent = 'mode: ошибка запроса (см. консоль)';
+        st.className = 'mono text-xs text-rose-300 mt-2';
+      }
+    }
+    document.getElementById('btn-identity-refresh').addEventListener('click', refreshIdentityGraph);
+
     // Wire UI tabs & buttons
-    ['live', 'drydock', 'tests', 'matrix'].forEach((tab) => {
+    ['live', 'drydock', 'tests', 'matrix', 'identity'].forEach((tab) => {
       document.getElementById(`tab-btn-${tab}`).addEventListener('click', () => {
-        ['live', 'drydock', 'tests', 'matrix'].forEach((t) => {
+        ['live', 'drydock', 'tests', 'matrix', 'identity'].forEach((t) => {
           document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
           document.getElementById(`tab-btn-${t}`).classList.toggle('tab-active', t === tab);
         });
