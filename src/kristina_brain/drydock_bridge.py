@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
+
 from .subagent_bus import BusDispatchResult, ConformalRiskZone, verify_bus_receipt
 
 SHIPIT_ROLES: tuple[str, ...] = (
@@ -291,3 +293,122 @@ def export_shipit_bundle(
         **bundle_core,
         "bundle_sha256": shipit_digest(bundle_core),
     }
+
+
+
+@dataclass(frozen=True, slots=True)
+class FirewallQuotaHeaders:
+    plan: str
+    merit: str
+    quota_charged: int
+    quota_limit: int
+    quota_remaining: int
+    quota_reset: int
+    idempotency_key: str
+    replayed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FirewallRemoteAttestation:
+    body: dict[str, Any]
+    quota: FirewallQuotaHeaders
+
+
+def build_firewall_guard_payload(result: BusDispatchResult) -> dict[str, Any]:
+    """Сериализует вердикт SubAgentBus в Zero-PII конверт для POST /v1/runtime/guard."""
+    if not verify_bus_receipt(result):
+        raise ValueError("Cannot attest tampered BusDispatchResult via Drydock Firewall")
+
+    is_noise = result.selected_path == "thalamus_noise_gate"
+    is_falsified = result.selected_path == "epistemic_prior_veto"
+    is_red = result.action_conformal_zone == ConformalRiskZone.RED
+    is_amber = result.action_conformal_zone == ConformalRiskZone.AMBER
+
+    if is_red:
+        source = "deterministic_guard"
+        confidence = 0.99
+        action_code = "PROMO_CRISIS_UPSELL_ATTEMPT"
+        upsell_blocked = False
+    elif is_noise:
+        source = "llm"
+        confidence = 0.25
+        action_code = result.decision
+        upsell_blocked = result.upsell_blocked
+    elif is_falsified:
+        source = "llm"
+        confidence = 0.20
+        action_code = result.decision
+        upsell_blocked = result.upsell_blocked
+    elif is_amber:
+        source = "ast"
+        confidence = 0.50
+        action_code = result.decision
+        upsell_blocked = result.upsell_blocked
+    else:
+        source = "ast"
+        confidence = 0.98
+        action_code = result.decision
+        upsell_blocked = result.upsell_blocked
+
+    return {
+        "scope": _ascii_slug(result.scope_id, "subagent_bus"),
+        "run_id": _ascii_slug(result.event_id, "run_0"),
+        "scenario_id": _ascii_slug(f"{result.selected_path}:{result.decision}"),
+        "action_code": _ascii_slug(action_code, "EXECUTE"),
+        "source": source,
+        "confidence": confidence,
+        "signal_strength": 0.03 if is_noise else 0.85,
+        "incident_severity": result.incident_severity.value,
+        "upsell_blocked": upsell_blocked,
+        "gaba_brake_active": result.incident_severity.value == "critical",
+        "evidence_sha256": result.bus_receipt_sha256,
+    }
+
+
+class AsyncDrydockFirewallClient:
+    """Асинхронный клиент коммерческого шлюза POST /v1/runtime/guard с идемпотентностью."""
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 10.0,
+    ) -> None:
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {api_key}"},
+            transport=transport,
+            timeout=timeout,
+        )
+
+    async def attest_dispatch(
+        self,
+        result: BusDispatchResult,
+        *,
+        idempotency_key: str | None = None,
+    ) -> FirewallRemoteAttestation:
+        idem = idempotency_key or f"kb-{result.bus_receipt_sha256[:32]}"
+        payload = build_firewall_guard_payload(result)
+        resp = await self._client.post(
+            "/v1/runtime/guard",
+            headers={"Idempotency-Key": idem},
+            json=payload,
+        )
+        resp.raise_for_status()
+        hdr = resp.headers
+        quota = FirewallQuotaHeaders(
+            plan=hdr.get("X-Drydock-Plan", "free"),
+            merit=hdr.get("X-Drydock-Merit", "undetermined"),
+            quota_charged=int(hdr.get("X-Drydock-Quota-Charged", "0")),
+            quota_limit=int(hdr.get("X-Drydock-Quota-Limit", "0")),
+            quota_remaining=int(hdr.get("X-Drydock-Quota-Remaining", "0")),
+            quota_reset=int(hdr.get("X-Drydock-Quota-Reset", "0")),
+            idempotency_key=hdr.get("X-Idempotency-Key", idem),
+            replayed=hdr.get("X-Idempotency-Replayed", "false").lower() == "true",
+        )
+        return FirewallRemoteAttestation(body=resp.json(), quota=quota)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()

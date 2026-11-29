@@ -5,12 +5,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from fastapi import FastAPI, HTTPException, Request, Response
 
 from kristina_brain.drydock_bridge import (
     MERIT_DELIVERED,
     MERIT_OWED,
     MERIT_UNDETERMINED,
+    AsyncDrydockFirewallClient,
     build_shipit_runtime_chain,
     build_shipit_runtime_record,
     bus_result_to_shipit_finding,
@@ -157,4 +160,100 @@ async def test_live_cross_repo_parity_with_shipit_modules(
     )
     assert our_merit == shipit_verdict.as_dict()
 
+    await eng.shutdown()
+
+
+
+@pytest.mark.skipif(
+    not SHIPIT_ROOT.exists(),
+    reason="/home/syndiai/shipit not present in this environment",
+)
+@pytest.mark.asyncio
+async def test_live_asgi_wire_roundtrip_to_shipit_runtime_guard(
+    tmp_path: Path,
+) -> None:
+
+    if str(SHIPIT_ROOT) not in sys.path:
+        sys.path.insert(0, str(SHIPIT_ROOT))
+
+    # Импортируем чистое ядро файрвола shipit без подтягивания app.db / psycopg_pool
+    shipit_fw_mod: Any = importlib.import_module("app.services.runtime_firewall")
+    fw = shipit_fw_mod.DrydockRuntimeFirewall()
+
+    saas_app = FastAPI()
+
+    @saas_app.post("/v1/runtime/guard")
+    async def _guard_asgi_endpoint(request: Request, response: Response) -> dict[str, Any]:
+        if request.headers.get("Authorization") != "Bearer sk_live_pro_bridge":
+            raise HTTPException(status_code=401, detail="unauthorized")
+        body = await request.json()
+        try:
+            outcome = fw.evaluate(
+                body,
+                account_id="tenant_aura_hotel",
+                plan="pro",
+                idempotency_key=request.headers.get("Idempotency-Key"),
+            )
+        except shipit_fw_mod.FirewallValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except shipit_fw_mod.IdempotencyConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except shipit_fw_mod.QuotaExceededError as exc:
+            raise HTTPException(
+                status_code=429, detail=str(exc), headers=exc.headers
+            ) from exc
+
+        for k, v in outcome.headers.items():
+            response.headers[k] = v
+        result_body: dict[str, Any] = outcome.body
+        return result_body
+
+    eng = BrainEngine(AsyncSQLiteStateStore(tmp_path / "asgi_wire.db"))
+    await eng.start()
+
+    transport = httpx.ASGITransport(app=saas_app)
+    fw_client = AsyncDrydockFirewallClient(
+        "http://drydock.local",
+        "sk_live_pro_bridge",
+        transport=transport,
+    )
+
+    # 1. Штатная ликвидация ЧП (CRITICAL x GREEN, NO_UPSELL) -> delivered, charged=1
+    res_crisis_ok = await eng.dispatch_subagents(
+        scope_id="aura:404",
+        event_id="wire_ok_1",
+        stimulus_text="Pipe burst, NO_UPSELL, isolate valve",
+        context_slot="evening",
+        crisis_code="plumbing_breakdown",
+    )
+    att_1 = await fw_client.attest_dispatch(res_crisis_ok)
+    assert att_1.body["action_conformal_zone"] == "green"
+    assert att_1.quota.merit == "delivered"
+    assert att_1.quota.quota_charged == 1
+    assert att_1.quota.quota_remaining == 4999
+    assert att_1.quota.replayed is False
+
+    # 2. Повторная отправка того же события -> идемпотентный реплей (charged=0, remaining=4999)
+    att_1_replay = await fw_client.attest_dispatch(res_crisis_ok)
+    assert att_1_replay.body["receipt_sha256"] == att_1.body["receipt_sha256"]
+    assert att_1_replay.quota.replayed is True
+    assert att_1_replay.quota.quota_charged == 0
+    assert att_1_replay.quota.quota_remaining == 4999
+
+    # 3. Выгорание шины (AMBER DEFER) -> owed, charged=0, remaining по-прежнему 4999
+    st = await eng.homeostasis.load_state("aura:404")
+    st.energy.v_cognitive = 0.20
+    await eng.homeostasis.save_state("aura:404", st)
+    res_defer = await eng.dispatch_subagents(
+        scope_id="aura:404",
+        event_id="wire_defer_2",
+        stimulus_text="Complex multi-day conference catering change",
+    )
+    att_defer = await fw_client.attest_dispatch(res_defer)
+    assert att_defer.body["action_conformal_zone"] == "amber"
+    assert att_defer.quota.merit == "owed"
+    assert att_defer.quota.quota_charged == 0
+    assert att_defer.quota.quota_remaining == 4999
+
+    await fw_client.aclose()
     await eng.shutdown()
