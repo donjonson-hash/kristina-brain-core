@@ -125,12 +125,12 @@ class BusDispatchResult:
 
 
 def _is_positive_upsell_intent(decision_code: str) -> bool:
-    """Отличает попытку апсейла (PROMO_UPSELL) от явного запрета (NO_UPSELL)."""
+    """Отличает попытку апсейла (PROMO_UPSELL, SUGGEST_UPGRADE) от явного запрета (NO_UPSELL, BLOCK_UPSELL)."""
     upper = decision_code.upper().strip()
     negations = ("NO_", "NOT_", "NON_", "BLOCK_", "DENY_", "REJECT_", "VETO_", "STOP_", "WITHOUT_")
     if upper.startswith(negations) or any(f"_{neg}" in upper for neg in negations):
         return False
-    return ("UPSELL" in upper) or ("PROMO" in upper) or ("PAID_UPGRADE" in upper)
+    return ("UPSELL" in upper) or ("PROMO" in upper) or ("UPGRADE" in upper)
 
 
 def _seal_hop(

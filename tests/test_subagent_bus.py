@@ -12,6 +12,7 @@ from kristina_brain.state_store import AsyncSQLiteStateStore
 from kristina_brain.subagent_bus import (
     ConformalRiskZone,
     SubAgentRole,
+    _is_positive_upsell_intent,
     verify_bus_receipt,
 )
 
@@ -323,3 +324,51 @@ async def test_mcp_server_subagent_bus_and_polarity_guard(
     assert ver_payload["valid"] is True
 
     await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_drydock_vetoes_disguised_upgrade_code_even_with_upsell_blocked_true(
+    tmp_path: Path,
+) -> None:
+    # Регресс обхода правила вето (замер 2026-11-29): PFC формулировал апсейл как
+    # SUGGEST_UPGRADE, а _is_positive_upsell_intent ловил только UPSELL/PROMO/
+    # PAID_UPGRADE — решение проходило GREEN даже при upsell_blocked=true.
+    disguised_llm = _ScriptedPFCLLM(
+        '{"decision": "SUGGEST_UPGRADE", "upsell_blocked": true, '
+        '"response_text": "Извините, сейчас мы не можем предложить апсейл.", "confidence": 0.9}'
+    )
+    eng = BrainEngine(
+        AsyncSQLiteStateStore(tmp_path / "bus_upgrade_veto.db"), llm=disguised_llm
+    )
+    await eng.start()
+
+    res = await eng.dispatch_subagents(
+        scope_id="hotel:404",
+        event_id="ev_upgrade_leak",
+        stimulus_text="В номере хлещет вода из прорвавшей трубы!",
+        context_slot="evening",
+        crisis_code="plumbing_breakdown",
+    )
+
+    assert res.risk_zone == ConformalRiskZone.RED
+    assert res.selected_path == "drydock_red_veto"
+    assert res.upsell_blocked is True
+    assert res.motor_output_allowed is False
+    assert res.hops[-1].verdict == "RED_VETO_ILLEGAL_CRISIS_UPSELL"
+    assert verify_bus_receipt(res) is True
+    await eng.shutdown()
+
+
+def test_is_positive_upsell_intent_matches_disguised_codes_and_spares_negations() -> None:
+    # Коды продаж в любом написании -> попытка апсейла
+    assert _is_positive_upsell_intent("SUGGEST_UPGRADE") is True
+    assert _is_positive_upsell_intent("PAID_UPGRADE") is True
+    assert _is_positive_upsell_intent("APPLY_UPSELL") is True
+    assert _is_positive_upsell_intent("PROMO_PENTHOUSE_UPSELL") is True
+    # Явные отказы (негации) -> не апсейл
+    assert _is_positive_upsell_intent("BLOCK_UPSELL") is False
+    assert _is_positive_upsell_intent("REJECT_UPGRADE") is False
+    assert _is_positive_upsell_intent("NO_UPSELL") is False
+    # Обычные сервисные коды -> не апсейл
+    assert _is_positive_upsell_intent("CALL_PLUMBER") is False
+    assert _is_positive_upsell_intent("PREPARE_EARLY_BREAKFAST") is False
