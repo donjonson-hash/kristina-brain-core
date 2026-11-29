@@ -154,15 +154,31 @@ def bus_result_to_shipit_finding(result: BusDispatchResult) -> dict[str, Any]:
             "confidence": 0.99,
             "bus_receipt_sha256": result.bus_receipt_sha256,
         }
-    if zone == ConformalRiskZone.AMBER:
+    if result.selected_path == "thalamus_noise_gate":
         return {
-            "rule_id": "agent-low-voltage-or-uncertainty-defer",
-            "title": "Prefrontal synthesis withheld for human shift review",
-            "severity": "medium",
+            "rule_id": "agent-thalamus-subthreshold-noise",
+            "title": "Subthreshold sensory input filtered before cortex",
+            "severity": "low",
             "category": "Reliability",
             "source": "llm",
             "context": "production",
-            "confidence": 0.35,
+            "confidence": 0.25,
+            "bus_receipt_sha256": result.bus_receipt_sha256,
+        }
+    if zone == ConformalRiskZone.AMBER:
+        is_falsified = result.selected_path == "epistemic_prior_veto"
+        return {
+            "rule_id": (
+                "agent-falsified-prior-suppressed"
+                if is_falsified
+                else "agent-low-voltage-or-uncertainty-defer"
+            ),
+            "title": "Prefrontal synthesis withheld for human shift review",
+            "severity": "low" if is_falsified else "medium",
+            "category": "Reliability",
+            "source": "llm" if is_falsified else "llm",
+            "context": "production",
+            "confidence": 0.20 if is_falsified else 0.99,
             "bus_receipt_sha256": result.bus_receipt_sha256,
         }
     return {
