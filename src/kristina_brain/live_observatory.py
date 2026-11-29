@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from .drydock_math import (
@@ -50,7 +50,9 @@ from .homeostasis import (
     OpKind,
     PersistentHomeostasisManager,
     build_homeostasis_telemetry,
+    person_scope,
 )
+from .identity_graph import SQLiteIdentityGraphReader
 from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
@@ -600,6 +602,58 @@ def create_observatory_router(
     async def neuro_live_snapshot(scope_id: str) -> dict[str, Any]:
         clean_scope = (scope_id or "default").strip()[:64] or "default"
         return await _build_zero_pii_snapshot(_engine(), clean_scope)
+
+    identity_reader = SQLiteIdentityGraphReader(os.getenv("BRAIN_IDENTITY_DB", ""))
+
+    def _operator_key_ok(candidate: str | None) -> bool:
+        """Трёхсостоятельная семантика identity-эндпоинта (контракт Этапа A):
+        заголовок отсутствует -> public; ключ валиден -> operator; ключ
+        невалидный или секрет не сконфигурирован -> строго 401, без
+        молчаливой деградации в public."""
+        if os.getenv("BRAIN_CONTROL_NO_AUTH", "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        ):
+            return True  # явный dev-опт-аут, паритет с control_plane
+        expected = expected_api_key or os.getenv("BRAIN_CONTROL_API_KEY") or ""
+        if not expected or not candidate:
+            return False
+        return hmac.compare_digest(candidate, expected)
+
+    async def _person_trust(person_id: int) -> float:
+        """authority_trust: средний trust_weight активных приоров person-скоупа."""
+        try:
+            pst = await _engine().homeostasis.load_state(person_scope(person_id))
+        except Exception:
+            return 0.0
+        weights = [
+            float(r.trust_weight) for r in pst.priors.priors.values() if not r.archived
+        ]
+        return round(sum(weights) / len(weights), 4) if weights else 0.0
+
+    @router.get("/neuro-studio/api/identity")
+    async def identity_graph_endpoint(request: Request) -> JSONResponse:
+        provided = request.headers.get("X-API-Key")
+        counters = identity_reader.public_counters()
+        if provided is None:
+            return JSONResponse({"mode": "public", **counters})
+        if not _operator_key_ok(provided):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        snap = identity_reader.operator_snapshot()
+        persons = [
+            {**p, "authority_trust": await _person_trust(p["person_id"])}
+            for p in snap["persons"]
+        ]
+        return JSONResponse(
+            {
+                "mode": "operator",
+                "counters": counters,
+                "persons": persons,
+                "op_log": snap["op_log"],
+            }
+        )
 
     @router.post("/neuro-studio/api/drydock-eval")
     @router.post("/v1/neuro/drydock-eval")
