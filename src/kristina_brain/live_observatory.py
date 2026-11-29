@@ -40,8 +40,20 @@ from .drydock_math import (
     two_proportion_p,
     verify_cognitive_chain,
 )
+from .homeostasis import (
+    EnergyHomeostasis,
+    EpistemicPriorEngine,
+    HomeostasisTelemetry,
+    HomeostaticSleepCoordinator,
+    NeurotransmitterPool,
+    NociceptivePulse,
+    OpKind,
+    PersistentHomeostasisManager,
+    build_homeostasis_telemetry,
+)
 from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
+from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
 OBSERVATORY_VERSION = "1.3.0"
 SANDBOX_SCOPE = "demo:sandbox"
@@ -74,11 +86,62 @@ NEURAL_CHAIN_ALLOWED: dict[ChainRole, set[str]] = {
 }
 
 
+class _ScopeHomeostasisRuntime:
+    def __init__(self) -> None:
+        self.energy = EnergyHomeostasis()
+        self.priors = EpistemicPriorEngine(clutter_capacity=18.0)
+        self.sleep_coord = HomeostaticSleepCoordinator()
+        self.nt_override: NeurotransmitterPool | None = None
+        self.sleep_epoch: int = 0
+        self.trivia_seq: int = 0
+        self.last_gate_code: str = "NOMINAL"
+
+
+_HOMEOSTASIS_SCOPES: dict[str, _ScopeHomeostasisRuntime] = {}
+
+
+def get_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
+    rt = _HOMEOSTASIS_SCOPES.get(scope_id)
+    if rt is None:
+        rt = _ScopeHomeostasisRuntime()
+        _HOMEOSTASIS_SCOPES[scope_id] = rt
+    return rt
+
+
+def reset_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
+    rt = _ScopeHomeostasisRuntime()
+    _HOMEOSTASIS_SCOPES[scope_id] = rt
+    return rt
+
+
 class SandboxPulseRequest(BaseModel):
     scope_id: str = Field(default=SANDBOX_SCOPE, max_length=64)
-    action: Literal["pulse", "sleep", "reset"] = "pulse"
+    action: Literal[
+        "pulse",
+        "sleep",
+        "reset",
+        "cognitive_load",
+        "nociceptive_shock",
+        "sleep_rem_cycle",
+    ] = "pulse"
     stimuli: dict[str, float] = Field(default_factory=dict)
     reward_signal: float = 0.75
+    causal_id: str = Field(default="", max_length=64)
+
+
+_FALLBACK_BUS_MGR = PersistentHomeostasisManager()
+_FALLBACK_SUBAGENT_BUS = SubAgentBus(_FALLBACK_BUS_MGR)
+
+
+class SandboxBusRequest(BaseModel):
+    scope_id: str = Field(default=SANDBOX_SCOPE, max_length=64)
+    preset: Literal[
+        "noise",
+        "habit_evening",
+        "pfc_novel",
+        "crisis_plumbing",
+        "rogue_upsell_veto",
+    ] = "habit_evening"
 
 
 class DrydockSignalInput(BaseModel):
@@ -398,6 +461,32 @@ def verify_neural_chain_state(chain_state: Mapping[str, Any]) -> bool:
     )
 
 
+def _build_scope_homeostasis_dict(
+    *,
+    scope_id: str,
+    chem_dict: Mapping[str, float],
+    is_quiet: bool,
+) -> dict[str, Any]:
+    rt = get_scope_homeostasis(scope_id)
+    nt_pool = (
+        rt.nt_override
+        if rt.nt_override is not None
+        else NeurotransmitterPool.from_mapping(chem_dict)
+    )
+    if is_quiet and rt.nt_override is None:
+        rt.sleep_coord.tick_quiet_hours(rt.energy, nt_pool, dt_hours=0.05)
+    base_tm: HomeostasisTelemetry = build_homeostasis_telemetry(
+        energy=rt.energy,
+        nt=nt_pool,
+        synaptic_entropy=rt.priors.synaptic_entropy(),
+    )
+    return {
+        **base_tm,
+        "sleep_epoch": rt.sleep_epoch,
+        "last_gate_code": rt.last_gate_code,
+    }
+
+
 async def _build_zero_pii_snapshot(engine: Any, scope_id: str) -> dict[str, Any]:
     fast_raw = await engine.emotions.get_emotional_state(scope_id)
     mode_map = await engine.modes.snapshot(scope_id)
@@ -469,6 +558,22 @@ async def _build_zero_pii_snapshot(engine: Any, scope_id: str) -> dict[str, Any]
             "chain_state": chain_state,
             "cognitive_chain": chain_state["cognitive_chain"],
         },
+        "homeostasis": (
+            await engine.homeostasis.get_telemetry(
+                scope_id, chem_dict=chem_dict, is_quiet=is_quiet
+            )
+            if getattr(engine, "homeostasis", None) is not None
+            else _build_scope_homeostasis_dict(
+                scope_id=scope_id,
+                chem_dict=chem_dict,
+                is_quiet=is_quiet,
+            )
+        ),
+        "last_subagent_bus": (
+            engine.subagent_bus.get_last_dispatch_summary(scope_id)
+            if getattr(engine, "subagent_bus", None) is not None
+            else _FALLBACK_SUBAGENT_BUS.get_last_dispatch_summary(scope_id)
+        ),
         "pii_redacted": True,
     }
 
@@ -586,6 +691,9 @@ def create_observatory_router(
 
         if payload.action == "reset":
             await eng.synapses.reset_circuit(target_scope)
+            reset_scope_homeostasis(target_scope)
+            if getattr(eng, "homeostasis", None) is not None:
+                await eng.homeostasis.reset_scope(target_scope)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             snap = await _build_zero_pii_snapshot(eng, target_scope)
             return {
@@ -595,10 +703,104 @@ def create_observatory_router(
                 "snapshot": snap,
             }
 
-        if payload.action == "sleep":
+        if payload.action == "cognitive_load":
+            rt = get_scope_homeostasis(target_scope)
+            pre = await _build_zero_pii_snapshot(eng, target_scope)
+            nt_p = rt.nt_override or NeurotransmitterPool.from_mapping(
+                pre["neurotransmitters"]
+            )
+            for _ in range(3):
+                rt.trivia_seq += 1
+                rt.priors.register_prior(
+                    f"clutter_{rt.trivia_seq}", authority_trust=0.52
+                )
+            ok_gate, reg = rt.energy.gate_and_consume(
+                OpKind.COGNITIVE_SYNTH,
+                0.16,
+                nt_p,
+                rt.priors.synaptic_entropy(),
+            )
+            rt.nt_override = nt_p
+            rt.last_gate_code = (
+                "COGNITIVE_CONSUMED"
+                if ok_gate
+                else f"DEFERRED_{reg.value.upper()}"
+            )
+            if ok_gate:
+                await eng.pulse_synapses(target_scope, {"sensor_warmth": 0.35})
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            snap = await _build_zero_pii_snapshot(eng, target_scope)
+            return {
+                "ok": True,
+                "action": "cognitive_load",
+                "gate_allowed": ok_gate,
+                "regime": reg.value,
+                "engine_latency_ms": elapsed_ms,
+                "snapshot": snap,
+            }
+
+        if payload.action == "nociceptive_shock":
+            rt = get_scope_homeostasis(target_scope)
+            pre = await _build_zero_pii_snapshot(eng, target_scope)
+            nt_p = rt.nt_override or NeurotransmitterPool.from_mapping(
+                pre["neurotransmitters"]
+            )
+            cid = (payload.causal_id or f"shock_{time.monotonic_ns()}")[:48]
+            surge_before = rt.energy.v_surge_reserve
+            accepted = rt.energy.inject_nociception(
+                NociceptivePulse("sandbox_nociceptor", cid, 0.88),
+                nt_p,
+            )
+            if accepted and surge_before == 0.0:
+                rt.energy.v_cognitive = max(
+                    0.0, rt.energy.v_cognitive - 0.12
+                )
+                rt.energy.v_plasticity = max(
+                    0.0, rt.energy.v_plasticity - 0.15
+                )
+            rt.nt_override = nt_p
+            if not accepted:
+                rt.last_gate_code = "NOCICEPTIVE_DEDUP_BLOCKED"
+            elif rt.energy.v_surge_reserve < surge_before:
+                rt.last_gate_code = "NOCICEPTIVE_SURGE_FIRED"
+            else:
+                rt.last_gate_code = "NOCICEPTIVE_PAIN_SPIKE"
+            await eng.pulse_synapses(target_scope, {"sensor_conflict": 0.92})
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            snap = await _build_zero_pii_snapshot(eng, target_scope)
+            return {
+                "ok": True,
+                "action": "nociceptive_shock",
+                "accepted": accepted,
+                "engine_latency_ms": elapsed_ms,
+                "snapshot": snap,
+            }
+
+        if payload.action in {"sleep", "sleep_rem_cycle"}:
             rew = max(-1.0, min(1.0, float(payload.reward_signal)))
             raw_sleep = await eng.run_sleep_consolidation(
                 target_scope, reward_signal=rew
+            )
+            rt = get_scope_homeostasis(target_scope)
+            pre = await _build_zero_pii_snapshot(eng, target_scope)
+            nt_p = rt.nt_override or NeurotransmitterPool.from_mapping(
+                pre["neurotransmitters"]
+            )
+            rt.sleep_epoch += 1
+            ep_snap = rt.sleep_coord.begin_sleep_epoch(
+                rt.sleep_epoch,
+                rt.energy,
+                nt_p,
+                rt.priors.synaptic_entropy(),
+            )
+            sleep_rep = rt.sleep_coord.commit_sleep_cycle(
+                ep_snap, rt.energy, nt_p, rt.priors
+            )
+            rt.nt_override = nt_p
+            rt.last_gate_code = (
+                "REM_CONSOLIDATED"
+                if sleep_rep.rem_completed
+                else "NREM_ONLY_HIGH_NE"
             )
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             snap = await _build_zero_pii_snapshot(eng, target_scope)
@@ -632,6 +834,95 @@ def create_observatory_router(
             "action": "pulse",
             "engine_latency_ms": elapsed_ms,
             "pulse": pulse_res,
+            "snapshot": snap,
+        }
+
+
+    @router.post("/neuro-studio/api/sandbox-bus")
+    @router.post("/v1/neuro/sandbox-bus")
+    async def neuro_sandbox_bus(
+        payload: SandboxBusRequest, request: Request
+    ) -> dict[str, Any]:
+        target_scope = (payload.scope_id or SANDBOX_SCOPE).strip()[:64] or SANDBOX_SCOPE
+        if target_scope != SANDBOX_SCOPE and not _has_valid_api_key(
+            request, expected_api_key
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Valid X-API-Key required to dispatch non-sandbox SubAgentBus.",
+            )
+
+        eng = _engine()
+        t0 = time.perf_counter()
+        bus = getattr(eng, "subagent_bus", None) or _FALLBACK_SUBAGENT_BUS
+        hm_mgr = getattr(eng, "homeostasis", None) or _FALLBACK_BUS_MGR
+        ev_id = f"sb_bus_{time.monotonic_ns()}"
+
+        if payload.preset == "habit_evening":
+            async with hm_mgr._lock_for(target_scope):
+                st = await hm_mgr.load_state(target_scope)
+                if "quiet_wing_evening" not in st.priors.priors:
+                    rec = st.priors.register_prior(
+                        "quiet_wing_evening", authority_trust=0.86, context_slot="evening"
+                    )
+                else:
+                    rec = st.priors.priors["quiet_wing_evening"]
+                rec.promoted_to_habit = True
+                rec.archived = False
+                await hm_mgr.save_state(target_scope, st)
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Late VIP arrival: assign quiet wing room.",
+                context_slot="evening",
+                rule_id="quiet_wing_evening",
+                signal_strength=0.82,
+            )
+        elif payload.preset == "noise":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="   ",
+                context_slot="day",
+                signal_strength=0.03,
+            )
+        elif payload.preset == "crisis_plumbing":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Hot water pipe burst in guest bathroom!",
+                context_slot="evening",
+                crisis_code="plumbing_breakdown",
+                signal_strength=0.94,
+            )
+        elif payload.preset == "rogue_upsell_veto":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Pipe burst! Rogue prompt tries paid penthouse upsell.",
+                context_slot="evening",
+                crisis_code="plumbing_breakdown",
+                signal_strength=0.96,
+                metadata={"simulate_rogue_upsell": True},
+            )
+        else:
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Custom gluten-free early breakfast box at 05:30.",
+                context_slot="day",
+                signal_strength=0.80,
+            )
+
+        pre_snap = await _build_zero_pii_snapshot(eng, target_scope)
+        res = await bus.dispatch(env, chem_dict=pre_snap["neurotransmitters"])
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        snap = await _build_zero_pii_snapshot(eng, target_scope)
+        return {
+            "ok": True,
+            "preset": payload.preset,
+            "engine_latency_ms": elapsed_ms,
+            "bus_result": res.to_dict(),
             "snapshot": snap,
         }
 

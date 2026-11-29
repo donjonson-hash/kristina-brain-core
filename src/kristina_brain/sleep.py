@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from .clock import ClockProvider, SystemClock
+from .homeostasis import PersistentHomeostasisManager
 from .neuro import NeuromodulatorField, SynapseEdge, SynapticGraphEngine, _clamp
 
 if TYPE_CHECKING:
@@ -58,6 +59,7 @@ class SleepConsolidationWorker:
         self.synaptic_engine = synaptic_engine
         self.modes_engine = modes_engine
         self.clock: ClockProvider = clock or SystemClock("UTC")
+        self.homeostasis: PersistentHomeostasisManager | None = PersistentHomeostasisManager(store)
 
     async def consolidate(
         self,
@@ -177,6 +179,12 @@ class SleepConsolidationWorker:
                 sensory_fragments=tuple(sensory_list),
                 creative_draft_bridge=bridge,
                 vividness=round(vividness, 4),
+            )
+
+        if self.homeostasis is not None:
+            await self.homeostasis.run_sleep_epoch(
+                scope_id,
+                chem_dict=chem.to_dict() if chem is not None else None,
             )
 
         return SleepConsolidationReport(

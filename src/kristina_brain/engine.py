@@ -29,6 +29,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import AsyncEmotionalCore, EmotionalEvent
+from .homeostasis import PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .llm_provider import LLMProvider
 from .modes import AsyncOrganismModes
@@ -39,6 +40,7 @@ from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
+from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
 
@@ -80,6 +82,9 @@ class BrainEngine:
         self.synapses = SynapticGraphEngine(store, clock=self.clock)
         self.sleep_worker = SleepConsolidationWorker(store, self.synapses, self.modes, clock=self.clock)
         self.shadow_telemetry = AsyncShadowTelemetryStore(store)
+        self.homeostasis = PersistentHomeostasisManager(store)
+        self.sleep_worker.homeostasis = self.homeostasis
+        self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
     async def start(self) -> None:
         await self.store.initialize()
@@ -119,9 +124,12 @@ class BrainEngine:
         utc_now = self.clock.now_utc()
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
+        _hm_allow_llm, _ = await self.homeostasis.prepare_ingest_gate(scope_id)
+        _hm_used_llm = False
         appraisal = explicit_appraisal
-        if appraisal is None and self.appraiser is not None:
+        if appraisal is None and self.appraiser is not None and _hm_allow_llm:
             appraisal = await self.appraiser.assess_event(user_input, history=history)
+            _hm_used_llm = True
 
         reaction = appraisal.reaction if appraisal else "neutral"
         intensity = appraisal.intensity if appraisal else 0.35
@@ -223,6 +231,14 @@ class BrainEngine:
             stim_map["sensor_curiosity"] = intensity
         elif reaction in ("frustration", "concern"):
             stim_map["sensor_conflict"] = intensity
+        _vc, _vp, _hm_telemetry = await self.homeostasis.record_ingest_step(
+            scope_id=scope_id,
+            stim_map=stim_map,
+            chem_dict=chem.to_dict(),
+            used_llm=_hm_used_llm,
+            causal_id=event_id,
+        )
+        chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
         neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
         pacing = self.pacing_engine.calculate(fast_state, user_input_length=len(user_input))
         dominant_modes = await self.modes.dominant(scope_id, limit=3)
@@ -263,6 +279,7 @@ class BrainEngine:
                 {"name": m.name, "amplitude": m.amplitude, "baseline": m.baseline, "deviation": m.deviation}
                 for m in dominant_modes
             ],
+            "homeostasis": _hm_telemetry,
         }
 
     async def heartbeat_tick(
@@ -353,6 +370,11 @@ class BrainEngine:
         if dual_clock["prompt_line"]:
             for_llm = f"{for_llm} {dual_clock['prompt_line']}"
 
+        _hb_hm = await self.homeostasis.record_heartbeat(
+            scope_id=scope_id,
+            chem_dict={},
+            is_quiet=bool(fast_state.get('is_night', False)),
+        )
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -373,6 +395,7 @@ class BrainEngine:
                 "shifted_modes": list(projection.shifted_modes),
             },
             "fast_state_for_llm": for_llm,
+            "homeostasis": _hb_hm,
         }
 
     async def record_assistant_reply(
@@ -489,6 +512,11 @@ class BrainEngine:
             mode_snap,
             is_quiet_hours=bool(fast["is_night"] or world["counterparty_is_night"]),
         )
+        _p_st = await self.homeostasis.load_state(scope_id)
+        chem = chem.with_homeostasis(
+            v_cognitive=_p_st.energy.v_cognitive,
+            v_plasticity=_p_st.energy.v_plasticity,
+        )
         return await self.synapses.propagate_stimuli(stimuli, chem, scope_id=scope_id, at=utc_now)
 
     async def run_sleep_consolidation(
@@ -512,6 +540,9 @@ class BrainEngine:
             "scope_id": rep.scope_id,
             "consolidated_at": rep.consolidated_at.isoformat(),
             "synapses_adjusted": rep.synapses_adjusted,
+            "homeostasis": await self.homeostasis.get_telemetry(
+                scope_id, chem_dict=chem.to_dict()
+            ),
             "synapse_deltas": rep.synapse_deltas,
             "modes_drifted": rep.modes_drifted,
             "baseline_deltas": rep.baseline_deltas,
@@ -524,3 +555,31 @@ class BrainEngine:
             if rep.dream_seed
             else None,
         }
+
+    async def dispatch_subagents(
+        self,
+        *,
+        scope_id: str = "default",
+        event_id: str,
+        stimulus_text: str,
+        context_slot: str = "day",
+        rule_id: str | None = None,
+        signal_strength: float = 0.75,
+        crisis_code: str | None = None,
+    ) -> BusDispatchResult:
+        """Маршрутизирует сигнал через кремниевую шину подагентов отделов мозга."""
+        fast = await self.emotions.get_emotional_state(scope_id)
+        mode_snap = await self.modes.snapshot(scope_id)
+        chem = NeuromodulatorField.from_brain_state(
+            fast, mode_snap, is_quiet_hours=bool(fast.get("is_night", False))
+        )
+        env = BusSignalEnvelope(
+            scope_id=scope_id,
+            event_id=event_id,
+            stimulus_text=stimulus_text,
+            context_slot=context_slot,
+            rule_id=rule_id,
+            signal_strength=signal_strength,
+            crisis_code=crisis_code,
+        )
+        return await self.subagent_bus.dispatch(env, chem_dict=chem.to_dict())

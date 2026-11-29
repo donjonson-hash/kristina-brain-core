@@ -170,6 +170,12 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS brain_homeostasis_states (
+        scope_id TEXT PRIMARY KEY,
+        state_json JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
     CREATE TABLE IF NOT EXISTS brain_neural_graphs (
         scope_id TEXT PRIMARY KEY,
         graph_json JSONB NOT NULL,
@@ -840,6 +846,39 @@ class AsyncPostgresStateStore:
     async def save_neural_graph(self, scope_id: str, graph: Mapping[str, Any]) -> None:
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
 
+
+    async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT state_json FROM brain_homeostasis_states WHERE scope_id = $1",
+                scope_id,
+            )
+            if row is None:
+                return None
+            raw_val = row["state_json"] if isinstance(row, Mapping) else row[0]
+            data = _loads_if_str(raw_val, {})
+            return dict(data) if isinstance(data, Mapping) else None
+
+    async def save_homeostasis_state(
+        self, scope_id: str, state: Mapping[str, Any]
+    ) -> None:
+        pool = await self._ensure_pool()
+        payload = json.dumps(dict(state), ensure_ascii=False, sort_keys=True)
+        now_utc = datetime.now(UTC)
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO brain_homeostasis_states (scope_id, state_json, updated_at)
+                VALUES ($1, $2::jsonb, $3)
+                ON CONFLICT (scope_id) DO UPDATE SET
+                    state_json = EXCLUDED.state_json,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                scope_id,
+                payload,
+                now_utc,
+            )
 
 def create_state_store(dsn_or_path: str | Path = "kristina_state.db") -> StateStore:
     """Универсальная фабрика: postgresql:// -> AsyncPostgresStateStore, иначе AsyncSQLiteStateStore."""
