@@ -29,7 +29,7 @@ Repository = "https://github.com/donjonson-hash/kristina-brain-core"
 Issues = "https://github.com/donjonson-hash/kristina-brain-core/issues"
 
 [project.optional-dependencies]
-postgres = ["asyncpg>=0.29.0"]
+postgres = ["asyncpg>=0.29.0", "psycopg[pool]>=3.1"]
 cloud = ["fastapi>=0.110.0", "uvicorn>=0.29.0"]
 dev = [
     "fastapi>=0.110.0",

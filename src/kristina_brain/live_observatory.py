@@ -52,7 +52,7 @@ from .homeostasis import (
     build_homeostasis_telemetry,
     person_scope,
 )
-from .identity_graph import SQLiteIdentityGraphReader
+from .identity_graph import build_identity_reader
 from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
@@ -603,7 +603,7 @@ def create_observatory_router(
         clean_scope = (scope_id or "default").strip()[:64] or "default"
         return await _build_zero_pii_snapshot(_engine(), clean_scope)
 
-    identity_reader = SQLiteIdentityGraphReader(os.getenv("BRAIN_IDENTITY_DB", ""))
+    identity_reader = build_identity_reader()
 
     def _operator_key_ok(candidate: str | None) -> bool:
         """Трёхсостоятельная семантика identity-эндпоинта (контракт Этапа A):
