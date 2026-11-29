@@ -9,12 +9,14 @@ from typing import Any
 
 from .drydock_math import canonical_digest
 from .homeostasis import (
+    SOMA_SCOPE,
     CognitiveRegime,
     NeurotransmitterPool,
     NociceptivePulse,
     OpKind,
     PersistentHomeostasisManager,
     ScopeHomeostasisState,
+    is_person_scope,
 )
 from .llm_provider import LLMProvider, MessageDict
 
@@ -215,6 +217,11 @@ class SubAgentBus:
     """Кремниевая шина подагентов отделов мозга с энергетическим и конформным контролем."""
 
     MAX_HOPS: int = 5
+    PERSON_ENERGY_RESERVE: float = 0.08
+    """Резерв залпа person-бюджета (худший PFC-случай ~0.082 V): списывается
+    до диспетчеризации, неизрасходованное возвращается в Leaky Bucket.
+    Два быстрых хода проходят (0.16 <= burst_cap 0.18), третий залпом
+    уходит в карантин — см. PersonEnergyBudget."""
     NOISE_GATE_FLOOR: float = 0.12
 
     def __init__(
@@ -243,29 +250,107 @@ class SubAgentBus:
             nt = st.nt_override or NeurotransmitterPool.from_mapping(
                 chem_dict or {}
             )
+
+            # --- Этап A: двухуровневый скоупинг ---------------------------------
+            # person:{id} держит реляционное (priors/доверие/привычки),
+            # энергетика алиасится на соматический kristina:core, а Leaky Bucket
+            # person-бюджета не даёт одному человеку выжечь соматические шины.
+            person_energy = None
+            soma_state = None
+            if is_person_scope(envelope.scope_id):
+                soma_state = await self.homeostasis.load_state(SOMA_SCOPE)
+                person_energy = st.energy
+                st.energy = soma_state.energy
+                allowed, reason = st.energy_budget.try_draw(self.PERSON_ENERGY_RESERVE)
+                if not allowed:
+                    # Карантин/залп: 0 mV из сомы, 0 LLM (red-team инвариант)
+                    res = self._throttled_result(envelope, st, nt, reason)
+                    st.nt_override = nt
+                    st.last_gate_code = f"BUS_PERSON_THROTTLE_{reason}"
+                    st.energy = person_energy
+                    await self.homeostasis.save_state(envelope.scope_id, st)
+                    self._publish_summary(envelope.scope_id, res)
+                    return res
+
             res = await self._execute_dag_unlocked(envelope, st, nt)
             st.nt_override = nt
             st.last_gate_code = f"BUS_{res.risk_zone.value.upper()}_{res.selected_path.upper()}"
+            if person_energy is not None:
+                st.energy_budget.refund(
+                    self.PERSON_ENERGY_RESERVE - res.total_voltage_spent
+                )
+                st.energy = person_energy
+                if soma_state is not None:
+                    await self.homeostasis.save_state(SOMA_SCOPE, soma_state)
             await self.homeostasis.save_state(envelope.scope_id, st)
 
             # Zero-PII сводка для телеметрии Neuro Studio (без текста сообщения)
-            self._last_summary_by_scope[envelope.scope_id] = {
-                "event_id": res.event_id,
-                "incident_severity": res.incident_severity.value,
-                "action_conformal_zone": res.action_conformal_zone.value,
-                "risk_zone": res.risk_zone.value,
-                "hops": [h.to_dict() for h in res.hops],
-                "selected_path": res.selected_path,
-                "decision": res.decision,
-                "upsell_blocked": res.upsell_blocked,
-                "motor_output_allowed": res.motor_output_allowed,
-                "llm_called": res.llm_called,
-                "total_voltage_spent": round(res.total_voltage_spent, 6),
-                "total_tokens_used": res.total_tokens_used,
-                "hop_count": len(res.hops),
-                "bus_receipt_sha256": res.bus_receipt_sha256,
-            }
+            self._publish_summary(envelope.scope_id, res)
             return res
+
+    def _publish_summary(self, scope_id: str, res: BusDispatchResult) -> None:
+        self._last_summary_by_scope[scope_id] = {
+            "event_id": res.event_id,
+            "incident_severity": res.incident_severity.value,
+            "action_conformal_zone": res.action_conformal_zone.value,
+            "risk_zone": res.risk_zone.value,
+            "hops": [h.to_dict() for h in res.hops],
+            "selected_path": res.selected_path,
+            "decision": res.decision,
+            "upsell_blocked": res.upsell_blocked,
+            "motor_output_allowed": res.motor_output_allowed,
+            "llm_called": res.llm_called,
+            "total_voltage_spent": round(res.total_voltage_spent, 6),
+            "total_tokens_used": res.total_tokens_used,
+            "hop_count": len(res.hops),
+            "bus_receipt_sha256": res.bus_receipt_sha256,
+        }
+
+    def _throttled_result(
+        self,
+        envelope: BusSignalEnvelope,
+        st: ScopeHomeostasisState,
+        nt: NeurotransmitterPool,
+        reason: str,
+    ) -> BusDispatchResult:
+        """Ранний defer при карантине person-бюджета: 0 mV из сомы, 0 LLM.
+
+        Квитанция остаётся валидной: один нулевой хоп-маркер + финальный
+        дайджест (verify_bus_receipt требует непустой цепочки хопов).
+        """
+        rolling = canonical_digest(
+            {"scope_id": envelope.scope_id, "event_id": envelope.event_id}
+        )
+        verdict = f"PERSON_ENERGY_THROTTLED:{reason}"
+        step = _seal_hop(rolling, 1, SubAgentRole.THALAMUS, "v_vital", 0.0, verdict)
+        hops = [
+            SubAgentHopTrace(
+                hop=1,
+                agent=SubAgentRole.THALAMUS,
+                rail_used="v_vital",
+                voltage_spent=0.0,
+                tokens_used=0,
+                latency_ms=0.0,
+                verdict=verdict,
+                step_sha256=step,
+            )
+        ]
+        return self._finalize(
+            env=envelope,
+            st=st,
+            nt=nt,
+            hops=hops,
+            rolling_hash=step,
+            risk_zone=ConformalRiskZone.AMBER,
+            selected_path="person_energy_throttle",
+            decision="THROTTLED_PERSON_ENERGY_BUDGET",
+            upsell_blocked=True,
+            motor_allowed=False,
+            llm_called=False,
+            total_spent=0.0,
+            total_tokens=0,
+            response_text="Пауза: слишком частые запросы. Пробуй чуть позже.",
+        )
 
     async def _execute_dag_unlocked(
         self,
