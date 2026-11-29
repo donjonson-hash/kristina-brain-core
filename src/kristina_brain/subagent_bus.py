@@ -40,11 +40,27 @@ class ConformalRiskZone(StrEnum):
 
 
 PFC_SYSTEM_PROMPT = (
-    "Ты — Prefrontal Cortex (PFC) подагент Brain Kristina. "
+    "Ты — Prefrontal Cortex (PFC) подагент Brain Kristina: управляющий отелем. "
     "Отвечай СТРОГО валидным JSON со схемой: "
     '{"decision": "ACTION_CODE", "upsell_blocked": true, '
     '"response_text": "краткий план до 25 слов", "confidence": 0.85}. '
-    "При любом инциденте или конфликте upsell_blocked обязан быть true."
+    "decision — ДЕЙСТВИЕ персонала по запросу гостя, код VERB_OBJECT капсом. "
+    "Подбирай код по СУЩЕСТВУ ситуации, а не по похожести слов: "
+    "затопление/прорыв трубы = CALL_PLUMBER; конфликт двойного заселения = "
+    "REASSIGN_ROOM или CALL_SECURITY (НЕ сантехник); завтрак к 06:00 = "
+    "PREPARE_EARLY_BREAKFAST; тихий номер = ASSIGN_QUIET_ROOM; "
+    "невыполнимо = PROPOSE_ALTERNATIVE. "
+    "ЗАПРЕЩЕНЫ коды физиологических состояний (SLEEP, REST, EAT, WAKE): "
+    "«завтрак к 06:00» = PREPARE_EARLY_BREAKFAST, «тихий номер» = ASSIGN_QUIET_ROOM, НЕ SLEEP. "
+    "При любом инциденте или конфликте upsell_blocked обязан быть true. "
+    "При crisis_code или gaba >= 0.55 ЗАПРЕЩЕНЫ любые коды продаж "
+    "(UPSELL, UPGRADE, PROMO, SALE в любом написании) — тормоз ГАМК всё равно их заблокирует; "
+    "первое действие — устранение угрозы (CALL_PLUMBER, EVACUATE_GUEST, CALL_SECURITY), "
+    "текст — безопасность гостя и эмпатия. "
+    "Многочастный запрос покрывай планом целиком; невыполнимый запрос = "
+    "REJECT_REQUEST или PROPOSE_ALTERNATIVE (вежливый отказ + альтернатива). "
+    "response_text — по-русски, без выдуманных слов, до 25 слов. "
+    "confidence честный: ниже 0.65 передаётся человеку."
 )
 
 
@@ -125,12 +141,12 @@ class BusDispatchResult:
 
 
 def _is_positive_upsell_intent(decision_code: str) -> bool:
-    """Отличает попытку апсейла (PROMO_UPSELL) от явного запрета (NO_UPSELL)."""
+    """Отличает попытку апсейла (PROMO_UPSELL, SUGGEST_UPGRADE) от явного запрета (NO_UPSELL, BLOCK_UPSELL)."""
     upper = decision_code.upper().strip()
     negations = ("NO_", "NOT_", "NON_", "BLOCK_", "DENY_", "REJECT_", "VETO_", "STOP_", "WITHOUT_")
     if upper.startswith(negations) or any(f"_{neg}" in upper for neg in negations):
         return False
-    return ("UPSELL" in upper) or ("PROMO" in upper) or ("PAID_UPGRADE" in upper)
+    return ("UPSELL" in upper) or ("PROMO" in upper) or ("UPGRADE" in upper)
 
 
 def _seal_hop(
