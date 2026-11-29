@@ -615,7 +615,140 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         ctx.restore();
       });
 
-      requestAnimationFrame(drawConnectome);
+      // === Energy Homeostasis & Voltage Rails Panel ===
+    const hmHistory = [];
+    const HM_REGIME_STYLES = {
+      full_agency: { label: 'FULL_AGENCY', bg: '#065f46', fg: '#ecfdf5' },
+      economy_focus: { label: 'ECONOMY_FOCUS', bg: '#78350f', fg: '#fef3c7' },
+      biorobot_reflex: { label: 'BIOROBOT_REFLEX · GREEN HABITS ONLY', bg: '#9a3412', fg: '#ffedd5' },
+      torpor: { label: 'PROTECTIVE_TORPOR · LOCKED (<0.45)', bg: '#7f1d1d', fg: '#fee2e2' },
+    };
+
+    function mountHomeostasisPanel() {
+      if (document.getElementById('homeostasis-panel')) return;
+      const sec = document.createElement('section');
+      sec.id = 'homeostasis-panel';
+      sec.style.cssText = 'background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin:14px auto;max-width:1440px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#e2e8f0;';
+      sec.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:11px;letter-spacing:0.08em;color:#94a3b8;">ENERGY HOMEOSTASIS · VOLTAGE RAILS · NOCICEPTION</div>
+            <div style="font-size:17px;font-weight:700;margin-top:2px;">
+              CVI: <span id="hm-cvi">1.00</span>
+              <span style="font-size:12px;color:#94a3b8;font-weight:400;margin-left:10px;">
+                H_syn: <span id="hm-entropy">0.00</span> · ΔV_th: +<span id="hm-vth">0.000</span> · Epoch: <span id="hm-epoch">0</span> · Gate: <span id="hm-gate" style="color:#38bdf8;">NOMINAL</span>
+              </span>
+            </div>
+          </div>
+          <span id="hm-regime-badge" style="padding:4px 11px;border-radius:999px;font-size:12px;font-weight:700;background:#065f46;color:#ecfdf5;">FULL_AGENCY</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:10px;font-size:12px;">
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_vital [DIODE]</span><span id="hm-v-vital">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-vital" style="width:100%;height:100%;background:#10b981;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_cognitive [PFC]</span><span id="hm-v-cog">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-cog" style="width:100%;height:100%;background:#38bdf8;transition:width .2s;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_plasticity [HEBB]</span><span id="hm-v-plast">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-plast" style="width:100%;height:100%;background:#a78bfa;transition:width .2s;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_surge [REM CAP / 0.20]</span><span id="hm-v-surge">0.20</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-surge" style="width:100%;height:100%;background:#f59e0b;transition:width .2s;"></div></div>
+          </div>
+        </div>
+        <canvas id="hm-oscilloscope" width="900" height="62" style="width:100%;height:62px;background:#020617;border:1px solid #1e293b;border-radius:6px;display:block;"></canvas>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+          <button onclick="triggerHomeostasisAction('cognitive_load')" style="background:#1e293b;color:#38bdf8;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">⚡ Drain V_cog (Load)</button>
+          <button onclick="triggerHomeostasisAction('nociceptive_shock')" style="background:#1e293b;color:#f87171;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🔥 Nociceptive Shock</button>
+          <button onclick="triggerHomeostasisAction('sleep_rem_cycle')" style="background:#1e293b;color:#34d399;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🌙 Run NREM→REM</button>
+          <button onclick="triggerHomeostasisAction('reset')" style="background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">↺ Reset Sandbox Rails</button>
+        </div>
+      `;
+      const host = document.querySelector('main') || document.body;
+      host.insertBefore(sec, host.firstChild);
+    }
+
+    function updateHomeostasisPanel(hm) {
+      if (!hm || !hm.rails) return;
+      mountHomeostasisPanel();
+      document.getElementById('hm-cvi').textContent = Number(hm.cvi).toFixed(2);
+      document.getElementById('hm-entropy').textContent = Number(hm.synaptic_entropy).toFixed(2);
+      document.getElementById('hm-vth').textContent = Number(hm.lif_threshold_delta).toFixed(3);
+      document.getElementById('hm-epoch').textContent = String(hm.sleep_epoch ?? 0);
+      document.getElementById('hm-gate').textContent = String(hm.last_gate_code || 'NOMINAL');
+
+      document.getElementById('hm-v-vital').textContent = Number(hm.rails.v_vital).toFixed(2);
+      document.getElementById('hm-v-cog').textContent = Number(hm.rails.v_cognitive).toFixed(2);
+      document.getElementById('hm-v-plast').textContent = Number(hm.rails.v_plasticity).toFixed(2);
+      document.getElementById('hm-v-surge').textContent = Number(hm.rails.v_surge_reserve).toFixed(2);
+
+      document.getElementById('bar-v-vital').style.width = `${hm.rails.v_vital * 100}%`;
+      document.getElementById('bar-v-cog').style.width = `${hm.rails.v_cognitive * 100}%`;
+      document.getElementById('bar-v-plast').style.width = `${hm.rails.v_plasticity * 100}%`;
+      document.getElementById('bar-v-surge').style.width = `${Math.min(100, (hm.rails.v_surge_reserve / 0.20) * 100)}%`;
+
+      const badge = document.getElementById('hm-regime-badge');
+      const st = HM_REGIME_STYLES[hm.regime] || HM_REGIME_STYLES.full_agency;
+      badge.textContent = st.label;
+      badge.style.background = st.bg;
+      badge.style.color = st.fg;
+
+      hmHistory.push({ cvi: Number(hm.cvi), vc: Number(hm.rails.v_cognitive) });
+      if (hmHistory.length > 60) hmHistory.shift();
+      const cvs = document.getElementById('hm-oscilloscope');
+      if (cvs && hmHistory.length > 1) {
+        const ctx = cvs.getContext('2d');
+        const w = cvs.width, h = cvs.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(249,115,22,0.35)';
+        ctx.beginPath(); ctx.moveTo(0, h * 0.60); ctx.lineTo(w, h * 0.60); ctx.stroke();
+        ctx.strokeStyle = 'rgba(239,68,68,0.35)';
+        ctx.beginPath(); ctx.moveTo(0, h * 0.85); ctx.lineTo(w, h * 0.85); ctx.stroke();
+        [['vc', '#38bdf8'], ['cvi', '#10b981']].forEach(([k, col]) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          hmHistory.forEach((pt, idx) => {
+            const x = (idx / 59) * w;
+            const y = h - pt[k] * (h - 6) - 3;
+            idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
+      }
+    }
+
+    async function triggerHomeostasisAction(action) {
+      if (typeof activeScope !== 'undefined' && activeScope !== 'demo:sandbox' && typeof switchScope === 'function') {
+        switchScope('demo:sandbox');
+      }
+      const t0 = performance.now();
+      const res = await fetch('/neuro-studio/api/sandbox-pulse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope_id: 'demo:sandbox',
+          action: action,
+          causal_id: `${action}_${Date.now()}`,
+        }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        if (out.snapshot) renderSnapshotUI(out.snapshot, performance.now() - t0);
+      }
+    }
+
+    mountHomeostasisPanel();
+    const _baseRenderSnapshotUI = renderSnapshotUI;
+    renderSnapshotUI = function(data, latencyMs) {
+      _baseRenderSnapshotUI(data, latencyMs);
+      if (data && data.homeostasis) updateHomeostasisPanel(data.homeostasis);
+    };
+    requestAnimationFrame(drawConnectome);
     }
 
     function renderSnapshotUI(snap, rttMs) {
