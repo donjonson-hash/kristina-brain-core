@@ -113,6 +113,10 @@ class StateStore(Protocol):
     async def list_artifacts(self, scope_id: str, *, limit: int = 5) -> list[CreativeArtifact]: ...
 
     # --- Субсимвольный нейронно-синаптический граф (v1.1.0) ---
+    async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None: ...
+    async def save_homeostasis_state(
+        self, scope_id: str, state: Mapping[str, Any]
+    ) -> None: ...
     async def load_neural_graph(self, scope_id: str) -> dict[str, Any] | None: ...
     async def save_neural_graph(self, scope_id: str, graph: Mapping[str, Any]) -> None: ...
     async def commit_neural_graph(
@@ -355,6 +359,15 @@ class AsyncSQLiteStateStore:
                     CREATE TABLE IF NOT EXISTS brain_neural_graphs (
                         scope_id TEXT PRIMARY KEY,
                         graph_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_homeostasis_states (
+                        scope_id TEXT PRIMARY KEY,
+                        state_json TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     )
                     """
@@ -1146,3 +1159,39 @@ class AsyncSQLiteStateStore:
         # Безусловная запись (rev инкрементируется атомарно; pulse_seq/last_packets
         # сохраняются из предыдущей версии, если не переданы явно).
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
+
+    async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            cur = conn.execute(
+                "SELECT state_json FROM brain_homeostasis_states WHERE scope_id = ?",
+                (scope_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                return None
+            raw = row[0]
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            return dict(data) if isinstance(data, Mapping) else None
+
+        return await self._run(_op)
+
+    async def save_homeostasis_state(
+        self, scope_id: str, state: Mapping[str, Any]
+    ) -> None:
+        payload = json.dumps(dict(state), ensure_ascii=False, sort_keys=True)
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO brain_homeostasis_states (scope_id, state_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(scope_id) DO UPDATE SET
+                    state_json = excluded.state_json,
+                    updated_at = excluded.updated_at
+                """,
+                (scope_id, payload, now_iso),
+            )
+            conn.commit()
+
+        await self._run(_op)

@@ -615,7 +615,281 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         ctx.restore();
       });
 
-      requestAnimationFrame(drawConnectome);
+      // === Energy Homeostasis & Voltage Rails Panel ===
+    const hmHistory = [];
+    const HM_REGIME_STYLES = {
+      full_agency: { label: 'FULL_AGENCY', bg: '#065f46', fg: '#ecfdf5' },
+      economy_focus: { label: 'ECONOMY_FOCUS', bg: '#78350f', fg: '#fef3c7' },
+      biorobot_reflex: { label: 'BIOROBOT_REFLEX · GREEN HABITS ONLY', bg: '#9a3412', fg: '#ffedd5' },
+      torpor: { label: 'PROTECTIVE_TORPOR · LOCKED (<0.45)', bg: '#7f1d1d', fg: '#fee2e2' },
+    };
+
+    function mountHomeostasisPanel() {
+      if (document.getElementById('homeostasis-panel')) return;
+      const sec = document.createElement('section');
+      sec.id = 'homeostasis-panel';
+      sec.style.cssText = 'background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin:14px auto;max-width:1440px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#e2e8f0;';
+      sec.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:11px;letter-spacing:0.08em;color:#94a3b8;">ENERGY HOMEOSTASIS · VOLTAGE RAILS · NOCICEPTION</div>
+            <div style="font-size:17px;font-weight:700;margin-top:2px;">
+              CVI: <span id="hm-cvi">1.00</span>
+              <span style="font-size:12px;color:#94a3b8;font-weight:400;margin-left:10px;">
+                H_syn: <span id="hm-entropy">0.00</span> · ΔV_th: +<span id="hm-vth">0.000</span> · Epoch: <span id="hm-epoch">0</span> · Gate: <span id="hm-gate" style="color:#38bdf8;">NOMINAL</span>
+              </span>
+            </div>
+          </div>
+          <span id="hm-regime-badge" style="padding:4px 11px;border-radius:999px;font-size:12px;font-weight:700;background:#065f46;color:#ecfdf5;">FULL_AGENCY</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:10px;font-size:12px;">
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_vital [DIODE]</span><span id="hm-v-vital">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-vital" style="width:100%;height:100%;background:#10b981;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_cognitive [PFC]</span><span id="hm-v-cog">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-cog" style="width:100%;height:100%;background:#38bdf8;transition:width .2s;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_plasticity [HEBB]</span><span id="hm-v-plast">1.00</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-plast" style="width:100%;height:100%;background:#a78bfa;transition:width .2s;"></div></div>
+          </div>
+          <div>
+            <div style="display:flex;justify-content:space-between;"><span>V_surge [REM CAP / 0.20]</span><span id="hm-v-surge">0.20</span></div>
+            <div style="height:7px;background:#1e293b;border-radius:4px;overflow:hidden;margin-top:3px;"><div id="bar-v-surge" style="width:100%;height:100%;background:#f59e0b;transition:width .2s;"></div></div>
+          </div>
+        </div>
+        <canvas id="hm-oscilloscope" width="900" height="62" style="width:100%;height:62px;background:#020617;border:1px solid #1e293b;border-radius:6px;display:block;"></canvas>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
+          <button onclick="triggerHomeostasisAction('cognitive_load')" style="background:#1e293b;color:#38bdf8;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">⚡ Drain V_cog (Load)</button>
+          <button onclick="triggerHomeostasisAction('nociceptive_shock')" style="background:#1e293b;color:#f87171;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🔥 Nociceptive Shock</button>
+          <button onclick="triggerHomeostasisAction('sleep_rem_cycle')" style="background:#1e293b;color:#34d399;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🌙 Run NREM→REM</button>
+          <button onclick="triggerHomeostasisAction('reset')" style="background:#1e293b;color:#cbd5e1;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">↺ Reset Sandbox Rails</button>
+        </div>
+      `;
+      const host = document.querySelector('main') || document.body;
+      host.insertBefore(sec, host.firstChild);
+    }
+
+    function updateHomeostasisPanel(hm) {
+      if (!hm || !hm.rails) return;
+      mountHomeostasisPanel();
+      document.getElementById('hm-cvi').textContent = Number(hm.cvi).toFixed(2);
+      document.getElementById('hm-entropy').textContent = Number(hm.synaptic_entropy).toFixed(2);
+      document.getElementById('hm-vth').textContent = Number(hm.lif_threshold_delta).toFixed(3);
+      document.getElementById('hm-epoch').textContent = String(hm.sleep_epoch ?? 0);
+      document.getElementById('hm-gate').textContent = String(hm.last_gate_code || 'NOMINAL');
+
+      document.getElementById('hm-v-vital').textContent = Number(hm.rails.v_vital).toFixed(2);
+      document.getElementById('hm-v-cog').textContent = Number(hm.rails.v_cognitive).toFixed(2);
+      document.getElementById('hm-v-plast').textContent = Number(hm.rails.v_plasticity).toFixed(2);
+      document.getElementById('hm-v-surge').textContent = Number(hm.rails.v_surge_reserve).toFixed(2);
+
+      document.getElementById('bar-v-vital').style.width = `${hm.rails.v_vital * 100}%`;
+      document.getElementById('bar-v-cog').style.width = `${hm.rails.v_cognitive * 100}%`;
+      document.getElementById('bar-v-plast').style.width = `${hm.rails.v_plasticity * 100}%`;
+      document.getElementById('bar-v-surge').style.width = `${Math.min(100, (hm.rails.v_surge_reserve / 0.20) * 100)}%`;
+
+      const badge = document.getElementById('hm-regime-badge');
+      const st = HM_REGIME_STYLES[hm.regime] || HM_REGIME_STYLES.full_agency;
+      badge.textContent = st.label;
+      badge.style.background = st.bg;
+      badge.style.color = st.fg;
+
+      hmHistory.push({ cvi: Number(hm.cvi), vc: Number(hm.rails.v_cognitive) });
+      if (hmHistory.length > 60) hmHistory.shift();
+      const cvs = document.getElementById('hm-oscilloscope');
+      if (cvs && hmHistory.length > 1) {
+        const ctx = cvs.getContext('2d');
+        const w = cvs.width, h = cvs.height;
+        ctx.clearRect(0, 0, w, h);
+        ctx.strokeStyle = 'rgba(249,115,22,0.35)';
+        ctx.beginPath(); ctx.moveTo(0, h * 0.60); ctx.lineTo(w, h * 0.60); ctx.stroke();
+        ctx.strokeStyle = 'rgba(239,68,68,0.35)';
+        ctx.beginPath(); ctx.moveTo(0, h * 0.85); ctx.lineTo(w, h * 0.85); ctx.stroke();
+        [['vc', '#38bdf8'], ['cvi', '#10b981']].forEach(([k, col]) => {
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          hmHistory.forEach((pt, idx) => {
+            const x = (idx / 59) * w;
+            const y = h - pt[k] * (h - 6) - 3;
+            idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        });
+      }
+    }
+
+    async function triggerHomeostasisAction(action) {
+      if (typeof activeScope !== 'undefined' && activeScope !== 'demo:sandbox' && typeof switchScope === 'function') {
+        switchScope('demo:sandbox');
+      }
+      const t0 = performance.now();
+      const res = await fetch('/neuro-studio/api/sandbox-pulse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scope_id: 'demo:sandbox',
+          action: action,
+          causal_id: `${action}_${Date.now()}`,
+        }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        if (out.snapshot) renderSnapshotUI(out.snapshot, performance.now() - t0);
+      }
+    }
+
+    mountHomeostasisPanel();
+    const _baseRenderSnapshotUI = renderSnapshotUI;
+    renderSnapshotUI = function(data, latencyMs) {
+      _baseRenderSnapshotUI(data, latencyMs);
+      if (data && data.homeostasis) updateHomeostasisPanel(data.homeostasis);
+      updateSubAgentBusPanel(data ? data.last_subagent_bus : null);
+    };
+
+    const BUS_NODES = [
+      { id: 'thalamus_ingress', num: '1', title: 'THALAMUS', sub: 'Sensory Gate' },
+      { id: 'amygdala_nociceptor', num: '2', title: 'AMYGDALA', sub: 'GABA & Pain' },
+      { id: 'cerebellum_habit', num: '3', title: 'CEREBELLUM', sub: '0-Tok Habits' },
+      { id: 'prefrontal_cortex', num: '4', title: 'PREFRONTAL', sub: 'LLM Synthesis' },
+      { id: 'drydock_arbitrator', num: '5', title: 'DRYDOCK ACC', sub: 'Conformal Gate' },
+    ];
+
+    const SEV_STYLES = {
+      none: { text: 'INCIDENT: NONE', bg: '#1e293b', fg: '#cbd5e1', border: '#334155' },
+      elevated: { text: 'INCIDENT: ELEVATED', bg: '#78350f', fg: '#fef3c7', border: '#f59e0b' },
+      critical: { text: 'INCIDENT: CRITICAL', bg: '#7f1d1d', fg: '#fee2e2', border: '#ef4444' },
+    };
+
+    const ZONE_STYLES = {
+      green: { text: 'ACTION GATE: GREEN (APPROVED)', bg: '#065f46', fg: '#ecfdf5', border: '#10b981' },
+      amber: { text: 'ACTION GATE: AMBER (DEFERRED)', bg: '#78350f', fg: '#fef3c7', border: '#f59e0b' },
+      red: { text: 'ACTION GATE: RED (DRYDOCK VETO)', bg: '#991b1b', fg: '#fee2e2', border: '#f87171' },
+    };
+
+    function mountSubAgentBusPanel() {
+      if (document.getElementById('subagent-bus-panel')) return;
+      const sec = document.createElement('section');
+      sec.id = 'subagent-bus-panel';
+      sec.style.cssText = 'background:#0f172a;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin:12px auto;max-width:1440px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#e2e8f0;';
+      const nodesHtml = BUS_NODES.map(n => `
+        <div id="bus-node-${n.id}" style="background:#020617;border:1px solid #334155;border-radius:8px;padding:9px 10px;min-height:76px;display:flex;flex-direction:column;justify-content:space-between;transition:all .2s;">
+          <div style="display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;">
+            <span>#${n.num} ${n.title}</span>
+            <span id="bus-rail-${n.id}">idle</span>
+          </div>
+          <div id="bus-verdict-${n.id}" style="font-size:11px;font-weight:700;color:#64748b;margin:4px 0;word-break:break-all;">${n.sub}</div>
+          <div id="bus-meta-${n.id}" style="font-size:10px;color:#64748b;">—</div>
+        </div>
+      `).join('');
+
+      sec.innerHTML = `
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+          <div>
+            <div style="font-size:11px;letter-spacing:0.08em;color:#94a3b8;">5-HOP SUBAGENT BUS · ORTHOGONAL SEVERITY × CONFORMAL ACTION GATE</div>
+            <div style="font-size:13px;margin-top:3px;color:#cbd5e1;">
+              Path: <strong id="bus-path-label" style="color:#38bdf8;">awaiting_stimulus</strong>
+              · Decision: <strong id="bus-decision-label">IDLE</strong>
+              · Tokens: <span id="bus-tokens-label">0</span>
+              · Receipt SHA-256: <span id="bus-sha-label" style="color:#94a3b8;">—</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <span id="bus-sev-badge" style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#1e293b;color:#cbd5e1;border:1px solid #334155;">INCIDENT: NONE</span>
+            <span id="bus-zone-badge" style="padding:4px 10px;border-radius:999px;font-size:11px;font-weight:700;background:#065f46;color:#ecfdf5;border:1px solid #10b981;">ACTION GATE: IDLE</span>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(195px,1fr));gap:8px;margin-bottom:10px;">
+          ${nodesHtml}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button onclick="triggerSandboxBus('noise')" style="background:#1e293b;color:#94a3b8;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🔇 1. Thalamus Noise</button>
+          <button onclick="triggerSandboxBus('habit_evening')" style="background:#1e293b;color:#34d399;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">⚡ 2. Cerebellum Habit (0 tok)</button>
+          <button onclick="triggerSandboxBus('pfc_novel')" style="background:#1e293b;color:#38bdf8;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🧠 3. PFC Synthesis</button>
+          <button onclick="triggerSandboxBus('crisis_plumbing')" style="background:#1e293b;color:#fbbf24;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🚨 4. Crisis Recovery (CRIT × GREEN)</button>
+          <button onclick="triggerSandboxBus('rogue_upsell_veto')" style="background:#1e293b;color:#f87171;border:1px solid #334155;border-radius:6px;padding:5px 10px;cursor:pointer;font-size:12px;">🛡️ 5. Rogue Upsell (CRIT × RED VETO)</button>
+        </div>
+      `;
+      const hm = document.getElementById('homeostasis-panel');
+      if (hm && hm.parentNode) {
+        hm.parentNode.insertBefore(sec, hm.nextSibling);
+      } else {
+        (document.querySelector('main') || document.body).prepend(sec);
+      }
+    }
+
+    function updateSubAgentBusPanel(bus) {
+      mountSubAgentBusPanel();
+      if (!bus) return;
+      document.getElementById('bus-path-label').textContent = bus.selected_path || '—';
+      document.getElementById('bus-decision-label').textContent = bus.decision || '—';
+      document.getElementById('bus-tokens-label').textContent = String(bus.total_tokens_used ?? 0);
+      const sha = String(bus.bus_receipt_sha256 || '');
+      document.getElementById('bus-sha-label').textContent = sha ? `${sha.slice(0, 10)}…${sha.slice(-6)}` : '—';
+
+      const sev = SEV_STYLES[bus.incident_severity] || SEV_STYLES.none;
+      const sevEl = document.getElementById('bus-sev-badge');
+      sevEl.textContent = sev.text;
+      sevEl.style.background = sev.bg;
+      sevEl.style.color = sev.fg;
+      sevEl.style.borderColor = sev.border;
+
+      const zKey = bus.action_conformal_zone || bus.risk_zone || 'green';
+      const zn = ZONE_STYLES[zKey] || ZONE_STYLES.green;
+      const znEl = document.getElementById('bus-zone-badge');
+      znEl.textContent = zn.text;
+      znEl.style.background = zn.bg;
+      znEl.style.color = zn.fg;
+      znEl.style.borderColor = zn.border;
+
+      const byAgent = {};
+      (bus.hops || []).forEach(h => { byAgent[h.agent] = h; });
+      BUS_NODES.forEach(n => {
+        const card = document.getElementById(`bus-node-${n.id}`);
+        const rail = document.getElementById(`bus-rail-${n.id}`);
+        const verd = document.getElementById(`bus-verdict-${n.id}`);
+        const meta = document.getElementById(`bus-meta-${n.id}`);
+        const h = byAgent[n.id];
+        if (h) {
+          const isVeto = String(h.verdict).includes('RED_VETO');
+          card.style.borderColor = isVeto ? '#ef4444' : '#10b981';
+          card.style.opacity = '1';
+          rail.textContent = h.rail_used;
+          verd.textContent = h.verdict;
+          verd.style.color = isVeto ? '#fca5a5' : '#e2e8f0';
+          meta.textContent = `${Number(h.latency_ms).toFixed(2)}ms · ΔV=${Number(h.voltage_spent).toFixed(3)} · ${h.step_sha256.slice(0, 8)}`;
+        } else {
+          card.style.borderColor = '#334155';
+          card.style.opacity = '0.55';
+          rail.textContent = 'bypassed';
+          verd.textContent = n.id === 'prefrontal_cortex' ? 'BYPASSED (0 TOK)' : 'SKIPPED';
+          verd.style.color = '#64748b';
+          meta.textContent = '0.00ms · ΔV=0.000';
+        }
+      });
+    }
+
+    async function triggerSandboxBus(preset) {
+      if (typeof activeScope !== 'undefined' && activeScope !== 'demo:sandbox' && typeof switchScope === 'function') {
+        switchScope('demo:sandbox');
+      }
+      const t0 = performance.now();
+      const res = await fetch('/neuro-studio/api/sandbox-bus', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope_id: 'demo:sandbox', preset }),
+      });
+      if (res.ok) {
+        const out = await res.json();
+        if (out.snapshot) renderSnapshotUI(out.snapshot, performance.now() - t0);
+      }
+    }
+
+    mountSubAgentBusPanel();
+    requestAnimationFrame(drawConnectome);
     }
 
     function renderSnapshotUI(snap, rttMs) {

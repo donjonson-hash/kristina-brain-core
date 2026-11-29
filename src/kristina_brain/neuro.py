@@ -45,6 +45,21 @@ class NeuromodulatorField:
     serotonin: float
     oxytocin: float
     gaba: float
+    v_cognitive: float = 1.0
+    v_plasticity: float = 1.0
+
+    def with_homeostasis(
+        self, *, v_cognitive: float, v_plasticity: float
+    ) -> NeuromodulatorField:
+        return NeuromodulatorField(
+            dopamine=self.dopamine,
+            noradrenaline=self.noradrenaline,
+            serotonin=self.serotonin,
+            oxytocin=self.oxytocin,
+            gaba=self.gaba,
+            v_cognitive=_clamp(v_cognitive),
+            v_plasticity=_clamp(v_plasticity),
+        )
 
     @classmethod
     def from_brain_state(
@@ -113,6 +128,11 @@ class NeuronNode:
     last_fired_at: datetime | None = None
 
     def effective_threshold(self, chem: NeuromodulatorField) -> float:
+        base_th = self._base_effective_threshold(chem)
+        fatigue_gap = max(0.0, 0.75 - getattr(chem, 'v_cognitive', 1.0))
+        return _clamp(base_th + 0.35 * fatigue_gap, 0.05, 0.99)
+
+    def _base_effective_threshold(self, chem: NeuromodulatorField) -> float:
         shifted = (
             self.base_threshold
             - self.da_sensitivity * chem.dopamine

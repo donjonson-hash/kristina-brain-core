@@ -20,11 +20,14 @@ import sys
 from typing import Any
 
 from .appraisal import Appraisal
+from .drydock_bridge import export_shipit_bundle
 from .engine import BrainEngine
+from .homeostasis import NeurotransmitterPool, NociceptivePulse
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .packs import load_vertical_pack
 from .postgres_store import create_state_store
 from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from .subagent_bus import verify_bus_receipt
 
 MCP_TOOLS_SCHEMA = [
     {
@@ -176,6 +179,79 @@ MCP_TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "name": "brain_subagent_dispatch",
+        "description": "Route a stimulus through the 5-region SubAgentBus (Thalamus -> Amygdala -> Cerebellum -> PFC -> Drydock Arbitrator) with 3-rail energy gating and SHA-256 receipt.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_id": {"type": "string", "default": "default"},
+                "event_id": {"type": "string"},
+                "stimulus_text": {"type": "string"},
+                "context_slot": {"type": "string", "enum": ["day", "evening", "any"], "default": "day"},
+                "rule_id": {"type": "string"},
+                "signal_strength": {"type": "number", "default": 0.75},
+                "crisis_code": {"type": "string"},
+            },
+            "required": ["event_id", "stimulus_text"],
+        },
+    },
+    {
+        "name": "brain_homeostasis_status",
+        "description": "Inspect or reset persistent 3-rail voltage homeostasis (V_vital, V_cognitive, V_plasticity, V_surge_reserve), CVI, regime, and last SubAgentBus summary.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_id": {"type": "string", "default": "default"},
+                "action": {"type": "string", "enum": ["inspect", "reset"], "default": "inspect"},
+            },
+        },
+    },
+    {
+        "name": "brain_manage_priors",
+        "description": "Register epistemic priors, record experiential outcomes (RPE + nociceptive pain), or list compiled day/evening habits for a scope.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_id": {"type": "string", "default": "default"},
+                "operation": {"type": "string", "enum": ["list", "register", "record_outcome"], "default": "list"},
+                "prior_id": {"type": "string"},
+                "authority_trust": {"type": "number", "default": 0.78},
+                "context_slot": {"type": "string", "enum": ["day", "evening", "any"], "default": "any"},
+                "is_hard_invariant": {"type": "boolean", "default": False},
+                "reward_rpe": {"type": "number", "default": 0.8},
+                "pain_intensity": {"type": "number", "default": 0.0},
+                "causal_hash": {"type": "string", "default": ""},
+            },
+        },
+    },
+    {
+        "name": "brain_export_shipit_bundle",
+        "description": "Run SubAgentBus and export a Zero-PII Shipit Drydock SaaS bundle (4-role client_runtime_chain, conformal finding, and 3-valued Merit).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_id": {"type": "string", "default": "default"},
+                "event_id": {"type": "string"},
+                "stimulus_text": {"type": "string"},
+                "context_slot": {"type": "string", "enum": ["day", "evening", "any"], "default": "day"},
+                "rule_id": {"type": "string"},
+                "crisis_code": {"type": "string"},
+            },
+            "required": ["event_id", "stimulus_text"],
+        },
+    },
+    {
+        "name": "brain_verify_bus_receipt",
+        "description": "Cryptographically verify the 5-hop SHA-256 receipt of a SubAgentBus dispatch payload.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dispatch_payload": {"type": "object"},
+            },
+            "required": ["dispatch_payload"],
+        },
+    },
 ]
 
 
@@ -199,7 +275,7 @@ class BrainMCPServer:
             if method == "initialize":
                 result = {
                     "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "kristina-brain-core", "version": "1.1.0"},
+                    "serverInfo": {"name": "kristina-brain-core", "version": "1.4.4"},
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":
@@ -229,6 +305,100 @@ class BrainMCPServer:
             }
 
     async def _dispatch_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        if name == "brain_subagent_dispatch":
+            scope_id = str(args.get("scope_id") or "default")
+            res = await self.engine.dispatch_subagents(
+                scope_id=scope_id,
+                event_id=str(args["event_id"]),
+                stimulus_text=str(args.get("stimulus_text", "")),
+                context_slot=str(args.get("context_slot") or "day"),
+                rule_id=str(args["rule_id"]) if args.get("rule_id") else None,
+                signal_strength=float(args.get("signal_strength", 0.75)),
+                crisis_code=str(args["crisis_code"]) if args.get("crisis_code") else None,
+            )
+            return res.to_dict()
+
+        if name == "brain_homeostasis_status":
+            scope_id = str(args.get("scope_id") or "default")
+            if args.get("action") == "reset":
+                await self.engine.homeostasis.reset_scope(scope_id)
+            tm = await self.engine.homeostasis.get_telemetry(scope_id, chem_dict={})
+            st = await self.engine.homeostasis.load_state(scope_id)
+            compiled = [
+                k for k, r in st.priors.priors.items() if r.promoted_to_habit and not r.archived
+            ]
+            return {
+                "scope_id": scope_id,
+                "homeostasis": tm,
+                "compiled_habits": compiled,
+                "active_priors_count": sum(1 for r in st.priors.priors.values() if not r.archived),
+                "archived_priors_count": sum(1 for r in st.priors.priors.values() if r.archived),
+                "last_subagent_bus": self.engine.subagent_bus.get_last_dispatch_summary(scope_id),
+            }
+
+        if name == "brain_manage_priors":
+            scope_id = str(args.get("scope_id") or "default")
+            op = str(args.get("operation") or "list")
+            async with self.engine.homeostasis._lock_for(scope_id):
+                st = await self.engine.homeostasis.load_state(scope_id)
+                if op == "register":
+                    pid = str(args["prior_id"])
+                    rec = st.priors.register_prior(
+                        pid,
+                        authority_trust=float(args.get("authority_trust", 0.78)),
+                        context_slot=str(args.get("context_slot") or "any"),
+                        is_hard_invariant=bool(args.get("is_hard_invariant", False)),
+                    )
+                    await self.engine.homeostasis.save_state(scope_id, st)
+                    return {"scope_id": scope_id, "registered": rec.to_dict()}
+                if op == "record_outcome":
+                    pid = str(args["prior_id"])
+                    pain_val = float(args.get("pain_intensity", 0.0))
+                    pulse: NociceptivePulse | None = None
+                    if pain_val > 0.0:
+                        nt = st.nt_override or NeurotransmitterPool()
+                        pulse = NociceptivePulse(
+                            source_id=scope_id,
+                            causal_hash=str(args.get("causal_hash") or f"mcp_pain_{pid}"),
+                            intensity=pain_val,
+                        )
+                        st.energy.inject_nociception(pulse, nt)
+                        st.nt_override = nt
+                    trust = st.priors.record_outcome(
+                        pid,
+                        reward_rpe=float(args.get("reward_rpe", 0.8)),
+                        pain_pulse=pulse,
+                    )
+                    await self.engine.homeostasis.save_state(scope_id, st)
+                    return {
+                        "scope_id": scope_id,
+                        "prior_id": pid,
+                        "trust_weight": round(trust, 4),
+                        "record": st.priors.priors[pid].to_dict(),
+                    }
+                return {
+                    "scope_id": scope_id,
+                    "synaptic_entropy": round(st.priors.synaptic_entropy(), 4),
+                    "priors": {k: v.to_dict() for k, v in st.priors.priors.items()},
+                }
+
+        if name == "brain_export_shipit_bundle":
+            scope_id = str(args.get("scope_id") or "default")
+            bus_res = await self.engine.dispatch_subagents(
+                scope_id=scope_id,
+                event_id=str(args["event_id"]),
+                stimulus_text=str(args.get("stimulus_text", "")),
+                context_slot=str(args.get("context_slot") or "day"),
+                rule_id=str(args["rule_id"]) if args.get("rule_id") else None,
+                crisis_code=str(args["crisis_code"]) if args.get("crisis_code") else None,
+            )
+            return export_shipit_bundle(bus_res, run_id=str(args["event_id"]))
+
+        if name == "brain_verify_bus_receipt":
+            payload = args.get("dispatch_payload")
+            valid = verify_bus_receipt(payload) if isinstance(payload, dict) else False
+            return {"valid": valid}
+
         if name == "brain_get_state":
             scope_id = str(args.get("scope_id", "default"))
             fast = await self.engine.emotions.get_emotional_state(scope_id)
