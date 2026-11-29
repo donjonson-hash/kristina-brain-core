@@ -1,3 +1,4 @@
+
 """
 Полный верификационный тест-сьют для проверки закрытия всех дефектов аудита (AUD-01 .. AUD-06),
 миграции legacy-БД kristina_state.db, идемпотентности SHA-256, экспоненциального полураспада 12 мод,
@@ -14,9 +15,10 @@ import logging
 import sqlite3
 import tempfile
 import unittest
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from kristina_brain import (
     DEFAULT_KRISTINA_PROFILE,
@@ -682,7 +684,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("писательница", DEFAULT_KRISTINA_PROFILE.persona_system_prompt)
 
         class DummyPriorPlugin:
-            def compute_prior(self, scope_id: str, metadata: dict[str, object]) -> ColdStartPrior:
+            def compute_prior(self, scope_id: str, metadata: Mapping[str, Any]) -> ColdStartPrior:
                 return ColdStartPrior(
                     archetype_tag="aesthetic_sensory",
                     initial_mode_offsets={"aesthetic_drive": 0.20, "creativity_357": 0.18},

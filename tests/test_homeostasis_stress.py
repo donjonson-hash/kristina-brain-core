@@ -211,3 +211,43 @@ def test_neuro_studio_telemetry_schema_and_5ht_mapping() -> None:
     assert decoded["rails"]["v_vital"] == 1.0
     assert decoded["lif_threshold_delta"] > 0.0
     assert nt.to_mapping()["5HT"] == 0.30
+
+
+def test_v141_wilson_noise_dedup_gc_rem_debt_and_rehydrate() -> None:
+    energy = EnergyHomeostasis(dedup_window_sec=10.0, max_dedup_entries=8)
+    nt = NeurotransmitterPool(ne=1.0, sht=0.20)
+    priors = EpistemicPriorEngine()
+    sleep_coord = HomeostaticSleepCoordinator()
+
+    # 1. При 8-10% шуме (9 успехов, 1 отказ) навык всё равно компилируется по Уилсону
+    priors.register_prior("evening_herbal_tea", authority_trust=0.76, context_slot="evening")
+    for _ in range(9):
+        priors.record_outcome("evening_herbal_tea", reward_rpe=0.80)
+    priors.record_outcome("evening_herbal_tea", reward_rpe=-0.25, pain_pulse=None)
+
+    # 2. 4 дня подряд NE=1.0: на 3-ю ночь срабатывает rem_debt_epochs и открывает REM
+    rem_history: list[bool] = []
+    for ep in range(1, 5):
+        nt.ne = 1.0
+        s = sleep_coord.begin_sleep_epoch(ep, energy, nt, priors.synaptic_entropy())
+        r = sleep_coord.commit_sleep_cycle(s, energy, nt, priors)
+        rem_history.append(r.rem_completed)
+    assert any(rem_history) is True
+    assert priors.priors["evening_herbal_tea"].promoted_to_habit is True
+
+    # 3. TTL/LRU-очистка _pain_dedup не даёт словарю пухнуть бесконечно
+    for i in range(30):
+        energy.inject_nociception(
+            NociceptivePulse(f"src_{i}", "burst", 0.5, timestamp=100.0 + i * 5.0), nt
+        )
+    assert len(energy._pain_dedup) <= 8
+
+    # 4. Реанимация сезонного правила из холодного архива
+    priors.register_prior("winter_ski_dryer", authority_trust=0.80)
+    priors.priors["winter_ski_dryer"].archived = True
+    energy.v_cognitive = 0.90
+    ok_reh, mode_reh, _ = priors.execute_rule(
+        "winter_ski_dryer", "evening", energy, nt, rehydrate_archived=True
+    )
+    assert ok_reh is True and mode_reh == "rehydrated_cognitive_synth"
+    assert priors.priors["winter_ski_dryer"].archived is False

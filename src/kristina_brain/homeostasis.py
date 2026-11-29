@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TypedDict
+from typing import Any, TypedDict
 
 
 class CognitiveRegime(StrEnum):
@@ -42,6 +44,17 @@ class HomeostasisTelemetry(TypedDict):
     degraded_mode: bool
 
 
+def wilson_lower_bound(successes: int, total: int, z: float = 1.645) -> float:
+    if total <= 0:
+        return 0.0
+    phat = successes / total
+    z2 = z * z
+    denom = 1.0 + z2 / total
+    center = phat + z2 / (2.0 * total)
+    spread = z * math.sqrt((phat * (1.0 - phat) + z2 / (4.0 * total)) / total)
+    return max(0.0, (center - spread) / denom)
+
+
 @dataclass(slots=True)
 class NeurotransmitterPool:
     da: float = 0.50
@@ -51,7 +64,7 @@ class NeurotransmitterPool:
     gaba: float = 0.30
 
     @classmethod
-    def from_mapping(cls, data: Mapping[str, float]) -> NeurotransmitterPool:
+    def from_mapping(cls, data: Mapping[str, Any]) -> NeurotransmitterPool:
         return cls(
             da=float(data.get("DA", data.get("da", 0.50))),
             ne=float(data.get("NE", data.get("ne", 0.20))),
@@ -80,7 +93,7 @@ class NociceptivePulse:
     causal_hash: str
     intensity: float
     is_invariant_breach: bool = False
-    timestamp: float = field(default_factory=time.monotonic)
+    timestamp: float = field(default_factory=time.time)
 
 
 @dataclass(slots=True)
@@ -93,7 +106,43 @@ class EnergyHomeostasis:
     torpor_locked: bool = False
     torpor_wake_hysteresis: float = 0.45
     dedup_window_sec: float = 30.0
+    max_dedup_entries: int = 512
     _pain_dedup: dict[tuple[str, str], float] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        self._gc_pain_dedup(time.time())
+        return {
+            "v_vital": 1.0,
+            "v_cognitive": round(self.v_cognitive, 6),
+            "v_plasticity": round(self.v_plasticity, 6),
+            "v_surge_reserve": round(self.v_surge_reserve, 6),
+            "torpor_locked": bool(self.torpor_locked),
+            "torpor_wake_hysteresis": float(self.torpor_wake_hysteresis),
+            "dedup_window_sec": float(self.dedup_window_sec),
+            "max_dedup_entries": int(self.max_dedup_entries),
+            "pain_dedup": [
+                [src, chash, round(ts, 4)]
+                for (src, chash), ts in self._pain_dedup.items()
+            ],
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> EnergyHomeostasis:
+        inst = cls(
+            v_vital=1.0,
+            v_cognitive=max(0.0, min(1.0, float(raw.get("v_cognitive", 1.0)))),
+            v_plasticity=max(0.0, min(1.0, float(raw.get("v_plasticity", 1.0)))),
+            v_surge_reserve=max(0.0, min(0.20, float(raw.get("v_surge_reserve", 0.20)))),
+            torpor_locked=bool(raw.get("torpor_locked", False)),
+            torpor_wake_hysteresis=float(raw.get("torpor_wake_hysteresis", 0.45)),
+            dedup_window_sec=float(raw.get("dedup_window_sec", 30.0)),
+            max_dedup_entries=int(raw.get("max_dedup_entries", 512)),
+        )
+        for entry in raw.get("pain_dedup", []) or []:
+            if isinstance(entry, (list, tuple)) and len(entry) == 3:
+                inst._pain_dedup[(str(entry[0]), str(entry[1]))] = float(entry[2])
+        inst._gc_pain_dedup(time.time())
+        return inst
 
     def cvi(self, nt: NeurotransmitterPool) -> float:
         score = (
@@ -105,27 +154,36 @@ class EnergyHomeostasis:
 
     def current_regime(self, nt: NeurotransmitterPool) -> CognitiveRegime:
         score = self.cvi(nt)
-        if score < 0.15:
+        if score < 0.15 or self.v_cognitive < 0.05:
             self.torpor_locked = True
             return CognitiveRegime.PROTECTIVE_TORPOR
 
         if self.torpor_locked:
-            if score >= self.torpor_wake_hysteresis:
+            if score >= self.torpor_wake_hysteresis and self.v_cognitive >= 0.20:
                 self.torpor_locked = False
             else:
                 return CognitiveRegime.PROTECTIVE_TORPOR
 
-        if score >= 0.70:
+        if self.v_cognitive < 0.35 or score < 0.40:
+            return CognitiveRegime.BIOROBOT_REFLEX
+        if score >= 0.70 and self.v_cognitive >= 0.65:
             return CognitiveRegime.FULL_AGENCY
-        if score >= 0.40:
-            return CognitiveRegime.ECONOMY_FOCUS
-        return CognitiveRegime.BIOROBOT_REFLEX
+        return CognitiveRegime.ECONOMY_FOCUS
 
     def effective_lif_threshold(
         self, base_v_th: float, nt: NeurotransmitterPool
     ) -> float:
         fatigue_gap = max(0.0, 0.75 - self.v_cognitive)
         return base_v_th + 0.35 * fatigue_gap + 0.25 * nt.gaba
+
+    def _gc_pain_dedup(self, now_ts: float) -> None:
+        cutoff = now_ts - self.dedup_window_sec
+        expired = [k for k, ts in self._pain_dedup.items() if ts <= cutoff]
+        for k in expired:
+            self._pain_dedup.pop(k, None)
+        while len(self._pain_dedup) >= self.max_dedup_entries:
+            oldest_key = min(self._pain_dedup, key=lambda k: self._pain_dedup[k])
+            self._pain_dedup.pop(oldest_key, None)
 
     def gate_and_consume(
         self,
@@ -170,6 +228,7 @@ class EnergyHomeostasis:
     def inject_nociception(
         self, pulse: NociceptivePulse, nt: NeurotransmitterPool
     ) -> bool:
+        self._gc_pain_dedup(pulse.timestamp)
         key = (pulse.source_id, pulse.causal_hash)
         prev_ts = self._pain_dedup.get(key)
         if prev_ts is not None and (pulse.timestamp - prev_ts) < self.dedup_window_sec:
@@ -211,16 +270,66 @@ class PriorRecord:
             return 1.0
         return (self.alpha / (self.alpha + self.beta)) * self.retention
 
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "prior_id": self.prior_id,
+            "context_slot": self.context_slot,
+            "is_hard_invariant": self.is_hard_invariant,
+            "alpha": round(self.alpha, 6),
+            "beta": round(self.beta, 6),
+            "confirmations": self.confirmations,
+            "contradictions": self.contradictions,
+            "used_in_epoch": self.used_in_epoch,
+            "retention": round(self.retention, 6),
+            "nociceptive_tag": self.nociceptive_tag,
+            "promoted_to_habit": self.promoted_to_habit,
+            "archived": self.archived,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> PriorRecord:
+        return cls(
+            prior_id=str(raw["prior_id"]),
+            context_slot=str(raw.get("context_slot", "any")),
+            is_hard_invariant=bool(raw.get("is_hard_invariant", False)),
+            alpha=float(raw.get("alpha", 1.60)),
+            beta=float(raw.get("beta", 0.40)),
+            confirmations=int(raw.get("confirmations", 0)),
+            contradictions=int(raw.get("contradictions", 0)),
+            used_in_epoch=bool(raw.get("used_in_epoch", False)),
+            retention=float(raw.get("retention", 1.0)),
+            nociceptive_tag=bool(raw.get("nociceptive_tag", False)),
+            promoted_to_habit=bool(raw.get("promoted_to_habit", False)),
+            archived=bool(raw.get("archived", False)),
+        )
+
 
 class EpistemicPriorEngine:
     REJECT_TRUST_FLOOR: float = 0.35
-    HABIT_TRUST_THRESHOLD: float = 0.82
+    HABIT_TRUST_THRESHOLD: float = 0.80
+    HABIT_WILSON_FLOOR: float = 0.64
     HABIT_MIN_CONFIRMATIONS: int = 5
     ARCHIVE_RETENTION_FLOOR: float = 0.25
 
     def __init__(self, clutter_capacity: float = 20.0) -> None:
         self.priors: dict[str, PriorRecord] = {}
         self.clutter_capacity = max(1.0, clutter_capacity)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "clutter_capacity": self.clutter_capacity,
+            "priors": {k: v.to_dict() for k, v in self.priors.items()},
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> EpistemicPriorEngine:
+        eng = cls(clutter_capacity=float(raw.get("clutter_capacity", 20.0)))
+        priors_raw = raw.get("priors", {})
+        if isinstance(priors_raw, Mapping):
+            for k, v in priors_raw.items():
+                if isinstance(v, Mapping):
+                    eng.priors[str(k)] = PriorRecord.from_dict(v)
+        return eng
 
     def register_prior(
         self,
@@ -262,10 +371,22 @@ class EpistemicPriorEngine:
         *,
         synth_cost: float = 0.08,
         habit_cost: float = 0.012,
+        rehydrate_archived: bool = True,
     ) -> tuple[bool, str, float]:
         rec = self.priors[prior_id]
         if rec.archived:
-            return False, "archived_pruned", 0.0
+            if not rehydrate_archived:
+                return False, "archived_pruned", 0.0
+            v_before = energy.v_cognitive
+            ok_reh, reg_reh = energy.gate_and_consume(
+                OpKind.COGNITIVE_SYNTH, synth_cost, nt, self.synaptic_entropy()
+            )
+            if not ok_reh:
+                return False, f"deferred_{reg_reh.value}", 0.0
+            rec.archived = False
+            rec.retention = 0.50
+            rec.used_in_epoch = True
+            return True, "rehydrated_cognitive_synth", v_before - energy.v_cognitive
 
         if rec.is_hard_invariant:
             ok, _ = energy.gate_and_consume(OpKind.VITAL_INVARIANT, 0.0, nt)
@@ -336,18 +457,22 @@ class EpistemicPriorEngine:
             if rec.used_in_epoch:
                 rec.retention = min(1.0, rec.retention + 0.15)
             elif not rec.nociceptive_tag and not rec.promoted_to_habit:
-                rec.retention *= 0.60
+                ebbinghaus_keep = 1.0 - (0.40 / (1.0 + 1.5 * rec.confirmations))
+                rec.retention *= ebbinghaus_keep
                 if rec.retention < self.ARCHIVE_RETENTION_FLOOR:
                     rec.archived = True
                     pruned += 1
                     rec.used_in_epoch = False
                     continue
 
+            total_trials = rec.confirmations + rec.contradictions
+            w_lb = wilson_lower_bound(rec.confirmations, total_trials)
             if (
                 rem_completed
                 and not rec.promoted_to_habit
-                and rec.contradictions == 0
+                and not rec.nociceptive_tag
                 and rec.confirmations >= self.HABIT_MIN_CONFIRMATIONS
+                and w_lb >= self.HABIT_WILSON_FLOOR
                 and rec.trust_weight >= self.HABIT_TRUST_THRESHOLD
             ):
                 rec.promoted_to_habit = True
@@ -387,6 +512,22 @@ class HomeostaticSleepCoordinator:
     def __init__(self) -> None:
         self._live_spent_cog: float = 0.0
         self._live_spent_plast: float = 0.0
+        self.rem_debt_epochs: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "rem_debt_epochs": self.rem_debt_epochs,
+            "live_spent_cog": round(self._live_spent_cog, 6),
+            "live_spent_plast": round(self._live_spent_plast, 6),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> HomeostaticSleepCoordinator:
+        inst = cls()
+        inst.rem_debt_epochs = int(raw.get("rem_debt_epochs", 0))
+        inst._live_spent_cog = float(raw.get("live_spent_cog", 0.0))
+        inst._live_spent_plast = float(raw.get("live_spent_plast", 0.0))
+        return inst
 
     def record_live_drain_during_sleep(
         self, dcog: float, dplast: float = 0.0
@@ -450,12 +591,21 @@ class HomeostaticSleepCoordinator:
         *,
         interrupted_by_crisis: bool = False,
     ) -> SleepRecoveryReport:
-        nrem_eff = 1.0 / (1.0 + 1.4 * max(0.0, nt.ne - 0.30))
-        nt.ne = max(0.08, nt.ne * (1.0 - 0.65 * nrem_eff))
+        debt_pressure = min(0.40, 0.24 * max(0, self.rem_debt_epochs - 1))
+        nrem_eff = min(
+            1.0,
+            (1.0 / (1.0 + 1.4 * max(0.0, nt.ne - 0.30))) + 0.5 * debt_pressure,
+        )
+        ne_clearance = min(0.88, 0.65 * nrem_eff + debt_pressure)
+        nt.ne = max(0.08, nt.ne * (1.0 - ne_clearance))
         nt.sht = min(1.0, nt.sht + 0.30 * nrem_eff)
         nt.gaba = 0.30
 
         rem_ok = (not interrupted_by_crisis) and (nt.ne <= 0.40)
+        if rem_ok:
+            self.rem_debt_epochs = 0
+        else:
+            self.rem_debt_epochs += 1
 
         total_syn, pruned_syn, promoted_hab = (0, 0, 0)
         if prior_engine is not None:
@@ -518,7 +668,6 @@ def build_homeostasis_telemetry(
     synaptic_entropy: float = 0.0,
     base_lif_v_th: float = 0.55,
 ) -> HomeostasisTelemetry:
-    """Формирует JSON-срез шин питания для /neuro-studio/api/live/{scope_id}."""
     regime = energy.current_regime(nt)
     cvi_val = energy.cvi(nt)
     eff_th = energy.effective_lif_threshold(base_lif_v_th, nt)
@@ -540,3 +689,365 @@ def build_homeostasis_telemetry(
             CognitiveRegime.PROTECTIVE_TORPOR,
         },
     }
+
+
+@dataclass(slots=True)
+class ScopeHomeostasisState:
+    energy: EnergyHomeostasis = field(default_factory=EnergyHomeostasis)
+    priors: EpistemicPriorEngine = field(
+        default_factory=lambda: EpistemicPriorEngine(clutter_capacity=20.0)
+    )
+    sleep_coord: HomeostaticSleepCoordinator = field(
+        default_factory=HomeostaticSleepCoordinator
+    )
+    nt_override: NeurotransmitterPool | None = None
+    sleep_epoch: int = 0
+    trivia_seq: int = 0
+    last_gate_code: str = "NOMINAL"
+    last_commit_sha256: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "energy": self.energy.to_dict(),
+            "priors": self.priors.to_dict(),
+            "sleep_coord": self.sleep_coord.to_dict(),
+            "nt_override": (
+                self.nt_override.to_mapping()
+                if self.nt_override is not None
+                else None
+            ),
+            "sleep_epoch": self.sleep_epoch,
+            "trivia_seq": self.trivia_seq,
+            "last_gate_code": self.last_gate_code,
+            "last_commit_sha256": self.last_commit_sha256,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> ScopeHomeostasisState:
+        nt_raw = raw.get("nt_override")
+        return cls(
+            energy=EnergyHomeostasis.from_dict(
+                raw.get("energy", {})
+                if isinstance(raw.get("energy"), Mapping)
+                else {}
+            ),
+            priors=EpistemicPriorEngine.from_dict(
+                raw.get("priors", {})
+                if isinstance(raw.get("priors"), Mapping)
+                else {}
+            ),
+            sleep_coord=HomeostaticSleepCoordinator.from_dict(
+                raw.get("sleep_coord", {})
+                if isinstance(raw.get("sleep_coord"), Mapping)
+                else {}
+            ),
+            nt_override=(
+                NeurotransmitterPool.from_mapping(nt_raw)
+                if isinstance(nt_raw, Mapping)
+                else None
+            ),
+            sleep_epoch=int(raw.get("sleep_epoch", 0)),
+            trivia_seq=int(raw.get("trivia_seq", 0)),
+            last_gate_code=str(raw.get("last_gate_code", "NOMINAL")),
+            last_commit_sha256=str(raw.get("last_commit_sha256", "")),
+        )
+
+
+class PersistentHomeostasisManager:
+    """Потокобезопасный менеджер гомеостаза с персистентностью в SQLite / Postgres."""
+
+    def __init__(self, store: Any = None) -> None:
+        self._store = store
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._fallback_mem: dict[str, dict[str, Any]] = {}
+        self._active_sleep_scopes: set[str] = set()
+
+    def _lock_for(self, scope_id: str) -> asyncio.Lock:
+        lk = self._locks.get(scope_id)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._locks[scope_id] = lk
+        return lk
+
+    async def load_state(self, scope_id: str) -> ScopeHomeostasisState:
+        getter = getattr(self._store, "get_homeostasis_state", None)
+        if callable(getter):
+            raw = await getter(scope_id)
+            if isinstance(raw, Mapping):
+                return ScopeHomeostasisState.from_dict(raw)
+            return ScopeHomeostasisState()
+        mem = self._fallback_mem.get(scope_id)
+        if mem is not None:
+            return ScopeHomeostasisState.from_dict(mem)
+        return ScopeHomeostasisState()
+
+    async def save_state(
+        self, scope_id: str, state: ScopeHomeostasisState
+    ) -> None:
+        payload = state.to_dict()
+        saver = getattr(self._store, "save_homeostasis_state", None)
+        if callable(saver):
+            await saver(scope_id, payload)
+        else:
+            self._fallback_mem[scope_id] = payload
+
+    async def reset_scope(self, scope_id: str) -> ScopeHomeostasisState:
+        async with self._lock_for(scope_id):
+            fresh = ScopeHomeostasisState()
+            await self.save_state(scope_id, fresh)
+            return fresh
+
+    async def prepare_ingest_gate(
+        self, scope_id: str, chem_dict: Mapping[str, float] | None = None
+    ) -> tuple[bool, CognitiveRegime]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(
+                chem_dict or {}
+            )
+            regime = st.energy.current_regime(nt)
+            allow_llm = regime in {
+                CognitiveRegime.FULL_AGENCY,
+                CognitiveRegime.ECONOMY_FOCUS,
+            }
+            if not allow_llm:
+                st.last_gate_code = f"DEFERRED_{regime.value.upper()}"
+                await self.save_state(scope_id, st)
+            return allow_llm, regime
+
+    async def record_ingest_step(
+        self,
+        *,
+        scope_id: str,
+        stim_map: Mapping[str, float],
+        chem_dict: Mapping[str, float],
+        used_llm: bool,
+        causal_id: str = "",
+    ) -> tuple[float, float, dict[str, Any]]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
+
+            conflict_lvl = max(
+                float(stim_map.get("sensor_conflict", 0.0)),
+                float(stim_map.get("conflict", 0.0)),
+            )
+            if conflict_lvl >= 0.65:
+                cid = causal_id or f"conflict_{round(conflict_lvl, 3)}"
+                accepted = st.energy.inject_nociception(
+                    NociceptivePulse(
+                        source_id=scope_id,
+                        causal_hash=cid,
+                        intensity=conflict_lvl,
+                    ),
+                    nt,
+                )
+                st.nt_override = nt
+                st.last_gate_code = (
+                    "NOCICEPTIVE_PAIN_SPIKE"
+                    if accepted
+                    else "NOCICEPTIVE_DEDUP_BLOCKED"
+                )
+
+            v_cog_before = st.energy.v_cognitive
+            v_plast_before = st.energy.v_plasticity
+            entropy = st.priors.synaptic_entropy()
+
+            if used_llm:
+                ok_c, reg = st.energy.gate_and_consume(
+                    OpKind.COGNITIVE_SYNTH, 0.035, nt, entropy
+                )
+                st.energy.gate_and_consume(
+                    OpKind.PLASTICITY_HEBB, 0.015, nt, entropy
+                )
+                if conflict_lvl < 0.65:
+                    st.last_gate_code = (
+                        "COGNITIVE_CONSUMED"
+                        if ok_c
+                        else f"DEFERRED_{reg.value.upper()}"
+                    )
+            else:
+                st.energy.gate_and_consume(
+                    OpKind.HABIT_GREEN, 0.005, nt, entropy
+                )
+                if conflict_lvl < 0.65 and st.energy.current_regime(nt) in {
+                    CognitiveRegime.BIOROBOT_REFLEX,
+                    CognitiveRegime.PROTECTIVE_TORPOR,
+                }:
+                    st.last_gate_code = (
+                        f"DEFERRED_{st.energy.current_regime(nt).value.upper()}"
+                    )
+
+            dcog = max(0.0, v_cog_before - st.energy.v_cognitive)
+            dplast = max(0.0, v_plast_before - st.energy.v_plasticity)
+            if scope_id in self._active_sleep_scopes and (dcog > 0 or dplast > 0):
+                st.sleep_coord.record_live_drain_during_sleep(dcog, dplast)
+
+            await self.save_state(scope_id, st)
+            tm = self._format_telemetry(st, nt, llm_deferred=(not used_llm and st.energy.current_regime(nt) in {CognitiveRegime.BIOROBOT_REFLEX, CognitiveRegime.PROTECTIVE_TORPOR}))
+            return st.energy.v_cognitive, st.energy.v_plasticity, tm
+
+    async def record_heartbeat(
+        self,
+        *,
+        scope_id: str,
+        chem_dict: Mapping[str, float],
+        is_quiet: bool,
+    ) -> dict[str, Any]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
+            if is_quiet:
+                st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=0.25)
+                if st.nt_override is not None:
+                    st.nt_override = nt
+                await self.save_state(scope_id, st)
+            regime = st.energy.current_regime(nt)
+            degraded = regime in {
+                CognitiveRegime.BIOROBOT_REFLEX,
+                CognitiveRegime.PROTECTIVE_TORPOR,
+            }
+            return self._format_telemetry(st, nt, llm_deferred=degraded)
+
+    async def register_seed_priors(
+        self, scope_id: str, prior_weights: Mapping[str, float]
+    ) -> None:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            for key, weight in prior_weights.items():
+                is_brake = float(weight) <= -0.85
+                auth = 1.0 if is_brake else max(0.1, min(0.95, abs(float(weight))))
+                st.priors.register_prior(
+                    str(key),
+                    authority_trust=auth,
+                    is_hard_invariant=is_brake,
+                )
+            await self.save_state(scope_id, st)
+
+    async def run_sleep_epoch(
+        self,
+        scope_id: str,
+        *,
+        chem_dict: Mapping[str, float] | None = None,
+        interrupted_by_crisis: bool = False,
+    ) -> tuple[SleepRecoveryReport, dict[str, Any]]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(
+                chem_dict or {}
+            )
+            st.sleep_epoch += 1
+            snap = st.sleep_coord.begin_sleep_epoch(
+                st.sleep_epoch,
+                st.energy,
+                nt,
+                st.priors.synaptic_entropy(),
+            )
+            rep = st.sleep_coord.commit_sleep_cycle(
+                snap,
+                st.energy,
+                nt,
+                st.priors,
+                interrupted_by_crisis=interrupted_by_crisis,
+            )
+            st.nt_override = nt
+            st.last_commit_sha256 = rep.commit_sha256
+            st.last_gate_code = (
+                "REM_CONSOLIDATED"
+                if rep.rem_completed
+                else "NREM_ONLY_HIGH_NE"
+            )
+            await self.save_state(scope_id, st)
+            return rep, self._format_telemetry(st, nt, llm_deferred=False)
+
+    async def get_telemetry(
+        self,
+        scope_id: str,
+        *,
+        chem_dict: Mapping[str, float],
+        is_quiet: bool = False,
+    ) -> dict[str, Any]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
+            if is_quiet and st.nt_override is None:
+                st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=0.05)
+                await self.save_state(scope_id, st)
+            degraded = st.energy.current_regime(nt) in {
+                CognitiveRegime.BIOROBOT_REFLEX,
+                CognitiveRegime.PROTECTIVE_TORPOR,
+            }
+            return self._format_telemetry(st, nt, llm_deferred=degraded)
+
+    async def apply_sandbox_cognitive_load(
+        self, scope_id: str, chem_dict: Mapping[str, float]
+    ) -> tuple[bool, CognitiveRegime]:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
+            for _ in range(3):
+                st.trivia_seq += 1
+                st.priors.register_prior(
+                    f"clutter_{st.trivia_seq}", authority_trust=0.52
+                )
+            ok_gate, reg = st.energy.gate_and_consume(
+                OpKind.COGNITIVE_SYNTH,
+                0.16,
+                nt,
+                st.priors.synaptic_entropy(),
+            )
+            st.nt_override = nt
+            st.last_gate_code = (
+                "COGNITIVE_CONSUMED"
+                if ok_gate
+                else f"DEFERRED_{reg.value.upper()}"
+            )
+            await self.save_state(scope_id, st)
+            return ok_gate, reg
+
+    async def apply_sandbox_nociceptive_shock(
+        self,
+        scope_id: str,
+        chem_dict: Mapping[str, float],
+        causal_id: str,
+    ) -> bool:
+        async with self._lock_for(scope_id):
+            st = await self.load_state(scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
+            surge_before = st.energy.v_surge_reserve
+            accepted = st.energy.inject_nociception(
+                NociceptivePulse("sandbox_nociceptor", causal_id, 0.88), nt
+            )
+            if accepted and surge_before == 0.0:
+                st.energy.v_cognitive = max(0.0, st.energy.v_cognitive - 0.12)
+                st.energy.v_plasticity = max(0.0, st.energy.v_plasticity - 0.15)
+            st.nt_override = nt
+            if not accepted:
+                st.last_gate_code = "NOCICEPTIVE_DEDUP_BLOCKED"
+            elif st.energy.v_surge_reserve < surge_before:
+                st.last_gate_code = "NOCICEPTIVE_SURGE_FIRED"
+            else:
+                st.last_gate_code = "NOCICEPTIVE_PAIN_SPIKE"
+            await self.save_state(scope_id, st)
+            return accepted
+
+    def _format_telemetry(
+        self,
+        st: ScopeHomeostasisState,
+        nt: NeurotransmitterPool,
+        *,
+        llm_deferred: bool,
+    ) -> dict[str, Any]:
+        base = build_homeostasis_telemetry(
+            energy=st.energy,
+            nt=nt,
+            synaptic_entropy=st.priors.synaptic_entropy(),
+        )
+        return {
+            **base,
+            "sleep_epoch": st.sleep_epoch,
+            "rem_debt_epochs": st.sleep_coord.rem_debt_epochs,
+            "last_gate_code": st.last_gate_code,
+            "last_commit_sha256": st.last_commit_sha256,
+            "llm_deferred_low_voltage": llm_deferred,
+        }

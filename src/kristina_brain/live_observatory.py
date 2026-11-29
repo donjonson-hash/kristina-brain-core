@@ -541,10 +541,16 @@ async def _build_zero_pii_snapshot(engine: Any, scope_id: str) -> dict[str, Any]
             "chain_state": chain_state,
             "cognitive_chain": chain_state["cognitive_chain"],
         },
-        "homeostasis": _build_scope_homeostasis_dict(
-            scope_id=scope_id,
-            chem_dict=chem_dict,
-            is_quiet=is_quiet,
+        "homeostasis": (
+            await engine.homeostasis.get_telemetry(
+                scope_id, chem_dict=chem_dict, is_quiet=is_quiet
+            )
+            if getattr(engine, "homeostasis", None) is not None
+            else _build_scope_homeostasis_dict(
+                scope_id=scope_id,
+                chem_dict=chem_dict,
+                is_quiet=is_quiet,
+            )
         ),
         "pii_redacted": True,
     }
@@ -664,6 +670,8 @@ def create_observatory_router(
         if payload.action == "reset":
             await eng.synapses.reset_circuit(target_scope)
             reset_scope_homeostasis(target_scope)
+            if getattr(eng, "homeostasis", None) is not None:
+                await eng.homeostasis.reset_scope(target_scope)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             snap = await _build_zero_pii_snapshot(eng, target_scope)
             return {
