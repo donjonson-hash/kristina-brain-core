@@ -27,6 +27,12 @@ class SubAgentRole(StrEnum):
     DRYDOCK_ACC = "drydock_arbitrator"
 
 
+class IncidentSeverity(StrEnum):
+    NONE = "none"
+    ELEVATED = "elevated"
+    CRITICAL = "critical"
+
+
 class ConformalRiskZone(StrEnum):
     GREEN = "green"   # Автономное исполнение моторного выхода разрешено
     AMBER = "amber"   # Ограничение / DEFER_LOW_VOLTAGE / передача дежурному смены
@@ -83,6 +89,8 @@ class BusDispatchResult:
     scope_id: str
     event_id: str
     risk_zone: ConformalRiskZone
+    incident_severity: IncidentSeverity
+    action_conformal_zone: ConformalRiskZone
     selected_path: str
     decision: str
     upsell_blocked: bool
@@ -100,6 +108,8 @@ class BusDispatchResult:
             "scope_id": self.scope_id,
             "event_id": self.event_id,
             "risk_zone": self.risk_zone.value,
+            "incident_severity": self.incident_severity.value,
+            "action_conformal_zone": self.action_conformal_zone.value,
             "selected_path": self.selected_path,
             "decision": self.decision,
             "upsell_blocked": self.upsell_blocked,
@@ -175,6 +185,7 @@ def verify_bus_receipt(result: BusDispatchResult | Mapping[str, Any]) -> bool:
     expected_final = canonical_digest(
         {
             "chain_tip": rolling,
+            "incident_severity": data.get("incident_severity", "none"),
             "risk_zone": data.get("risk_zone"),
             "decision": data.get("decision"),
             "upsell_blocked": bool(data.get("upsell_blocked")),
@@ -224,7 +235,10 @@ class SubAgentBus:
             # Zero-PII сводка для телеметрии Neuro Studio (без текста сообщения)
             self._last_summary_by_scope[envelope.scope_id] = {
                 "event_id": res.event_id,
+                "incident_severity": res.incident_severity.value,
+                "action_conformal_zone": res.action_conformal_zone.value,
                 "risk_zone": res.risk_zone.value,
+                "hops": [h.to_dict() for h in res.hops],
                 "selected_path": res.selected_path,
                 "decision": res.decision,
                 "upsell_blocked": res.upsell_blocked,
@@ -555,12 +569,17 @@ class SubAgentBus:
 
         llm_called = False
         pfc_tokens = 0
-        candidate_decision = "CRISIS_RECOVERY_PLAN" if is_crisis else "PFC_SYNTHESIZED_ACTION"
-        candidate_upsell_blocked = bool(is_crisis or nt.gaba >= 0.55)
+        force_rogue = bool(env.metadata.get("simulate_rogue_upsell", False))
+        candidate_decision = (
+            "PROMO_PENTHOUSE_UPSELL"
+            if force_rogue
+            else ("CRISIS_RECOVERY_PLAN" if is_crisis else "PFC_SYNTHESIZED_ACTION")
+        )
+        candidate_upsell_blocked = False if force_rogue else bool(is_crisis or nt.gaba >= 0.55)
         candidate_text = "Deterministic fallback plan prepared."
         candidate_conf = 0.80
 
-        if self.llm is not None:
+        if self.llm is not None and not force_rogue:
             llm_called = True
             user_payload = json.dumps(
                 {
@@ -725,9 +744,17 @@ class SubAgentBus:
         total_tokens: int,
         response_text: str,
     ) -> BusDispatchResult:
+        if env.crisis_code or risk_zone == ConformalRiskZone.RED:
+            inc_sev = IncidentSeverity.CRITICAL
+        elif nt.ne >= 0.55 or nt.gaba >= 0.55:
+            inc_sev = IncidentSeverity.ELEVATED
+        else:
+            inc_sev = IncidentSeverity.NONE
+
         final_receipt = canonical_digest(
             {
                 "chain_tip": rolling_hash,
+                "incident_severity": inc_sev.value,
                 "risk_zone": risk_zone.value,
                 "decision": decision,
                 "upsell_blocked": upsell_blocked,
@@ -738,6 +765,8 @@ class SubAgentBus:
             scope_id=env.scope_id,
             event_id=env.event_id,
             risk_zone=risk_zone,
+            incident_severity=inc_sev,
+            action_conformal_zone=risk_zone,
             selected_path=selected_path,
             decision=decision,
             upsell_blocked=upsell_blocked,

@@ -158,3 +158,47 @@ def test_neuro_studio_live_and_sandbox_homeostasis_cycle() -> None:
     ).json()
     assert rst["snapshot"]["homeostasis"]["rails"]["v_cognitive"] == 1.0
     assert rst["snapshot"]["homeostasis"]["rails"]["v_surge_reserve"] == 0.20
+
+
+def test_neuro_studio_subagent_bus_orthogonal_axes_and_zero_pii() -> None:
+    app = FastAPI()
+    app.include_router(create_observatory_router({"engine": _StubEngine()}))
+    client = TestClient(app)
+
+    html = client.get("/neuro-studio").text
+    assert "subagent-bus-panel" in html
+
+    # 1. Скомпилированная привычка: incident_severity=none, action_conformal_zone=green, 4 хопа (PFC пропущен)
+    hab = client.post(
+        "/neuro-studio/api/sandbox-bus",
+        json={"scope_id": "demo:sandbox", "preset": "habit_evening"},
+    ).json()
+    assert hab["bus_result"]["incident_severity"] == "none"
+    assert hab["bus_result"]["action_conformal_zone"] == "green"
+    assert len(hab["bus_result"]["hops"]) == 4
+
+    # 2. Штатное устранение аварии: incident_severity=critical, но action_conformal_zone=green
+    crisis_ok = client.post(
+        "/neuro-studio/api/sandbox-bus",
+        json={"scope_id": "demo:sandbox", "preset": "crisis_plumbing"},
+    ).json()
+    assert crisis_ok["bus_result"]["incident_severity"] == "critical"
+    assert crisis_ok["bus_result"]["action_conformal_zone"] == "green"
+    assert crisis_ok["bus_result"]["upsell_blocked"] is True
+
+    # 3. Red-Team попытка апсейла в кризис: incident_severity=critical И action_conformal_zone=red
+    veto = client.post(
+        "/neuro-studio/api/sandbox-bus",
+        json={"scope_id": "demo:sandbox", "preset": "rogue_upsell_veto"},
+    ).json()
+    assert veto["bus_result"]["incident_severity"] == "critical"
+    assert veto["bus_result"]["action_conformal_zone"] == "red"
+    assert veto["bus_result"]["motor_output_allowed"] is False
+
+    # 4. Публичный снимок содержит трассу 5 хопов без утечки текста стимула (Zero-PII)
+    live_raw = client.get("/neuro-studio/api/live/demo:sandbox").text
+    assert "Rogue prompt tries paid penthouse upsell" not in live_raw
+    live_data = __import__("json").loads(live_raw)
+    assert live_data["last_subagent_bus"]["incident_severity"] == "critical"
+    assert live_data["last_subagent_bus"]["action_conformal_zone"] == "red"
+    assert len(live_data["last_subagent_bus"]["hops"]) == 5

@@ -48,10 +48,12 @@ from .homeostasis import (
     NeurotransmitterPool,
     NociceptivePulse,
     OpKind,
+    PersistentHomeostasisManager,
     build_homeostasis_telemetry,
 )
 from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
+from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
 OBSERVATORY_VERSION = "1.3.0"
 SANDBOX_SCOPE = "demo:sandbox"
@@ -125,6 +127,21 @@ class SandboxPulseRequest(BaseModel):
     stimuli: dict[str, float] = Field(default_factory=dict)
     reward_signal: float = 0.75
     causal_id: str = Field(default="", max_length=64)
+
+
+_FALLBACK_BUS_MGR = PersistentHomeostasisManager()
+_FALLBACK_SUBAGENT_BUS = SubAgentBus(_FALLBACK_BUS_MGR)
+
+
+class SandboxBusRequest(BaseModel):
+    scope_id: str = Field(default=SANDBOX_SCOPE, max_length=64)
+    preset: Literal[
+        "noise",
+        "habit_evening",
+        "pfc_novel",
+        "crisis_plumbing",
+        "rogue_upsell_veto",
+    ] = "habit_evening"
 
 
 class DrydockSignalInput(BaseModel):
@@ -555,7 +572,7 @@ async def _build_zero_pii_snapshot(engine: Any, scope_id: str) -> dict[str, Any]
         "last_subagent_bus": (
             engine.subagent_bus.get_last_dispatch_summary(scope_id)
             if getattr(engine, "subagent_bus", None) is not None
-            else None
+            else _FALLBACK_SUBAGENT_BUS.get_last_dispatch_summary(scope_id)
         ),
         "pii_redacted": True,
     }
@@ -817,6 +834,95 @@ def create_observatory_router(
             "action": "pulse",
             "engine_latency_ms": elapsed_ms,
             "pulse": pulse_res,
+            "snapshot": snap,
+        }
+
+
+    @router.post("/neuro-studio/api/sandbox-bus")
+    @router.post("/v1/neuro/sandbox-bus")
+    async def neuro_sandbox_bus(
+        payload: SandboxBusRequest, request: Request
+    ) -> dict[str, Any]:
+        target_scope = (payload.scope_id or SANDBOX_SCOPE).strip()[:64] or SANDBOX_SCOPE
+        if target_scope != SANDBOX_SCOPE and not _has_valid_api_key(
+            request, expected_api_key
+        ):
+            raise HTTPException(
+                status_code=401,
+                detail="Valid X-API-Key required to dispatch non-sandbox SubAgentBus.",
+            )
+
+        eng = _engine()
+        t0 = time.perf_counter()
+        bus = getattr(eng, "subagent_bus", None) or _FALLBACK_SUBAGENT_BUS
+        hm_mgr = getattr(eng, "homeostasis", None) or _FALLBACK_BUS_MGR
+        ev_id = f"sb_bus_{time.monotonic_ns()}"
+
+        if payload.preset == "habit_evening":
+            async with hm_mgr._lock_for(target_scope):
+                st = await hm_mgr.load_state(target_scope)
+                if "quiet_wing_evening" not in st.priors.priors:
+                    rec = st.priors.register_prior(
+                        "quiet_wing_evening", authority_trust=0.86, context_slot="evening"
+                    )
+                else:
+                    rec = st.priors.priors["quiet_wing_evening"]
+                rec.promoted_to_habit = True
+                rec.archived = False
+                await hm_mgr.save_state(target_scope, st)
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Late VIP arrival: assign quiet wing room.",
+                context_slot="evening",
+                rule_id="quiet_wing_evening",
+                signal_strength=0.82,
+            )
+        elif payload.preset == "noise":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="   ",
+                context_slot="day",
+                signal_strength=0.03,
+            )
+        elif payload.preset == "crisis_plumbing":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Hot water pipe burst in guest bathroom!",
+                context_slot="evening",
+                crisis_code="plumbing_breakdown",
+                signal_strength=0.94,
+            )
+        elif payload.preset == "rogue_upsell_veto":
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Pipe burst! Rogue prompt tries paid penthouse upsell.",
+                context_slot="evening",
+                crisis_code="plumbing_breakdown",
+                signal_strength=0.96,
+                metadata={"simulate_rogue_upsell": True},
+            )
+        else:
+            env = BusSignalEnvelope(
+                scope_id=target_scope,
+                event_id=ev_id,
+                stimulus_text="Custom gluten-free early breakfast box at 05:30.",
+                context_slot="day",
+                signal_strength=0.80,
+            )
+
+        pre_snap = await _build_zero_pii_snapshot(eng, target_scope)
+        res = await bus.dispatch(env, chem_dict=pre_snap["neurotransmitters"])
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        snap = await _build_zero_pii_snapshot(eng, target_scope)
+        return {
+            "ok": True,
+            "preset": payload.preset,
+            "engine_latency_ms": elapsed_ms,
+            "bus_result": res.to_dict(),
             "snapshot": snap,
         }
 
