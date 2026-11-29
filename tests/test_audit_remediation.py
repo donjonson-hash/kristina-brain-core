@@ -299,6 +299,10 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
                         "brain_pulse_synapses",
                         "brain_sleep_consolidate",
                         "brain_shadow_summary",
+                "brain_subagent_dispatch",
+                "brain_homeostasis_status",
+                "brain_manage_priors",
+                "brain_verify_bus_receipt",
                     },
                 )
 

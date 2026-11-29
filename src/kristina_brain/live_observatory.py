@@ -552,6 +552,11 @@ async def _build_zero_pii_snapshot(engine: Any, scope_id: str) -> dict[str, Any]
                 is_quiet=is_quiet,
             )
         ),
+        "last_subagent_bus": (
+            engine.subagent_bus.get_last_dispatch_summary(scope_id)
+            if getattr(engine, "subagent_bus", None) is not None
+            else None
+        ),
         "pii_redacted": True,
     }
 

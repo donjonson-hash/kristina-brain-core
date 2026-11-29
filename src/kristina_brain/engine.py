@@ -40,6 +40,7 @@ from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
+from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
 
@@ -83,6 +84,7 @@ class BrainEngine:
         self.shadow_telemetry = AsyncShadowTelemetryStore(store)
         self.homeostasis = PersistentHomeostasisManager(store)
         self.sleep_worker.homeostasis = self.homeostasis
+        self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
     async def start(self) -> None:
         await self.store.initialize()
@@ -553,3 +555,31 @@ class BrainEngine:
             if rep.dream_seed
             else None,
         }
+
+    async def dispatch_subagents(
+        self,
+        *,
+        scope_id: str = "default",
+        event_id: str,
+        stimulus_text: str,
+        context_slot: str = "day",
+        rule_id: str | None = None,
+        signal_strength: float = 0.75,
+        crisis_code: str | None = None,
+    ) -> BusDispatchResult:
+        """Маршрутизирует сигнал через кремниевую шину подагентов отделов мозга."""
+        fast = await self.emotions.get_emotional_state(scope_id)
+        mode_snap = await self.modes.snapshot(scope_id)
+        chem = NeuromodulatorField.from_brain_state(
+            fast, mode_snap, is_quiet_hours=bool(fast.get("is_night", False))
+        )
+        env = BusSignalEnvelope(
+            scope_id=scope_id,
+            event_id=event_id,
+            stimulus_text=stimulus_text,
+            context_slot=context_slot,
+            rule_id=rule_id,
+            signal_strength=signal_strength,
+            crisis_code=crisis_code,
+        )
+        return await self.subagent_bus.dispatch(env, chem_dict=chem.to_dict())
