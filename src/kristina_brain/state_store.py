@@ -67,6 +67,14 @@ class StateStore(Protocol):
         """
         ...
 
+    async def try_reserve_event(self, event_tuple: tuple[str, str, str, str]) -> bool:
+        """Ранний атомарный резерв события (B.5): True — первая доставка.
+
+        False — дубль (вызывавший обязан вернуть no-op без LLM, энергии и
+        импульсов); несовпадение input_sha256 при том же event_id — ValueError.
+        """
+        ...
+
     async def record_experiment_once(
         self, scope_id: str, experiment_id: str, outcome: str, applied_at: str
     ) -> bool: ...
@@ -84,6 +92,22 @@ class StateStore(Protocol):
     # --- Персистентные кулдауны проактивности (AUD-05) ---
     async def get_proactive_schedule(self, scope_id: str) -> ProactiveScheduleRecord: ...
     async def upsert_proactive_schedule(self, record: ProactiveScheduleRecord) -> None: ...
+    async def try_claim_proactive_slot(
+        self,
+        scope_id: str,
+        *,
+        claimed_at: datetime,
+        next_opportunity_at: datetime,
+        cutoff_24h: datetime,
+        recent_intentions: Sequence[str],
+    ) -> bool:
+        """Атомарный захват слота проактивной отправки (B.5).
+
+        Одна транзакция: условие (next_opportunity_at IS NULL OR <= claimed_at),
+        инкремент proactive_count_24h с 24-часовым сбросом. Ровно один
+        победитель среди параллельных heartbeat_tick(commit_proactive_send).
+        """
+        ...
 
     # --- Якоря физического контекста и часового пояса собеседника (v0.5.0) ---
     async def get_world_anchor(self, scope_id: str) -> WorldStateAnchor: ...
@@ -493,6 +517,42 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def try_reserve_event(self, event_tuple: tuple[str, str, str, str]) -> bool:
+        session_sha, event_id, input_sha, applied_at = event_tuple
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                existing = conn.execute(
+                    """
+                    SELECT input_sha256 FROM emotional_message_events
+                    WHERE session_sha256 = ? AND event_id = ?
+                    """,
+                    (session_sha, event_id),
+                ).fetchone()
+                if existing is not None:
+                    conn.execute("ROLLBACK;")
+                    if existing["input_sha256"] != input_sha:
+                        raise ValueError(
+                            f"Idempotency conflict for event_id={event_id}: different input_sha256"
+                        )
+                    return False
+                conn.execute(
+                    """
+                    INSERT INTO emotional_message_events(session_sha256, event_id, input_sha256, applied_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (session_sha, event_id, input_sha, applied_at),
+                )
+                conn.execute("COMMIT;")
+                return True
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+
+        return await self._run(_op)
+
     async def record_experiment_once(
         self,
         scope_id: str,
@@ -670,6 +730,72 @@ class AsyncSQLiteStateStore:
                 raise
 
         await self._run(_op)
+
+    async def try_claim_proactive_slot(
+        self,
+        scope_id: str,
+        *,
+        claimed_at: datetime,
+        next_opportunity_at: datetime,
+        cutoff_24h: datetime,
+        recent_intentions: Sequence[str],
+    ) -> bool:
+        recent_json = json.dumps(
+            [str(item) for item in list(recent_intentions)[-10:]], ensure_ascii=False
+        )
+        claimed_iso = claimed_at.isoformat()
+        next_iso = next_opportunity_at.isoformat()
+        cutoff_iso = cutoff_24h.isoformat()
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                row = conn.execute(
+                    """
+                    SELECT last_proactive_at, next_opportunity_at, proactive_count_24h
+                    FROM proactive_runtime_state WHERE scope_id = ?
+                    """,
+                    (scope_id,),
+                ).fetchone()
+                if (
+                    row is not None
+                    and row["next_opportunity_at"]
+                    and row["next_opportunity_at"] > claimed_iso
+                ):
+                    conn.execute("ROLLBACK;")
+                    return False
+                new_count = 1
+                if (
+                    row is not None
+                    and row["last_proactive_at"]
+                    and row["last_proactive_at"] > cutoff_iso
+                ):
+                    new_count = int(row["proactive_count_24h"]) + 1
+                conn.execute(
+                    """
+                    INSERT INTO proactive_runtime_state(
+                        scope_id, last_proactive_at, next_opportunity_at,
+                        proactive_count_24h, recent_intentions_json, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(scope_id) DO UPDATE SET
+                        last_proactive_at = excluded.last_proactive_at,
+                        next_opportunity_at = excluded.next_opportunity_at,
+                        proactive_count_24h = excluded.proactive_count_24h,
+                        recent_intentions_json = excluded.recent_intentions_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (scope_id, claimed_iso, next_iso, new_count, recent_json, now_iso),
+                )
+                conn.execute("COMMIT;")
+                return True
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+
+        return await self._run(_op)
 
     async def insert_shadow_telemetry_once(self, row: Mapping[str, Any]) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:

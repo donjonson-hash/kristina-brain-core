@@ -298,6 +298,37 @@ class AsyncPostgresStateStore:
             )
             return True
 
+    async def try_reserve_event(self, event_tuple: tuple[str, str, str, str]) -> bool:
+        session_sha, event_id, input_sha, applied_iso = event_tuple
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                """
+                INSERT INTO emotional_message_events(session_sha256, event_id, input_sha256, applied_at)
+                VALUES ($1, $2, $3, $4)
+                ON CONFLICT (session_sha256, event_id) DO NOTHING
+                RETURNING event_id
+                """,
+                session_sha,
+                event_id,
+                input_sha,
+                _dt_utc(applied_iso) or datetime.now(UTC),
+            )
+            if row is not None:
+                return True
+            # отдельный statement: READ COMMITTED даёт свежий снапшот, иначе
+            # конкурирующий INSERT, разблокированный нашим ON CONFLICT, остаётся
+            # невидимым (ложный ValueError «different input_sha256» — замер B.5)
+            existing = await conn.fetchrow(
+                "SELECT input_sha256 FROM emotional_message_events"
+                " WHERE session_sha256 = $1 AND event_id = $2",
+                session_sha,
+                event_id,
+            )
+            if existing is not None and existing["input_sha256"] != input_sha:
+                raise ValueError(f"Idempotency conflict for event_id={event_id}")
+            return False
+
     async def record_experiment_once(self, scope_id: str, experiment_id: str, outcome: str, applied_at: str) -> bool:
         pool = await self._ensure_pool()
         async with pool.acquire() as conn, conn.transaction():
@@ -449,6 +480,53 @@ class AsyncPostgresStateStore:
                 recent_json,
                 datetime.now(UTC),
             )
+
+    async def try_claim_proactive_slot(
+        self,
+        scope_id: str,
+        *,
+        claimed_at: datetime,
+        next_opportunity_at: datetime,
+        cutoff_24h: datetime,
+        recent_intentions: Sequence[str],
+    ) -> bool:
+        pool = await self._ensure_pool()
+        recent_json = json.dumps(
+            [str(item) for item in list(recent_intentions)[-10:]], ensure_ascii=False
+        )
+        async with pool.acquire() as conn, conn.transaction():
+            # условный upsert: WHERE-гейт даёт ровно одного победителя,
+            # CASE атомарно инкрементирует счётчик с 24-часовым сбросом
+            row = await conn.fetchrow(
+                """
+                INSERT INTO proactive_runtime_state(
+                    scope_id, last_proactive_at, next_opportunity_at,
+                    proactive_count_24h, recent_intentions_json, updated_at
+                )
+                VALUES ($1, $2, $3, 1, $4::jsonb, $5)
+                ON CONFLICT (scope_id) DO UPDATE SET
+                    last_proactive_at = EXCLUDED.last_proactive_at,
+                    next_opportunity_at = EXCLUDED.next_opportunity_at,
+                    proactive_count_24h = CASE
+                        WHEN proactive_runtime_state.last_proactive_at IS NULL
+                             OR proactive_runtime_state.last_proactive_at <= $6
+                        THEN 1
+                        ELSE proactive_runtime_state.proactive_count_24h + 1
+                    END,
+                    recent_intentions_json = EXCLUDED.recent_intentions_json,
+                    updated_at = EXCLUDED.updated_at
+                WHERE proactive_runtime_state.next_opportunity_at IS NULL
+                      OR proactive_runtime_state.next_opportunity_at <= $2
+                RETURNING scope_id
+                """,
+                scope_id,
+                claimed_at,
+                next_opportunity_at,
+                recent_json,
+                datetime.now(UTC),
+                cutoff_24h,
+            )
+            return row is not None
 
     async def get_world_anchor(self, scope_id: str) -> WorldStateAnchor:
         pool = await self._ensure_pool()

@@ -124,6 +124,30 @@ class BrainEngine:
         utc_now = self.clock.now_utc()
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
+        # B.5: ранняя идемпотентность — резерв события ДО gate/LLM/энергии.
+        # Параллельные повторные доставки одного (scope_id, event_id) не
+        # тратят LLM-вызовы, энергию PersonEnergyBudget и синаптические импульсы.
+        reserved = await self.store.try_reserve_event(
+            (ev.session_sha256, ev.event_id, ev.input_sha256, utc_now.isoformat())
+        )
+        if not reserved:
+            return {
+                "scope_id": scope_id,
+                "event_id": event_id,
+                "event_applied": False,
+                "duplicate": True,
+                "mode_event_applied": False,
+                "appraisal": None,
+                "fast_state": await self.emotions.get_emotional_state(scope_id),
+                "neural_pulse": None,
+                "response_pacing": None,
+                "world_anchor": None,
+                "dialogue_state": None,
+                "scheduled_intention_id": None,
+                "dominant_modes": [],
+                "homeostasis": None,
+            }
+
         _hm_allow_llm, _ = await self.homeostasis.prepare_ingest_gate(scope_id)
         _hm_used_llm = False
         appraisal = explicit_appraisal
@@ -148,7 +172,8 @@ class BrainEngine:
             reaction=reaction,
             intensity=intensity,
             reflection=reflection,
-            event=ev,
+            # журнал emotional_message_events уже пополнен ранним резервом
+            event=None,
         )
 
         mode_applied = await self.modes.apply_message_event(
@@ -355,16 +380,23 @@ class BrainEngine:
 
         if commit_proactive_send and effective.action == "message":
             new_intentions = tuple(list(schedule.recent_intentions[-9:]) + [effective.intention or "talk"])
-            await self.store.upsert_proactive_schedule(
-                ProactiveScheduleRecord(
-                    scope_id=scope_id,
-                    last_user_activity=schedule.last_user_activity,
-                    last_proactive_at=utc_now,
-                    next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
-                    proactive_count_24h=count_24h + 1,
-                    recent_intentions=new_intentions,
-                )
+            # B.5: атомарный слот — ровно один победитель среди параллельных
+            # тиков; счётчик и кулдаун меняются одной транзакцией в сторе.
+            claimed = await self.store.try_claim_proactive_slot(
+                scope_id,
+                claimed_at=utc_now,
+                next_opportunity_at=utc_now
+                + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+                cutoff_24h=utc_now - timedelta(hours=24),
+                recent_intentions=new_intentions,
             )
+            if not claimed:
+                effective = AutonomousDecision(
+                    action="none",
+                    intention=None,
+                    score=0.0,
+                    reason="cooldown",
+                )
 
         for_llm = fast_state["for_llm"]
         if dual_clock["prompt_line"]:
