@@ -10,3 +10,10 @@ __pycache__/
 dist/
 *.egg-info/
 build/
+
+# Local environment and private key material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
