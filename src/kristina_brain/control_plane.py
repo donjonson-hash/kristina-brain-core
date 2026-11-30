@@ -12,16 +12,21 @@ Commercial Cloud Control Plane MVP (v1.1.0) — FastAPI REST Gateway, Signed Web
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
+import socket
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
+from pydantic import BaseModel, Field
 
 from .appraisal import Appraisal
 from .clock import ClockProvider
@@ -140,6 +145,26 @@ function headers() {
   if (k) h["X-API-Key"] = k;
   return h;
 }
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+}
+function renderBars(container, rows) {
+  container.textContent = "";
+  for (const r of rows) {
+    const row = el("div", "bar-row");
+    row.appendChild(el("span", "", r.label));
+    const track = el("div", "bar-track");
+    const fill = el("div", "bar-fill" + (r.cls ? " " + r.cls : ""));
+    fill.style.width = r.pct + "%";
+    track.appendChild(fill);
+    row.appendChild(track);
+    row.appendChild(el("span", "mono", r.value));
+    container.appendChild(row);
+  }
+}
 async function refreshAll() {
   const scope = encodeURIComponent(document.getElementById("scopeId").value.trim() || "default");
   const [stRes, roiRes, prRes] = await Promise.all([
@@ -156,17 +181,19 @@ async function refreshAll() {
   }
   if (stRes.ok) {
     const st = await stRes.json();
-    document.getElementById("modesContainer").innerHTML = st.modes.map(m => {
-      const pct = Math.round(m.amplitude * 100);
-      const cls = m.deviation > 0.02 ? "pos" : (m.deviation < -0.02 ? "neg" : "");
-      const sign = m.deviation >= 0 ? "+" : "";
-      return `<div class="bar-row"><span>${m.name}</span><div class="bar-track"><div class="bar-fill ${cls}" style="width:${pct}%"></div></div><span class="mono">${m.amplitude.toFixed(2)} (${sign}${m.deviation.toFixed(2)})</span></div>`;
-    }).join("");
+    renderBars(document.getElementById("modesContainer"), st.modes.map(m => ({
+      label: m.name,
+      pct: Math.round(m.amplitude * 100),
+      cls: m.deviation > 0.02 ? "pos" : (m.deviation < -0.02 ? "neg" : ""),
+      value: `${m.amplitude.toFixed(2)} (${m.deviation >= 0 ? "+" : ""}${m.deviation.toFixed(2)})`,
+    })));
     const fv = st.fast_state.state;
-    document.getElementById("fastContainer").innerHTML = Object.keys(fv).map(k => {
-      const pct = Math.round(fv[k] * 100);
-      return `<div class="bar-row"><span>${k}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div><span class="mono">${fv[k].toFixed(2)}</span></div>`;
-    }).join("");
+    renderBars(document.getElementById("fastContainer"), Object.keys(fv).map(k => ({
+      label: k,
+      pct: Math.round(fv[k] * 100),
+      cls: "",
+      value: fv[k].toFixed(2),
+    })));
     const w = st.world_context;
     document.getElementById("worldBox").textContent = w.counterparty_timezone
       ? `Counterparty: ${w.counterparty_location || "-"} (${w.counterparty_timezone}, offset ${w.offset_hours_diff >= 0 ? "+" : ""}${w.offset_hours_diff}h, night=${w.counterparty_is_night})`
@@ -212,6 +239,68 @@ refreshAll();
 """
 
 
+class ProfilePatchRequest(BaseModel):
+    """Тело PUT /v1/profile. Битые типы/значения -> 422 вместо 500;
+    неизвестные поля игнорируются (как и раньше)."""
+
+    timezone: str | None = None
+    proactive_threshold: float | None = Field(default=None, gt=0.0, le=1.0)
+    proactive_cooldown_seconds: int | None = Field(default=None, ge=0)
+    enable_slow_modes_in_decisions: bool | None = None
+
+
+class IngestRequest(BaseModel):
+    """Тело POST /v1/ingest: типизировано ради 422 вместо 500."""
+
+    scope_id: str
+    event_id: str
+    user_input: str
+    reaction: str | None = None
+    intensity: float = 0.6
+    detected_location: str | None = None
+    detected_timezone: str | None = None
+    environment_cue: str | None = None
+
+
+class HeartbeatRequest(BaseModel):
+    """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
+    отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
+
+    commit_proactive_send: bool = False
+
+
+def webhook_target_is_public(url: str) -> bool:
+    """SSRF-гейт вебхука: только https:// и только публичные адреса.
+    Блокируются private/loopback/link-local (169.254.0.0/16, включая
+    metadata 169.254.169.254)/multicast/reserved/unspecified; DNS резолвится
+    перед каждой отправкой (защита от DNS rebinding)."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(
+            parts.hostname, parts.port or 443, type=socket.SOCK_STREAM
+        )
+    except OSError:
+        return False
+    addrs = {str(info[4][0]).split("%", 1)[0] for info in infos}
+    if not addrs:
+        return False
+    for raw in addrs:
+        ip = ipaddress.ip_address(raw)
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or not ip.is_global
+        ):
+            return False
+    return True
+
+
 def sign_webhook_payload(secret: str, raw_body: bytes) -> str:
     digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
     return f"sha256={digest}"
@@ -225,6 +314,7 @@ def create_control_plane_app(
     clock: ClockProvider | None = None,
     api_key: str | None = None,
     webhook_secret: str | None = None,
+    webhook_url: str | None = None,
 ) -> Any:
     """Создаёт экземпляр FastAPI приложения Cloud Control Plane."""
     try:
@@ -236,6 +326,9 @@ def create_control_plane_app(
     resolved_store = store or create_state_store(os.getenv("BRAIN_CORE_DB", "kristina_state.db"))
     expected_key = api_key if api_key is not None else os.getenv("BRAIN_CONTROL_API_KEY")
     wh_secret = webhook_secret if webhook_secret is not None else os.getenv("BRAIN_WEBHOOK_SECRET", "")
+    wh_url = (
+        webhook_url if webhook_url is not None else os.getenv("BRAIN_WEBHOOK_URL", "")
+    ).strip()
 
     state_holder: dict[str, Any] = {
         "engine": BrainEngine(resolved_store, llm=llm, profile=profile, clock=clock),
@@ -295,6 +388,11 @@ def create_control_plane_app(
     async def dashboard() -> Any:
         return HTMLResponse(content=DASHBOARD_HTML)
 
+    # Обсерватория монтируется ДО /v1/neuro/{scope_id:path}: Starlette
+    # сопоставляет маршруты в порядке регистрации, иначе ловушка
+    # /v1/neuro/{scope_id:path} перехватит /v1/neuro/live/...
+    mount_neuro_observatory(app, state_holder, expected_api_key=api_key)
+
     @app.get("/v1/profile", dependencies=[Depends(verify_api_key)])
     async def get_profile() -> dict[str, Any]:
         p: PersonaProfile = state_holder["engine"].profile
@@ -311,69 +409,70 @@ def create_control_plane_app(
         }
 
     @app.put("/v1/profile", dependencies=[Depends(verify_api_key)])
-    async def update_profile(patch: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        old_eng: BrainEngine = state_holder["engine"]
-        p = old_eng.profile
-        updated = PersonaProfile(
-            persona_id=p.persona_id,
-            display_name=p.display_name,
-            timezone=patch.get("timezone") or p.timezone,
-            locale_city_label=p.locale_city_label,
-            night_hours=p.night_hours,
-            counterparty_night_hours=p.counterparty_night_hours,
-            pacing_min_delay_seconds=p.pacing_min_delay_seconds,
-            pacing_max_delay_seconds=p.pacing_max_delay_seconds,
-            traits=BigFiveTraits(**p.traits.to_dict()),
-            proactive_threshold=(
-                float(patch["proactive_threshold"])
-                if patch.get("proactive_threshold") is not None
-                else p.proactive_threshold
-            ),
-            proactive_cooldown_seconds=(
-                int(patch["proactive_cooldown_seconds"])
-                if patch.get("proactive_cooldown_seconds") is not None
-                else p.proactive_cooldown_seconds
-            ),
-            enable_slow_modes_in_decisions=(
-                bool(patch["enable_slow_modes_in_decisions"])
-                if patch.get("enable_slow_modes_in_decisions") is not None
-                else p.enable_slow_modes_in_decisions
-            ),
-            appraisal_system_prompt=p.appraisal_system_prompt,
-            persona_system_prompt=p.persona_system_prompt,
-            custom_modes=p.custom_modes,
-        )
-        state_holder["engine"] = BrainEngine(
-            old_eng.store,
-            llm=old_eng.llm,
-            profile=updated,
-            clock=old_eng.clock,
-        )
+    async def update_profile(patch: ProfilePatchRequest) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        p = eng.profile
+        try:
+            updated = PersonaProfile(
+                persona_id=p.persona_id,
+                display_name=p.display_name,
+                timezone=patch.timezone or p.timezone,
+                locale_city_label=p.locale_city_label,
+                night_hours=p.night_hours,
+                counterparty_night_hours=p.counterparty_night_hours,
+                pacing_min_delay_seconds=p.pacing_min_delay_seconds,
+                pacing_max_delay_seconds=p.pacing_max_delay_seconds,
+                traits=BigFiveTraits(**p.traits.to_dict()),
+                proactive_threshold=(
+                    patch.proactive_threshold
+                    if patch.proactive_threshold is not None
+                    else p.proactive_threshold
+                ),
+                proactive_cooldown_seconds=(
+                    patch.proactive_cooldown_seconds
+                    if patch.proactive_cooldown_seconds is not None
+                    else p.proactive_cooldown_seconds
+                ),
+                enable_slow_modes_in_decisions=(
+                    patch.enable_slow_modes_in_decisions
+                    if patch.enable_slow_modes_in_decisions is not None
+                    else p.enable_slow_modes_in_decisions
+                ),
+                appraisal_system_prompt=p.appraisal_system_prompt,
+                persona_system_prompt=p.persona_system_prompt,
+                custom_modes=p.custom_modes,
+            )
+        except (KeyError, ValueError) as exc:
+            # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
+            # night_hours и пр. -> 422, не 500
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        # Живой BrainEngine не пересоздаётся: пересоздание теряло стартовавший
+        # движок (lifespan стартует и гасит не его) и сбрасывало компоненты.
+        eng.apply_profile(updated)
         return await get_profile()
 
     @app.post("/v1/ingest", dependencies=[Depends(verify_api_key)])
-    async def ingest_endpoint(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        scope_id = str(body.get("scope_id", "")).strip()
-        event_id = str(body.get("event_id", "")).strip()
-        user_input = str(body.get("user_input", "")).strip()
+    async def ingest_endpoint(body: IngestRequest) -> dict[str, Any]:
+        scope_id = body.scope_id.strip()
+        event_id = body.event_id.strip()
+        user_input = body.user_input.strip()
         if not scope_id or not event_id or not user_input:
             raise HTTPException(status_code=422, detail="scope_id, event_id, and user_input are required")
 
         eng: BrainEngine = state_holder["engine"]
-        reaction = body.get("reaction")
         explicit = (
             Appraisal(
-                reaction=str(reaction),
-                intensity=float(body.get("intensity", 0.6)),
+                reaction=body.reaction,
+                intensity=body.intensity,
                 source_quote=user_input[:100],
                 interest_action="keep",
                 topic="api_event",
                 reflection="",
-                detected_location=body.get("detected_location"),
-                detected_timezone=body.get("detected_timezone"),
-                environment_cue=body.get("environment_cue"),
+                detected_location=body.detected_location,
+                detected_timezone=body.detected_timezone,
+                environment_cue=body.environment_cue,
             )
-            if reaction is not None
+            if body.reaction is not None
             else None
         )
         return await eng.ingest_message(
@@ -411,21 +510,34 @@ def create_control_plane_app(
         }
 
     @app.post("/v1/heartbeat/{scope_id:path}", dependencies=[Depends(verify_api_key)])
-    async def heartbeat_endpoint(scope_id: str, body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+    async def heartbeat_endpoint(scope_id: str, body: HeartbeatRequest) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
-        commit_send = bool(body.get("commit_proactive_send", False))
-        webhook_url = body.get("webhook_url")
-        tick = await eng.heartbeat_tick(scope_id, commit_proactive_send=commit_send)
+        tick = await eng.heartbeat_tick(
+            scope_id, commit_proactive_send=body.commit_proactive_send
+        )
 
         webhook_dispatched = False
-        if isinstance(webhook_url, str) and webhook_url and tick["effective_decision"]["action"] == "message":
+        if wh_url and tick["effective_decision"]["action"] == "message":
+            if not await asyncio.to_thread(webhook_target_is_public, wh_url):
+                raise HTTPException(
+                    status_code=502,
+                    detail="Webhook target blocked by SSRF policy",
+                )
             raw_bytes = json.dumps(tick, ensure_ascii=False).encode("utf-8")
             wh_headers = {"Content-Type": "application/json"}
             if wh_secret:
                 wh_headers["X-Brain-Signature"] = sign_webhook_payload(wh_secret, raw_bytes)
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(webhook_url, content=raw_bytes, headers=wh_headers)
-                webhook_dispatched = 200 <= resp.status_code < 300
+            try:
+                async with httpx.AsyncClient(
+                    timeout=10.0, follow_redirects=False
+                ) as client:
+                    resp = await client.post(wh_url, content=raw_bytes, headers=wh_headers)
+            except httpx.HTTPError as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Webhook dispatch failed ({exc.__class__.__name__})",
+                ) from exc
+            webhook_dispatched = 200 <= resp.status_code < 300
 
         tick["webhook_dispatched"] = webhook_dispatched
         return tick
@@ -451,7 +563,6 @@ def create_control_plane_app(
         reward = float(body.get("reward_signal", 0.0))
         return await eng.run_sleep_consolidation(scope_id, reward_signal=reward)
 
-    mount_neuro_observatory(app, state_holder, expected_api_key=api_key)
     return app
 
 

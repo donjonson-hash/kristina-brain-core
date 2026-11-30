@@ -86,6 +86,19 @@ class BrainEngine:
         self.sleep_worker.homeostasis = self.homeostasis
         self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
+    def apply_profile(self, profile: PersonaProfile) -> None:
+        """Горячее обновление профиля без пересоздания движка (PUT /v1/profile).
+        PersonaProfile — frozen-данные, поэтому обновляются все ссылки и
+        скаляры, захваченные компонентами при __init__."""
+        self.profile = profile
+        self.emotions.profile = profile
+        if self.appraiser is not None:
+            self.appraiser.profile = profile
+        self.decision_engine.threshold = float(profile.proactive_threshold)
+        self.decision_engine.cooldown = timedelta(
+            seconds=profile.proactive_cooldown_seconds
+        )
+
     async def start(self) -> None:
         await self.store.initialize()
 

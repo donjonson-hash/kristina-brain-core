@@ -200,7 +200,14 @@ def test_online_observatory_v130_drydock_zero_pii_and_tamper_guard(
         assert r_studio.status_code == 200
         assert "Drydock v1.3" in r_studio.text
 
-        r_live = client.get("/neuro-studio/api/live/default")
+        # Контракт B.5: не-песочничные скоупы live-пути — строгий 401 без
+        # ключа (до аллокации скоупа), с ключом — как раньше.
+        r_nokey = client.get("/neuro-studio/api/live/default")
+        assert r_nokey.status_code == 401
+        r_live = client.get(
+            "/neuro-studio/api/live/default",
+            headers={"X-API-Key": 'prod-observatory-header-val'},
+        )
         assert r_live.status_code == 200
         raw_text = r_live.text
         assert private_text not in raw_text

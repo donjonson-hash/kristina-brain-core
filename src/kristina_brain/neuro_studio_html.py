@@ -388,6 +388,13 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       gate_urgent_escalation: { short: 'Шлюз Эскалации', col: 2, row: 2.7 },
     };
 
+    function el(tag, cls, text) {
+      const n = document.createElement(tag);
+      if (cls) n.className = cls;
+      if (text !== undefined && text !== null) n.textContent = String(text);
+      return n;
+    }
+
     const NT_META = [
       { key: 'DA', name: 'DA · Дофамин (драйв и пластичность)', color: '#38bdf8' },
       { key: 'NE', name: 'NE · Норадреналин (срочность и фокус)', color: '#fb7185' },
@@ -963,11 +970,19 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
 
       const emo = snap.fast_emotions || {};
       const emoEntries = Object.entries(emo);
-      document.getElementById('fast-emotions-grid').innerHTML = emoEntries.length
-        ? emoEntries.map(([k, v]) => `<div class="rounded-lg bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 flex justify-between">
-            <span class="text-slate-400">${k}</span><span class="mono text-sky-300 font-semibold">${Number(v).toFixed(2)}</span>
-          </div>`).join('')
-        : '<div class="col-span-2 text-slate-500">Ожидание инициализации быстрых осей...</div>';
+      {
+        const emoGrid = document.getElementById('fast-emotions-grid');
+        emoGrid.textContent = '';
+        if (!emoEntries.length) {
+          emoGrid.appendChild(el('div', 'col-span-2 text-slate-500', 'Ожидание инициализации быстрых осей...'));
+        }
+        for (const [k, v] of emoEntries) {
+          const cell = el('div', 'rounded-lg bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 flex justify-between');
+          cell.appendChild(el('span', 'text-slate-400', k));
+          cell.appendChild(el('span', 'mono text-sky-300 font-semibold', Number(v).toFixed(2)));
+          emoGrid.appendChild(cell);
+        }
+      }
 
       const sel = (snap.neurons || []).find((n) => n.neuron_id === selectedNodeId) || (snap.neurons || [])[0];
       if (sel) {
@@ -982,30 +997,66 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         REFRACTORY_BLOCKED: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
         SUBTHRESHOLD: 'bg-slate-800 text-slate-400 border-slate-700',
       };
-      document.getElementById('packet-tbody').innerHTML = pkts.length
-        ? pkts.map((p) => `<tr class="hover:bg-slate-900/60">
-            <td class="py-2 px-3 text-slate-400">#${p.seq} · H${p.hop}</td>
-            <td class="py-2 px-3 text-slate-200">${p.source_id} → <span class="text-sky-300">${p.target_id}</span></td>
-            <td class="py-2 px-3 ${p.weight < 0 ? 'text-rose-400' : 'text-sky-300'}">${p.weight > 0 ? '+' : ''}${Number(p.weight).toFixed(2)}</td>
-            <td class="py-2 px-3">${p.current > 0 ? '+' : ''}${Number(p.current).toFixed(3)}</td>
-            <td class="py-2 px-3 text-slate-300">${Number(p.v_before).toFixed(2)} → ${Number(p.v_after).toFixed(2)} (${Number(p.eff_threshold).toFixed(2)})</td>
-            <td class="py-2 px-3 text-purple-300">${Number(p.eligibility).toFixed(2)}</td>
-            <td class="py-2 px-3"><span class="px-2 py-0.5 rounded-md border text-[10px] ${badgeMap[p.outcome] || badgeMap.SUBTHRESHOLD}">${p.outcome}</span></td>
-          </tr>`).join('')
-        : '<tr><td colspan="7" class="py-6 text-center text-slate-500">Пакеты ещё не записаны в этом контуре — отправьте сообщение боту или нажмите кнопку сценария выше</td></tr>';
+      {
+        const pktBody = document.getElementById('packet-tbody');
+        pktBody.textContent = '';
+        if (!pkts.length) {
+          const tr0 = el('tr');
+          const td0 = el('td', 'py-6 text-center text-slate-500', 'Пакеты ещё не записаны в этом контуре — отправьте сообщение боту или нажмите кнопку сценария выше');
+          td0.colSpan = 7;
+          tr0.appendChild(td0);
+          pktBody.appendChild(tr0);
+        }
+        for (const p of pkts) {
+          const tr = el('tr', 'hover:bg-slate-900/60');
+          tr.appendChild(el('td', 'py-2 px-3 text-slate-400', `#${p.seq} · H${p.hop}`));
+          const tdEdge = el('td', 'py-2 px-3 text-slate-200');
+          tdEdge.append(String(p.source_id), ' → ', el('span', 'text-sky-300', p.target_id));
+          tr.appendChild(tdEdge);
+          tr.appendChild(el('td', `py-2 px-3 ${p.weight < 0 ? 'text-rose-400' : 'text-sky-300'}`, `${p.weight > 0 ? '+' : ''}${Number(p.weight).toFixed(2)}`));
+          tr.appendChild(el('td', 'py-2 px-3', `${p.current > 0 ? '+' : ''}${Number(p.current).toFixed(3)}`));
+          tr.appendChild(el('td', 'py-2 px-3 text-slate-300', `${Number(p.v_before).toFixed(2)} → ${Number(p.v_after).toFixed(2)} (${Number(p.eff_threshold).toFixed(2)})`));
+          tr.appendChild(el('td', 'py-2 px-3 text-purple-300', Number(p.eligibility).toFixed(2)));
+          const tdOut = el('td', 'py-2 px-3');
+          tdOut.appendChild(el('span', `px-2 py-0.5 rounded-md border text-[10px] ${badgeMap[p.outcome] || badgeMap.SUBTHRESHOLD}`, p.outcome));
+          tr.appendChild(tdOut);
+          pktBody.appendChild(tr);
+        }
+      }
 
-      document.getElementById('matrix-tbody').innerHTML = (snap.synapses || []).map((s) => `<tr>
-        <td class="py-2 px-3 text-slate-200">${s.edge}</td>
-        <td class="py-2 px-3 ${s.weight < 0 ? 'text-rose-400' : 'text-sky-300'}">${s.weight > 0 ? '+' : ''}${Number(s.weight).toFixed(4)}</td>
-        <td class="py-2 px-3 text-slate-400">${Number(s.plasticity).toFixed(2)}</td>
-        <td class="py-2 px-3 text-purple-300">${Number(s.eligibility_trace).toFixed(4)}</td>
-      </tr>`).join('');
+      {
+        const mxBody = document.getElementById('matrix-tbody');
+        mxBody.textContent = '';
+        for (const s of (snap.synapses || [])) {
+          const tr = el('tr');
+          tr.appendChild(el('td', 'py-2 px-3 text-slate-200', s.edge));
+          tr.appendChild(el('td', `py-2 px-3 ${s.weight < 0 ? 'text-rose-400' : 'text-sky-300'}`, `${s.weight > 0 ? '+' : ''}${Number(s.weight).toFixed(4)}`));
+          tr.appendChild(el('td', 'py-2 px-3 text-slate-400', Number(s.plasticity).toFixed(2)));
+          tr.appendChild(el('td', 'py-2 px-3 text-purple-300', Number(s.eligibility_trace).toFixed(4)));
+          mxBody.appendChild(tr);
+        }
+      }
 
       const modes = Object.entries(snap.slow_modes || {});
-      document.getElementById('slow-modes-list').innerHTML = modes.map(([name, m]) => `<div class="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5">
-        <div class="flex justify-between mb-1"><span class="font-medium text-slate-200">${name}</span><span class="mono text-sky-300">${Number(m.amplitude).toFixed(3)} <span class="text-slate-500">(base ${Number(m.baseline).toFixed(2)})</span></span></div>
-        <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-sky-400 rounded-full" style="width:${clamp(Number(m.amplitude) * 100, 0, 100).toFixed(1)}%"></div></div>
-      </div>`).join('');
+      {
+        const modeList = document.getElementById('slow-modes-list');
+        modeList.textContent = '';
+        for (const [name, m] of modes) {
+          const card = el('div', 'rounded-xl bg-slate-900/80 border border-slate-800 p-2.5');
+          const head = el('div', 'flex justify-between mb-1');
+          head.appendChild(el('span', 'font-medium text-slate-200', name));
+          const valWrap = el('span', 'mono text-sky-300', `${Number(m.amplitude).toFixed(3)} `);
+          valWrap.appendChild(el('span', 'text-slate-500', `(base ${Number(m.baseline).toFixed(2)})`));
+          head.appendChild(valWrap);
+          card.appendChild(head);
+          const barWrap = el('div', 'h-1.5 w-full rounded-full bg-slate-800 overflow-hidden');
+          const bar = el('div', 'h-full bg-sky-400 rounded-full');
+          bar.style.width = `${clamp(Number(m.amplitude) * 100, 0, 100).toFixed(1)}%`;
+          barWrap.appendChild(bar);
+          card.appendChild(barWrap);
+          modeList.appendChild(card);
+        }
+      }
 
       renderDrydockUI(snap);
     }
@@ -1059,36 +1110,62 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       mPill.className = `mono text-sm px-3 py-1 rounded-xl border font-bold ${meritStyles[meritUp] || meritStyles.UNDETERMINED}`;
 
       const cats = rd.categories || {};
-      document.getElementById('dd-categories-list').innerHTML = Object.keys(DD_CAT_LABELS).map((ck) => {
-        const isUnex = unexam.includes(ck);
-        const val = Number(cats[ck] ?? 10);
-        const barColor = isUnex ? '#64748b' : (val < 7.0 ? '#fb7185' : '#34d399');
-        return `<div class="rounded-xl bg-slate-900/80 border border-slate-800 p-2.5">
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <span class="text-slate-200 font-medium">${DD_CAT_LABELS[ck]}</span>
-            <span class="mono font-semibold" style="color:${barColor}">${isUnex ? 'UNEXAMINED (без голоса)' : val.toFixed(1) + ' / 10'}</span>
-          </div>
-          <div class="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-            <div class="h-full rounded-full transition-all duration-300" style="width:${isUnex ? 100 : clamp(val * 10, 0, 100)}%;background:${barColor};opacity:${isUnex ? 0.28 : 1}"></div>
-          </div>
-        </div>`;
-      }).join('');
+      {
+        const catList = document.getElementById('dd-categories-list');
+        catList.textContent = '';
+        for (const ck of Object.keys(DD_CAT_LABELS)) {
+          const isUnex = unexam.includes(ck);
+          const val = Number(cats[ck] ?? 10);
+          const barColor = isUnex ? '#64748b' : (val < 7.0 ? '#fb7185' : '#34d399');
+          const card = el('div', 'rounded-xl bg-slate-900/80 border border-slate-800 p-2.5');
+          const head = el('div', 'flex items-center justify-between gap-2 mb-1');
+          head.appendChild(el('span', 'text-slate-200 font-medium', DD_CAT_LABELS[ck]));
+          const badge = el('span', 'mono font-semibold', isUnex ? 'UNEXAMINED (без голоса)' : val.toFixed(1) + ' / 10');
+          badge.style.color = barColor;
+          head.appendChild(badge);
+          card.appendChild(head);
+          const barWrap = el('div', 'h-1.5 w-full rounded-full bg-slate-800 overflow-hidden');
+          const bar = el('div', 'h-full rounded-full transition-all duration-300');
+          bar.style.width = (isUnex ? 100 : clamp(val * 10, 0, 100)) + '%';
+          bar.style.background = barColor;
+          bar.style.opacity = isUnex ? 0.28 : 1;
+          barWrap.appendChild(bar);
+          card.appendChild(barWrap);
+          catList.appendChild(card);
+        }
+      }
 
-      document.getElementById('dd-merit-reasons').innerHTML = (mr.reasons || []).map((r) => `
-        <div class="rounded-lg bg-slate-900/80 border border-slate-800 px-3 py-2 flex items-center justify-between gap-2">
-          <span class="text-slate-200"><code class="mono text-sky-300 mr-1.5">[${r.code}]</code>${r.detail}</span>
-          <span class="mono text-[10px] px-2 py-0.5 rounded border ${r.decisive ? 'bg-sky-500/20 text-sky-200 border-sky-400/40' : 'bg-slate-800 text-slate-400 border-slate-700'}">${r.decisive ? 'DECISIVE' : 'INFO'}</span>
-        </div>`).join('');
+      {
+        const reasonList = document.getElementById('dd-merit-reasons');
+        reasonList.textContent = '';
+        for (const r of (mr.reasons || [])) {
+          const row = el('div', 'rounded-lg bg-slate-900/80 border border-slate-800 px-3 py-2 flex items-center justify-between gap-2');
+          const left = el('span', 'text-slate-200');
+          left.append(el('code', 'mono text-sky-300 mr-1.5', `[${r.code}]`), String(r.detail));
+          row.appendChild(left);
+          row.appendChild(el('span', `mono text-[10px] px-2 py-0.5 rounded border ${r.decisive ? 'bg-sky-500/20 text-sky-200 border-sky-400/40' : 'bg-slate-800 text-slate-400 border-slate-700'}`, r.decisive ? 'DECISIVE' : 'INFO'));
+          reasonList.appendChild(row);
+        }
+      }
 
       const tasks = (dd.cognitive_chain && dd.cognitive_chain.tasks) ? dd.cognitive_chain.tasks : [];
-      document.getElementById('dd-chain-tasks').innerHTML = tasks.map((t, idx) => `
-        <div class="rounded-xl bg-slate-900/85 border border-slate-800 p-2.5 space-y-1">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-sky-300">${idx + 1}. ${t.agent} <span class="text-slate-400 font-normal">· ${t.goal}</span></span>
-            <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[10px]">${t.status} (${t.reason})</span>
-          </div>
-          <div class="text-[11px] text-slate-400 break-all">in: <span class="text-slate-300">${String(t.input_sha256).slice(0, 20)}…</span> &rarr; out: <span class="text-emerald-300">${String(t.output_sha256).slice(0, 20)}…</span></div>
-        </div>`).join('');
+      {
+        const taskList = document.getElementById('dd-chain-tasks');
+        taskList.textContent = '';
+        tasks.forEach((t, idx) => {
+          const card = el('div', 'rounded-xl bg-slate-900/85 border border-slate-800 p-2.5 space-y-1');
+          const head = el('div', 'flex items-center justify-between');
+          const title = el('span', 'font-semibold text-sky-300', `${idx + 1}. ${t.agent} `);
+          title.appendChild(el('span', 'text-slate-400 font-normal', `· ${t.goal}`));
+          head.appendChild(title);
+          head.appendChild(el('span', 'px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[10px]', `${t.status} (${t.reason})`));
+          card.appendChild(head);
+          const io = el('div', 'text-[11px] text-slate-400 break-all');
+          io.append('in: ', el('span', 'text-slate-300', `${String(t.input_sha256).slice(0, 20)}…`), ' → out: ', el('span', 'text-emerald-300', `${String(t.output_sha256).slice(0, 20)}…`));
+          card.appendChild(io);
+          taskList.appendChild(card);
+        });
+      }
     }
 
     async function pollLiveScope() {
@@ -1096,7 +1173,10 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       pollInFlight = true;
       const t0 = performance.now();
       try {
-        const res = await fetch(`/neuro-studio/api/live/${encodeURIComponent(activeScope)}`, { cache: 'no-store' });
+        const keyInput = document.getElementById('identity-api-key');
+        const liveKey = keyInput ? keyInput.value.trim() : '';
+        const liveHeaders = liveKey ? { 'X-API-Key': liveKey } : {};
+        const res = await fetch(`/neuro-studio/api/live/${encodeURIComponent(activeScope)}`, { cache: 'no-store', headers: liveHeaders });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         renderSnapshotUI(data, performance.now() - t0);
@@ -1325,14 +1405,17 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       const passed = results.filter((r) => r.ok).length;
       badge.textContent = `${passed} / ${results.length} PASSED (CLOUD LIVE)`;
       badge.className = `mono text-xs px-3 py-1.5 rounded-xl font-semibold border ${passed === results.length ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-rose-500/20 text-rose-300 border-rose-500/40'}`;
-      grid.innerHTML = results.map((r) => `<div class="rounded-xl p-3.5 border ${r.ok ? 'bg-slate-900/80 border-emerald-500/30' : 'bg-rose-950/30 border-rose-500/40'} space-y-1">
-        <div class="flex items-center justify-between gap-2">
-          <span class="text-xs font-semibold text-white">${r.name}</span>
-          <span class="mono text-[11px] px-2 py-0.5 rounded ${r.ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">${r.ok ? 'PASS' : 'FAIL'} · ${r.ms} мс</span>
-        </div>
-        <p class="text-[11px] text-slate-400">${r.desc}</p>
-        <p class="mono text-[11px] text-sky-300">${r.detail}</p>
-      </div>`).join('');
+      grid.textContent = '';
+      for (const r of results) {
+        const card = el('div', `rounded-xl p-3.5 border ${r.ok ? 'bg-slate-900/80 border-emerald-500/30' : 'bg-rose-950/30 border-rose-500/40'} space-y-1`);
+        const head = el('div', 'flex items-center justify-between gap-2');
+        head.appendChild(el('span', 'text-xs font-semibold text-white', r.name));
+        head.appendChild(el('span', `mono text-[11px] px-2 py-0.5 rounded ${r.ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`, `${r.ok ? 'PASS' : 'FAIL'} · ${r.ms} мс`));
+        card.appendChild(head);
+        card.appendChild(el('p', 'text-[11px] text-slate-400', r.desc));
+        card.appendChild(el('p', 'mono text-[11px] text-sky-300', r.detail));
+        grid.appendChild(card);
+      }
     }
 
     async function runDrydockStatsCalc() {
@@ -1352,19 +1435,24 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       });
       const d = await res.json();
       if (!d.ok) return;
-      document.getElementById('dd-stats-output').innerHTML = `
-        <div class="rounded-xl bg-slate-900/85 border border-slate-800 p-3">
-          <div class="text-slate-400 mb-1">Когорта A · Уилсон 95% CI</div>
-          <div class="text-emerald-300 font-semibold">${d.wilson_a.label}</div>
-        </div>
-        <div class="rounded-xl bg-slate-900/85 border border-slate-800 p-3">
-          <div class="text-slate-400 mb-1">Когорта B · Уилсон 95% CI</div>
-          <div class="text-sky-300 font-semibold">${d.wilson_b.label}</div>
-        </div>
-        <div class="rounded-xl bg-slate-900/85 border ${d.significant ? 'border-emerald-500/40' : 'border-amber-500/40'} p-3">
-          <div class="text-slate-400 mb-1">Двусторонний Z-тест &amp; Бонферрони</div>
-          <div class="${d.significant ? 'text-emerald-300' : 'text-amber-300'} font-semibold">p = ${d.two_proportion_p} (${d.significant ? 'ЗНАЧИМО' : 'НЕ ЗНАЧИМО'} при &alpha;=${d.bonferroni_alpha})</div>
-        </div>`;
+      {
+        const statsOut = document.getElementById('dd-stats-output');
+        statsOut.textContent = '';
+        const mkCard = (label, valueCls, value, borderCls) => {
+          const card = el('div', `rounded-xl bg-slate-900/85 border ${borderCls} p-3`);
+          card.appendChild(el('div', 'text-slate-400 mb-1', label));
+          card.appendChild(el('div', valueCls, value));
+          return card;
+        };
+        statsOut.appendChild(mkCard('Когорта A · Уилсон 95% CI', 'text-emerald-300 font-semibold', d.wilson_a.label, 'border-slate-800'));
+        statsOut.appendChild(mkCard('Когорта B · Уилсон 95% CI', 'text-sky-300 font-semibold', d.wilson_b.label, 'border-slate-800'));
+        statsOut.appendChild(mkCard(
+          'Двусторонний Z-тест и Бонферрони',
+          `${d.significant ? 'text-emerald-300' : 'text-amber-300'} font-semibold`,
+          `p = ${d.two_proportion_p} (${d.significant ? 'ЗНАЧИМО' : 'НЕ ЗНАЧИМО'} при α=${d.bonferroni_alpha})`,
+          d.significant ? 'border-emerald-500/40' : 'border-amber-500/40',
+        ));
+      }
     }
 
     document.getElementById('btn-dd-calc-stats').addEventListener('click', runDrydockStatsCalc);
@@ -1427,10 +1515,40 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
           st.textContent = 'mode: operator (X-API-Key валиден) · 0 символов переписок';
           st.className = 'mono text-xs text-emerald-300 mt-2';
           document.getElementById('identity-operator').classList.remove('hidden');
-          document.getElementById('identity-persons').innerHTML = (d.persons || []).map((p) =>
-            `<tr class="border-b border-slate-800"><td class="py-1.5 mono">${p.person_id}</td><td>${p.display_name || '—'}</td><td class="mono">${(p.channels || []).join(', ') || '—'}</td><td class="mono">${p.last_active_at || '—'}</td><td class="mono">${p.authority_trust}</td></tr>`).join('') || '<tr><td colspan="5" class="py-1.5 text-slate-500">персон нет</td></tr>';
-          document.getElementById('identity-oplog').innerHTML = (d.op_log || []).map((o) =>
-            `<tr class="border-b border-slate-800"><td class="py-1.5 mono">${o.person_id}</td><td class="mono">${o.op}</td><td class="mono">${o.created_at}</td></tr>`).join('') || '<tr><td colspan="3" class="py-1.5 text-slate-500">журнал пуст</td></tr>';
+          const personBody = document.getElementById('identity-persons');
+          personBody.textContent = '';
+          if (!(d.persons || []).length) {
+            const tr0 = el('tr');
+            const td0 = el('td', 'py-1.5 text-slate-500', 'персон нет');
+            td0.colSpan = 5;
+            tr0.appendChild(td0);
+            personBody.appendChild(tr0);
+          }
+          for (const p of (d.persons || [])) {
+            const tr = el('tr', 'border-b border-slate-800');
+            tr.appendChild(el('td', 'py-1.5 mono', p.person_id));
+            tr.appendChild(el('td', '', p.display_name || '—'));
+            tr.appendChild(el('td', 'mono', (p.channels || []).join(', ') || '—'));
+            tr.appendChild(el('td', 'mono', p.last_active_at || '—'));
+            tr.appendChild(el('td', 'mono', p.authority_trust));
+            personBody.appendChild(tr);
+          }
+          const oplogBody = document.getElementById('identity-oplog');
+          oplogBody.textContent = '';
+          if (!(d.op_log || []).length) {
+            const tr0 = el('tr');
+            const td0 = el('td', 'py-1.5 text-slate-500', 'журнал пуст');
+            td0.colSpan = 3;
+            tr0.appendChild(td0);
+            oplogBody.appendChild(tr0);
+          }
+          for (const o of (d.op_log || [])) {
+            const tr = el('tr', 'border-b border-slate-800');
+            tr.appendChild(el('td', 'py-1.5 mono', o.person_id));
+            tr.appendChild(el('td', 'mono', o.op));
+            tr.appendChild(el('td', 'mono', o.created_at));
+            oplogBody.appendChild(tr);
+          }
         } else {
           st.textContent = 'mode: public · только обезличенные счётчики';
           st.className = 'mono text-xs text-sky-300 mt-2';

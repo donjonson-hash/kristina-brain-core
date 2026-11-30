@@ -1,7 +1,9 @@
 """
 Онлайн-маршруты Синаптической Обсерватории (Neuro Studio v1.3.0 × Drydock):
 - GET /neuro-studio: публичный интерфейс реального времени (0 PII, 0 секретов).
-- GET /v1/neuro/live/{scope_id}: живой числовой снимок сети, 5 нейромедиаторов,
+- GET /v1/neuro/live/{scope_id}: живой числовой снимок сети (строго под ключом;
+  UI-путь /neuro-studio/api/live открыт без ключа только для demo:sandbox),
+  5 нейромедиаторов,
   скоринга Drydock, трёхзначного вердикта Merit и 4-шаговой цепочки SHA-256.
 - POST /v1/neuro/sandbox-pulse: импульсы и сон Хебба для demo:sandbox.
 - POST /v1/neuro/drydock-eval: интерактивный расчёт Уилсона/Бонферрони, Gate и
@@ -13,6 +15,7 @@ from __future__ import annotations
 import hmac
 import os
 import time
+from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -99,20 +102,31 @@ class _ScopeHomeostasisRuntime:
         self.last_gate_code: str = "NOMINAL"
 
 
-_HOMEOSTASIS_SCOPES: dict[str, _ScopeHomeostasisRuntime] = {}
+_HOMEOSTASIS_SCOPES_MAX = 256
+_HOMEOSTASIS_SCOPES: OrderedDict[str, _ScopeHomeostasisRuntime] = OrderedDict()
+
+
+def _remember_scope_homeostasis(scope_id: str, rt: _ScopeHomeostasisRuntime) -> None:
+    """Ограниченный LRU: фантомные/неавторизованные скоупы не копят RAM."""
+    _HOMEOSTASIS_SCOPES[scope_id] = rt
+    _HOMEOSTASIS_SCOPES.move_to_end(scope_id)
+    while len(_HOMEOSTASIS_SCOPES) > _HOMEOSTASIS_SCOPES_MAX:
+        _HOMEOSTASIS_SCOPES.popitem(last=False)
 
 
 def get_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
     rt = _HOMEOSTASIS_SCOPES.get(scope_id)
     if rt is None:
         rt = _ScopeHomeostasisRuntime()
-        _HOMEOSTASIS_SCOPES[scope_id] = rt
+        _remember_scope_homeostasis(scope_id, rt)
+    else:
+        _HOMEOSTASIS_SCOPES.move_to_end(scope_id)
     return rt
 
 
 def reset_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
     rt = _ScopeHomeostasisRuntime()
-    _HOMEOSTASIS_SCOPES[scope_id] = rt
+    _remember_scope_homeostasis(scope_id, rt)
     return rt
 
 
@@ -170,6 +184,18 @@ class DrydockEvalRequest(BaseModel):
     examined_categories: list[str] | None = None
 
 
+def _extract_api_key_candidate(request: Request) -> str | None:
+    """Единая точка извлечения ключа для всех защищённых маршрутов и
+    /neuro-studio/api/identity: X-API-Key или Authorization: Bearer.
+    None — ключ не предъявлен вовсе; пустая строка — предъявлен пустой
+    (трактуется как невалидный, а не как отсутствие)."""
+    raw = request.headers.get("x-api-key")
+    if raw is None:
+        auth = request.headers.get("authorization", "")
+        raw = auth[7:].strip() if auth[:7].lower() == "bearer " else None
+    return raw.strip() if raw is not None else None
+
+
 def _has_valid_api_key(request: Request, explicit_key: str | None = None) -> bool:
     raw_key = (
         explicit_key
@@ -177,14 +203,8 @@ def _has_valid_api_key(request: Request, explicit_key: str | None = None) -> boo
         else os.environ.get("BRAIN_CONTROL_API_KEY", "")
     )
     configured = raw_key.strip()
-    if not configured:
-        return False
-    candidate = request.headers.get("x-api-key", "").strip()
-    if not candidate:
-        auth = request.headers.get("authorization", "").strip()
-        if auth.lower().startswith("bearer "):
-            candidate = auth[7:].strip()
-    if not candidate:
+    candidate = _extract_api_key_candidate(request)
+    if not configured or not candidate:
         return False
     return hmac.compare_digest(candidate.encode("utf-8"), configured.encode("utf-8"))
 
@@ -597,10 +617,32 @@ def create_observatory_router(
     async def neuro_studio_page() -> HTMLResponse:
         return HTMLResponse(content=NEURO_STUDIO_HTML)
 
-    @router.get("/neuro-studio/api/live/{scope_id:path}")
-    @router.get("/v1/neuro/live/{scope_id:path}")
-    async def neuro_live_snapshot(scope_id: str) -> dict[str, Any]:
+    def _live_scope_guard(
+        request: Request, scope_id: str, *, sandbox_open: bool
+    ) -> str:
+        """Строгий 401 ДО аллокации скоупа: без ключа закрыт весь /v1/ алиас
+        и все не-песочничные скоупы UI-пути (scope_id != SANDBOX_SCOPE)."""
         clean_scope = (scope_id or "default").strip()[:64] or "default"
+        needs_key = not sandbox_open or clean_scope != SANDBOX_SCOPE
+        if needs_key and not _has_valid_api_key(request, expected_api_key):
+            raise HTTPException(
+                status_code=401,
+                detail="Valid API key required before scope allocation.",
+            )
+        return clean_scope
+
+    @router.get("/neuro-studio/api/live/{scope_id:path}")
+    async def neuro_live_snapshot_ui(
+        scope_id: str, request: Request
+    ) -> dict[str, Any]:
+        clean_scope = _live_scope_guard(request, scope_id, sandbox_open=True)
+        return await _build_zero_pii_snapshot(_engine(), clean_scope)
+
+    @router.get("/v1/neuro/live/{scope_id:path}")
+    async def neuro_live_snapshot_api(
+        scope_id: str, request: Request
+    ) -> dict[str, Any]:
+        clean_scope = _live_scope_guard(request, scope_id, sandbox_open=False)
         return await _build_zero_pii_snapshot(_engine(), clean_scope)
 
     identity_reader = build_identity_reader()
@@ -635,7 +677,7 @@ def create_observatory_router(
 
     @router.get("/neuro-studio/api/identity")
     async def identity_graph_endpoint(request: Request) -> JSONResponse:
-        provided = request.headers.get("X-API-Key")
+        provided = _extract_api_key_candidate(request)
         counters = identity_reader.public_counters()
         if provided is None:
             return JSONResponse({"mode": "public", **counters})
@@ -989,15 +1031,15 @@ def mount_neuro_observatory(
     *,
     expected_api_key: str | None = None,
 ) -> None:
+    """Монтирует роутер обсерватории в точке вызова (без перестановки
+    app.router.routes). ВАЖНО: Starlette сопоставляет маршруты в порядке
+    регистрации — вызывать ДО маршрутов-ловушек вида
+    /v1/neuro/{scope_id:path}, иначе они перехватят /v1/neuro/live/..."""
     existing_paths = {getattr(r, "path", "") for r in app.routes}
     if "/neuro-studio" in existing_paths:
         return
-    before_n = len(app.router.routes)
     obs_r = create_observatory_router(state_holder, expected_api_key=expected_api_key)
     app.include_router(obs_r)
-    added = list(app.router.routes[before_n:])
-    del app.router.routes[before_n:]
-    app.router.routes[0:0] = added
     if "/" not in existing_paths:
 
         @app.get("/", include_in_schema=False)
