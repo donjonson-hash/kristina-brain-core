@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import os
 import time
@@ -678,12 +679,12 @@ def create_observatory_router(
     @router.get("/neuro-studio/api/identity")
     async def identity_graph_endpoint(request: Request) -> JSONResponse:
         provided = _extract_api_key_candidate(request)
-        counters = identity_reader.public_counters()
+        counters = await asyncio.to_thread(identity_reader.public_counters)
         if provided is None:
             return JSONResponse({"mode": "public", **counters})
         if not _operator_key_ok(provided):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        snap = identity_reader.operator_snapshot()
+        snap = await asyncio.to_thread(identity_reader.operator_snapshot)
         persons = [
             {**p, "authority_trust": await _person_trust(p["person_id"])}
             for p in snap["persons"]

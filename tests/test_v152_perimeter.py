@@ -339,6 +339,20 @@ class TestRequestValidation(unittest.TestCase):
                     422,
                 )
 
+    def test_sleep_rejects_bad_reward_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, _hermetic_env(tmp):
+            app = _make_app(tmp)
+            with TestClient(app) as client:
+                h = {"X-API-Key": API_KEY}
+                self.assertEqual(
+                    client.post(
+                        "/v1/sleep/s:1", headers=h, json={"reward_signal": "abc"}
+                    ).status_code,
+                    422,
+                )
+                ok = client.post("/v1/sleep/s:1", headers=h, json={"reward_signal": 0.5})
+                self.assertEqual(ok.status_code, 200)
+
     def test_profile_update_does_not_recreate_engine(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, _hermetic_env(tmp):
             engine_spy = mock.Mock(wraps=BrainEngine)

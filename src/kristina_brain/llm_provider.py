@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -116,7 +117,12 @@ class HTTPXChatCompletionsProvider:
             resp = await self._client.post(self.endpoint, json=payload, timeout=req_timeout)
             if resp.status_code != 200:
                 raise LLMHTTPError(resp.status_code, resp.text)
-            body = resp.json()
+            try:
+                body = resp.json()
+            except ValueError as exc:  # включая json.JSONDecodeError
+                raise LLMProviderError(
+                    f"LLM response is not valid JSON: {exc}"
+                ) from exc
             choices = body.get("choices") or []
             if not choices or "message" not in choices[0]:
                 raise LLMProviderError("Invalid completion response: missing choices[0].message")
@@ -204,7 +210,12 @@ class OllamaChatProvider:
             if resp.status_code != 200:
                 raise LLMHTTPError(resp.status_code, resp.text)
 
-            body = resp.json()
+            try:
+                body = resp.json()
+            except ValueError as exc:  # включая json.JSONDecodeError
+                raise LLMProviderError(
+                    f"Ollama response is not valid JSON: {exc}"
+                ) from exc
             msg = body.get("message") or {}
             content = msg.get("content")
             if not isinstance(content, str):
@@ -225,9 +236,14 @@ class FailoverLLMProvider:
     - Перманентные коды (HTTP 401/403/404/410) мгновенно выводят провайдер из ротации.
     - Временные сбои (429/5xx/Timeout/Network) переводят провайдер в cooldown (по умолчанию 120 с),
       чтобы не тратить время на повторные таймауты на каждом сообщении.
+    - Ollama 404 (модель не найдена/не подтянута) восстановим: cooldown 300 с,
+      а не перманентный tripping (B.5.2).
+    - ValueError/JSONDecodeError от resp.json() провайдеров заворачиваются в
+      LLMProviderError, чтобы срабатывал каскад, а не сырое исключение.
     """
 
     PERMANENT_DISABLE_CODES = frozenset({401, 403, 404, 410})
+    OLLAMA_404_COOLDOWN_SECONDS = 300.0
 
     def __init__(self, providers: Sequence[LLMProvider], *, cooldown_seconds: float = 120.0) -> None:
         if not providers:
@@ -263,7 +279,18 @@ class FailoverLLMProvider:
                 )
             except LLMHTTPError as exc:
                 last_err = exc
-                if exc.status_code in self.PERMANENT_DISABLE_CODES:
+                if (
+                    exc.status_code == 404
+                    and isinstance(provider, OllamaChatProvider)
+                ):
+                    self._disabled_until[idx] = now + self.OLLAMA_404_COOLDOWN_SECONDS
+                    logger.warning(
+                        "LLM provider #%d (%r) returned HTTP 404 (model missing?) — tripped for %.0fs",
+                        idx + 1,
+                        provider,
+                        self.OLLAMA_404_COOLDOWN_SECONDS,
+                    )
+                elif exc.status_code in self.PERMANENT_DISABLE_CODES:
                     self._disabled_until[idx] = float("inf")
                     logger.warning(
                         "LLM provider #%d (%r) returned HTTP %d — permanently tripped circuit breaker",
@@ -288,6 +315,19 @@ class FailoverLLMProvider:
                     idx + 1,
                     provider,
                     exc,
+                    self.cooldown_seconds,
+                )
+            except (ValueError, json.JSONDecodeError) as exc:
+                # resp.json() провайдеров на не-JSON теле (например, HTML-страница
+                # ошибки от прокси) — это временный сбой провайдера, а не
+                # исключение уровня приложения: заворачиваем в LLMProviderError,
+                # чтобы срабатывал каскад (B.5.2).
+                last_err = LLMProviderError(f"LLM response JSON parse error: {exc}")
+                self._disabled_until[idx] = now + self.cooldown_seconds
+                logger.warning(
+                    "LLM provider #%d (%r) returned unparseable JSON — tripped for %.0fs",
+                    idx + 1,
+                    provider,
                     self.cooldown_seconds,
                 )
 

@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, Field
 
+from ._version import __version__
 from .appraisal import Appraisal
 from .clock import ClockProvider
 from .engine import BrainEngine
@@ -262,6 +263,12 @@ class IngestRequest(BaseModel):
     environment_cue: str | None = None
 
 
+class SleepRequest(BaseModel):
+    """Тело POST /v1/sleep/{scope_id}: битые типы -> 422 вместо 500."""
+
+    reward_signal: float = 0.0
+
+
 class HeartbeatRequest(BaseModel):
     """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
@@ -345,7 +352,7 @@ def create_control_plane_app(
 
     app = FastAPI(
         title="Kristina Brain Engine — Cloud Control Plane",
-        version="1.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
 
@@ -382,7 +389,7 @@ def create_control_plane_app(
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
-        return {"status": "ok", "version": "1.1.0"}
+        return {"status": "ok", "version": __version__}
 
     @app.get("/dashboard", response_class=HTMLResponse)
     async def dashboard() -> Any:
@@ -391,7 +398,7 @@ def create_control_plane_app(
     # Обсерватория монтируется ДО /v1/neuro/{scope_id:path}: Starlette
     # сопоставляет маршруты в порядке регистрации, иначе ловушка
     # /v1/neuro/{scope_id:path} перехватит /v1/neuro/live/...
-    mount_neuro_observatory(app, state_holder, expected_api_key=api_key)
+    mount_neuro_observatory(app, state_holder, expected_api_key=expected_key)
 
     @app.get("/v1/profile", dependencies=[Depends(verify_api_key)])
     async def get_profile() -> dict[str, Any]:
@@ -558,10 +565,13 @@ def create_control_plane_app(
         return await eng.synapses.inspect_graph(scope_id)
 
     @app.post("/v1/sleep/{scope_id:path}", dependencies=[Depends(verify_api_key)])
-    async def sleep_endpoint(scope_id: str, body: dict[str, Any] = Body(default_factory=dict)) -> dict[str, Any]:
+    async def sleep_endpoint(
+        scope_id: str, body: SleepRequest = Body(default_factory=SleepRequest)
+    ) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
-        reward = float(body.get("reward_signal", 0.0))
-        return await eng.run_sleep_consolidation(scope_id, reward_signal=reward)
+        return await eng.run_sleep_consolidation(
+            scope_id, reward_signal=body.reward_signal
+        )
 
     return app
 

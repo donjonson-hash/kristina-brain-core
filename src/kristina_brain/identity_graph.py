@@ -15,10 +15,13 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
+
+logger = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -165,30 +168,58 @@ class PostgresIdentityGraphReader:
     (``default_transaction_read_only=on``) — аналог ``mode=ro``;
     ``statement_timeout=3000`` защищает панель от тяжёлых запросов.
     Отсутствие таблиц -> нулевые агрегаты, никогда не исключение.
+
+    B.5.2: вместо поштучного psycopg.connect() — переиспользуемый
+    ``psycopg_pool.ConnectionPool`` (max_size=4, connect_timeout=3):
+    панель Identity Graph опрашивается регулярно, коннекты не пересоздаются.
+    Методы синхронные (пул sync) — из async-маршрутов вызываются через
+    ``asyncio.to_thread``; ошибки логируются через ``logger.warning``.
     """
 
     def __init__(self, dsn: str) -> None:
         self.dsn = str(dsn or "")
+        self._pool: Any = None
 
-    def _connect(self) -> Any:
+    def _ensure_pool(self) -> Any:
+        """Ленивый пул коннектов (None — драйвер/DSN недоступны)."""
         if not self.dsn:
             return None
+        if self._pool is not None:
+            return self._pool
         try:
-            psycopg = importlib.import_module("psycopg")
+            psycopg_pool = importlib.import_module("psycopg_pool")
             rows = importlib.import_module("psycopg.rows")
         except ImportError:
             return None
         try:
-            return psycopg.connect(
-                self.dsn,
-                autocommit=True,
-                options=(
-                    "-c default_transaction_read_only=on"
-                    " -c statement_timeout=3000"
-                ),
-                row_factory=rows.dict_row,
+            self._pool = psycopg_pool.ConnectionPool(
+                conninfo=self.dsn,
+                min_size=0,
+                max_size=4,
+                kwargs={
+                    "autocommit": True,
+                    "row_factory": rows.dict_row,
+                    "connect_timeout": 3,
+                    "options": (
+                        "-c default_transaction_read_only=on"
+                        " -c statement_timeout=3000"
+                    ),
+                },
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning("IdentityGraph PG pool init failed: %s", exc)
+            return None
+        return self._pool
+
+    def _connect(self) -> Any:
+        """Коннект из пула; conn.close() возвращает его в пул."""
+        pool = self._ensure_pool()
+        if pool is None:
+            return None
+        try:
+            return pool.getconn()
+        except Exception as exc:
+            logger.warning("IdentityGraph PG pool getconn failed: %s", exc)
             return None
 
     @staticmethod
@@ -196,7 +227,8 @@ class PostgresIdentityGraphReader:
         try:
             row = conn.execute(sql, params).fetchone()
             return int(row["n"]) if row else 0
-        except Exception:
+        except Exception as exc:
+            logger.warning("IdentityGraph PG count failed: %s", exc)
             return 0
 
     def public_counters(self) -> dict[str, int]:
@@ -231,7 +263,8 @@ class PostgresIdentityGraphReader:
                 ("ttl_compact",),
             )
             return zeros
-        except Exception:
+        except Exception as exc:
+            logger.warning("IdentityGraph PG public_counters failed: %s", exc)
             return zeros
         finally:
             conn.close()
@@ -287,7 +320,8 @@ class PostgresIdentityGraphReader:
                 for r in log_rows
             ]
             return out
-        except Exception:
+        except Exception as exc:
+            logger.warning("IdentityGraph PG operator_snapshot failed: %s", exc)
             return out
         finally:
             conn.close()

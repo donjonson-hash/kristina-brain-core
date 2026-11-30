@@ -19,6 +19,7 @@ import os
 import sys
 from typing import Any
 
+from ._version import __version__
 from .appraisal import Appraisal
 from .drydock_bridge import export_shipit_bundle
 from .engine import BrainEngine
@@ -274,8 +275,11 @@ class BrainMCPServer:
             result: dict[str, Any]
             if method == "initialize":
                 result = {
-                    "protocolVersion": "2024-11-05",
-                    "serverInfo": {"name": "kristina-brain-core", "version": "1.4.4"},
+                    "protocolVersion": "2025-06-18",
+                    "serverInfo": {
+                        "name": "kristina-brain-core",
+                        "version": __version__,
+                    },
                     "capabilities": {"tools": {}},
                 }
             elif method == "tools/list":
@@ -283,11 +287,25 @@ class BrainMCPServer:
             elif method == "tools/call":
                 tool_name = params.get("name")
                 args = params.get("arguments") or {}
-                payload = await self._dispatch_tool(str(tool_name), args)
-                result = {
-                    "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False, indent=2)}],
-                    "isError": False,
-                }
+                try:
+                    payload = await self._dispatch_tool(str(tool_name), args)
+                except Exception as exc:
+                    # Ошибка инструмента — уровень тула, а не протокола:
+                    # result с isError=True (спецификация MCP, B.5.2).
+                    result = {
+                        "content": [{"type": "text", "text": f"Tool error: {exc}"}],
+                        "isError": True,
+                    }
+                else:
+                    result = {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": json.dumps(payload, ensure_ascii=False, indent=2),
+                            }
+                        ],
+                        "isError": False,
+                    }
             elif method == "ping":
                 result = {}
             else:
@@ -537,6 +555,29 @@ class BrainMCPServer:
         raise ValueError(f"Unknown tool: {name}")
 
 
+def parse_request_line(line_str: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Разбор строки JSON-RPC: (request, None) либо (None, error-ответ -32700/-32600).
+
+    Битая строка не убивает stdio-процесс (B.5.2): ошибка уходит ответом,
+    цикл чтения продолжает работу.
+    """
+    try:
+        req = json.loads(line_str)
+    except ValueError as exc:  # включая json.JSONDecodeError
+        return None, {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32700, "message": f"Parse error: {exc}"},
+        }
+    if not isinstance(req, dict):
+        return None, {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request"},
+        }
+    return req, None
+
+
 async def run_stdio_server() -> None:
     db_path = os.getenv("BRAIN_CORE_DB", "kristina_state.db")
     profile_path = os.getenv("BRAIN_CORE_PROFILE_JSON")
@@ -568,8 +609,12 @@ async def run_stdio_server() -> None:
             line_str = line.strip()
             if not line_str:
                 continue
-            req = json.loads(line_str)
-            resp = await server.handle_rpc(req)
+            req, parse_error = parse_request_line(line_str)
+            if parse_error is not None:
+                sys.stdout.write(json.dumps(parse_error, ensure_ascii=False) + "\n")
+                sys.stdout.flush()
+                continue
+            resp = await server.handle_rpc(req or {})
             if resp is not None:
                 sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
                 sys.stdout.flush()

@@ -161,164 +161,174 @@ class BrainEngine:
                 "homeostasis": None,
             }
 
-        _hm_allow_llm, _ = await self.homeostasis.prepare_ingest_gate(scope_id)
-        _hm_used_llm = False
-        appraisal = explicit_appraisal
-        if appraisal is None and self.appraiser is not None and _hm_allow_llm:
-            appraisal = await self.appraiser.assess_event(user_input, history=history)
-            _hm_used_llm = True
+        # B.5.2: бронь события откатывается при любом сбое ниже — иначе
+        # легитимный ретрай (например, повтор вебхука) получал бы
+        # duplicate=True и терял сообщение (ревью PR #10).
+        try:
+            _hm_allow_llm, _ = await self.homeostasis.prepare_ingest_gate(scope_id)
+            _hm_used_llm = False
+            appraisal = explicit_appraisal
+            if appraisal is None and self.appraiser is not None and _hm_allow_llm:
+                appraisal = await self.appraiser.assess_event(user_input, history=history)
+                _hm_used_llm = True
 
-        reaction = appraisal.reaction if appraisal else "neutral"
-        intensity = appraisal.intensity if appraisal else 0.35
-        reflection = appraisal.reflection if appraisal else None
+            reaction = appraisal.reaction if appraisal else "neutral"
+            intensity = appraisal.intensity if appraisal else 0.35
+            reflection = appraisal.reflection if appraisal else None
 
-        schedule = await self.store.get_proactive_schedule(scope_id)
-        hours_since = (
-            max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
-            if schedule.last_user_activity
-            else 0.0
-        )
+            schedule = await self.store.get_proactive_schedule(scope_id)
+            hours_since = (
+                max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
+                if schedule.last_user_activity
+                else 0.0
+            )
 
-        fast_state = await self.emotions.evolve(
-            scope_id,
-            context={"hours_since_contact": hours_since},
-            reaction=reaction,
-            intensity=intensity,
-            reflection=reflection,
-            # журнал emotional_message_events уже пополнен ранним резервом
-            event=None,
-        )
+            fast_state = await self.emotions.evolve(
+                scope_id,
+                context={"hours_since_contact": hours_since},
+                reaction=reaction,
+                intensity=intensity,
+                reflection=reflection,
+                # журнал emotional_message_events уже пополнен ранним резервом
+                event=None,
+            )
 
-        mode_applied = await self.modes.apply_message_event(
-            scope_id=scope_id,
-            session_sha256=ev.session_sha256,
-            event_id=ev.event_id,
-            input_sha256=ev.input_sha256,
-            kinds=[reaction],
-            at=utc_now,
-        )
-
-        # Обновляем якорь физического мира собеседника, если в реплике обнаружены локация/таймзона/детали окружения
-        anchor = await self.store.get_world_anchor(scope_id)
-        if fast_state.get("event_applied", False) and appraisal is not None:
-            if appraisal.detected_location or appraisal.detected_timezone or appraisal.environment_cue:
-                anchor = anchor.merge_signal(
-                    location=appraisal.detected_location,
-                    timezone_name=appraisal.detected_timezone,
-                    environment_cue=appraisal.environment_cue,
-                    at=utc_now,
-                )
-                await self.store.upsert_world_anchor(anchor)
-
-        dialogue_state = await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
-        scheduled_intention = None
-        if fast_state.get("event_applied", False):
-            dialogue_state = apply_user_turn(
-                dialogue_state,
-                event_id=event_id,
-                user_input=user_input,
+            mode_applied = await self.modes.apply_message_event(
+                scope_id=scope_id,
+                session_sha256=ev.session_sha256,
+                event_id=ev.event_id,
+                input_sha256=ev.input_sha256,
+                kinds=[reaction],
                 at=utc_now,
             )
-            await self.store.save_dialogue_state(scope_id, dialogue_state)
-            if appraisal is not None and appraisal.interest_action == "open" and appraisal.intensity >= 0.6:
-                scheduled_intention = await self.intentions.schedule(
-                    scope_id=scope_id,
-                    source_event_id=event_id,
-                    kind="topic_followup",
-                    topic=appraisal.topic,
-                    plan={"source_quote": appraisal.source_quote, "reaction": appraisal.reaction},
+
+            # Обновляем якорь физического мира собеседника, если в реплике обнаружены локация/таймзона/детали окружения
+            anchor = await self.store.get_world_anchor(scope_id)
+            if fast_state.get("event_applied", False) and appraisal is not None:
+                if appraisal.detected_location or appraisal.detected_timezone or appraisal.environment_cue:
+                    anchor = anchor.merge_signal(
+                        location=appraisal.detected_location,
+                        timezone_name=appraisal.detected_timezone,
+                        environment_cue=appraisal.environment_cue,
+                        at=utc_now,
+                    )
+                    await self.store.upsert_world_anchor(anchor)
+
+            dialogue_state = await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
+            scheduled_intention = None
+            if fast_state.get("event_applied", False):
+                dialogue_state = apply_user_turn(
+                    dialogue_state,
+                    event_id=event_id,
+                    user_input=user_input,
+                    at=utc_now,
+                )
+                await self.store.save_dialogue_state(scope_id, dialogue_state)
+                if appraisal is not None and appraisal.interest_action == "open" and appraisal.intensity >= 0.6:
+                    scheduled_intention = await self.intentions.schedule(
+                        scope_id=scope_id,
+                        source_event_id=event_id,
+                        kind="topic_followup",
+                        topic=appraisal.topic,
+                        plan={"source_quote": appraisal.source_quote, "reaction": appraisal.reaction},
+                    )
+
+            if fast_state.get("event_applied", False):
+                await self.store.upsert_proactive_schedule(
+                    ProactiveScheduleRecord(
+                        scope_id=scope_id,
+                        last_user_activity=utc_now,
+                        last_proactive_at=schedule.last_proactive_at,
+                        next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+                        proactive_count_24h=schedule.proactive_count_24h,
+                        recent_intentions=schedule.recent_intentions,
+                    )
                 )
 
-        if fast_state.get("event_applied", False):
-            await self.store.upsert_proactive_schedule(
-                ProactiveScheduleRecord(
-                    scope_id=scope_id,
-                    last_user_activity=utc_now,
-                    last_proactive_at=schedule.last_proactive_at,
-                    next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
-                    proactive_count_24h=schedule.proactive_count_24h,
-                    recent_intentions=schedule.recent_intentions,
-                )
+            dual_clock = anchor.format_dual_clock_context(
+                utc_now=utc_now,
+                agent_tz=self.profile.timezone,
+                agent_city_label=self.profile.locale_city_label,
+                counterparty_quiet_hours=self.profile.counterparty_night_hours,
             )
+            recent_intentions_list = await self.intentions.list_for_scope(scope_id, limit=3)
+            intention_line = self.intentions.format_prompt_context(recent_intentions_list)
+            artifacts = await self.store.list_artifacts(scope_id, limit=1)
+            artifact_line = artifacts[0].format_for_prompt() if artifacts else ""
+            extra_lines = [x for x in (dual_clock["prompt_line"], intention_line, artifact_line) if x]
+            if extra_lines:
+                fast_state = dict(fast_state)
+                fast_state["for_llm"] = f"{fast_state['for_llm']} {' '.join(extra_lines)}"
 
-        dual_clock = anchor.format_dual_clock_context(
-            utc_now=utc_now,
-            agent_tz=self.profile.timezone,
-            agent_city_label=self.profile.locale_city_label,
-            counterparty_quiet_hours=self.profile.counterparty_night_hours,
-        )
-        recent_intentions_list = await self.intentions.list_for_scope(scope_id, limit=3)
-        intention_line = self.intentions.format_prompt_context(recent_intentions_list)
-        artifacts = await self.store.list_artifacts(scope_id, limit=1)
-        artifact_line = artifacts[0].format_for_prompt() if artifacts else ""
-        extra_lines = [x for x in (dual_clock["prompt_line"], intention_line, artifact_line) if x]
-        if extra_lines:
-            fast_state = dict(fast_state)
-            fast_state["for_llm"] = f"{fast_state['for_llm']} {' '.join(extra_lines)}"
+            mode_snap = await self.modes.snapshot(scope_id)
+            chem = NeuromodulatorField.from_brain_state(
+                fast_state,
+                mode_snap,
+                is_quiet_hours=bool(fast_state["is_night"] or dual_clock["counterparty_is_night"]),
+            )
+            stim_map: dict[str, float] = {}
+            if reaction == "warmth":
+                stim_map["sensor_warmth"] = intensity
+            elif reaction == "curiosity":
+                stim_map["sensor_curiosity"] = intensity
+            elif reaction in ("frustration", "concern"):
+                stim_map["sensor_conflict"] = intensity
+            _vc, _vp, _hm_telemetry = await self.homeostasis.record_ingest_step(
+                scope_id=scope_id,
+                stim_map=stim_map,
+                chem_dict=chem.to_dict(),
+                used_llm=_hm_used_llm,
+                causal_id=event_id,
+            )
+            chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
+            neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
+            pacing = self.pacing_engine.calculate(fast_state, user_input_length=len(user_input))
+            dominant_modes = await self.modes.dominant(scope_id, limit=3)
 
-        mode_snap = await self.modes.snapshot(scope_id)
-        chem = NeuromodulatorField.from_brain_state(
-            fast_state,
-            mode_snap,
-            is_quiet_hours=bool(fast_state["is_night"] or dual_clock["counterparty_is_night"]),
-        )
-        stim_map: dict[str, float] = {}
-        if reaction == "warmth":
-            stim_map["sensor_warmth"] = intensity
-        elif reaction == "curiosity":
-            stim_map["sensor_curiosity"] = intensity
-        elif reaction in ("frustration", "concern"):
-            stim_map["sensor_conflict"] = intensity
-        _vc, _vp, _hm_telemetry = await self.homeostasis.record_ingest_step(
-            scope_id=scope_id,
-            stim_map=stim_map,
-            chem_dict=chem.to_dict(),
-            used_llm=_hm_used_llm,
-            causal_id=event_id,
-        )
-        chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
-        neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
-        pacing = self.pacing_engine.calculate(fast_state, user_input_length=len(user_input))
-        dominant_modes = await self.modes.dominant(scope_id, limit=3)
-
-        return {
-            "scope_id": scope_id,
-            "event_id": event_id,
-            "event_applied": bool(fast_state.get("event_applied", False)),
-            "mode_event_applied": mode_applied,
-            "appraisal": {
-                "reaction": appraisal.reaction,
-                "intensity": appraisal.intensity,
-                "topic": appraisal.topic,
-                "interest_action": appraisal.interest_action,
-                "reflection": appraisal.reflection,
-                "detected_location": appraisal.detected_location,
-                "detected_timezone": appraisal.detected_timezone,
-                "environment_cue": appraisal.environment_cue,
+            return {
+                "scope_id": scope_id,
+                "event_id": event_id,
+                "event_applied": bool(fast_state.get("event_applied", False)),
+                "mode_event_applied": mode_applied,
+                "appraisal": {
+                    "reaction": appraisal.reaction,
+                    "intensity": appraisal.intensity,
+                    "topic": appraisal.topic,
+                    "interest_action": appraisal.interest_action,
+                    "reflection": appraisal.reflection,
+                    "detected_location": appraisal.detected_location,
+                    "detected_timezone": appraisal.detected_timezone,
+                    "environment_cue": appraisal.environment_cue,
+                }
+                if appraisal
+                else None,
+                "fast_state": fast_state,
+                "neural_pulse": neural_pulse,
+                "response_pacing": {
+                    "delay_seconds": pacing.delay_seconds,
+                    "verbosity_hint": pacing.verbosity_hint,
+                    "sensory_curiosity_high": pacing.sensory_curiosity_high,
+                },
+                "world_anchor": {
+                    "counterparty_location": anchor.counterparty_location,
+                    "counterparty_timezone": anchor.counterparty_timezone,
+                    "environment_cues": list(anchor.environment_cues),
+                    **dual_clock,
+                },
+                "dialogue_state": dialogue_state,
+                "scheduled_intention_id": scheduled_intention.intention_id if scheduled_intention else None,
+                "dominant_modes": [
+                    {"name": m.name, "amplitude": m.amplitude, "baseline": m.baseline, "deviation": m.deviation}
+                    for m in dominant_modes
+                ],
+                "homeostasis": _hm_telemetry,
             }
-            if appraisal
-            else None,
-            "fast_state": fast_state,
-            "neural_pulse": neural_pulse,
-            "response_pacing": {
-                "delay_seconds": pacing.delay_seconds,
-                "verbosity_hint": pacing.verbosity_hint,
-                "sensory_curiosity_high": pacing.sensory_curiosity_high,
-            },
-            "world_anchor": {
-                "counterparty_location": anchor.counterparty_location,
-                "counterparty_timezone": anchor.counterparty_timezone,
-                "environment_cues": list(anchor.environment_cues),
-                **dual_clock,
-            },
-            "dialogue_state": dialogue_state,
-            "scheduled_intention_id": scheduled_intention.intention_id if scheduled_intention else None,
-            "dominant_modes": [
-                {"name": m.name, "amplitude": m.amplitude, "baseline": m.baseline, "deviation": m.deviation}
-                for m in dominant_modes
-            ],
-            "homeostasis": _hm_telemetry,
-        }
+        except Exception:
+            try:
+                await self.store.release_event(ev.session_sha256, ev.event_id)
+            except Exception:  # noqa: BLE001 — откат не маскирует исходный сбой
+                pass
+            raise
 
     async def heartbeat_tick(
         self,
@@ -473,9 +483,7 @@ class BrainEngine:
             is_proactive=is_proactive,
         )
         if pause_hours is not None and pause_hours > 0:
-            from datetime import timedelta as _td
-
-            updated["pause_until"] = (utc_now + _td(hours=pause_hours)).isoformat()
+            updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
         await self.store.save_dialogue_state(scope_id, updated)
         return {
             "accepted": True,
