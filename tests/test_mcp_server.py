@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import kristina_brain
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine
 from kristina_brain._version import __version__
 from kristina_brain.mcp_server import BrainMCPServer, parse_request_line
@@ -47,6 +48,7 @@ async def test_initialize_advertises_protocol_and_single_version(tmp_path: Path)
         assert result["protocolVersion"] == "2025-06-18"
         assert result["serverInfo"]["version"] == __version__
         assert __version__ == "1.5.2"
+        assert kristina_brain.__version__ == "1.5.2"
     finally:
         await engine.shutdown()
 

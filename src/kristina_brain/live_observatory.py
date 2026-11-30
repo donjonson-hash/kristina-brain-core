@@ -679,11 +679,13 @@ def create_observatory_router(
     @router.get("/neuro-studio/api/identity")
     async def identity_graph_endpoint(request: Request) -> JSONResponse:
         provided = _extract_api_key_candidate(request)
+        # Строгий 401 ДО любых чтений хранилища: невалидный ключ не должен
+        # бить в PG/SQLite ради ответа, который всё равно будет отказом.
+        if provided is not None and not _operator_key_ok(provided):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
         counters = await asyncio.to_thread(identity_reader.public_counters)
         if provided is None:
             return JSONResponse({"mode": "public", **counters})
-        if not _operator_key_ok(provided):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
         snap = await asyncio.to_thread(identity_reader.operator_snapshot)
         persons = [
             {**p, "authority_trust": await _person_trust(p["person_id"])}

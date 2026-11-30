@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -323,10 +324,16 @@ class BrainEngine:
                 ],
                 "homeostasis": _hm_telemetry,
             }
-        except Exception:
+        except BaseException:
+            # BaseException + shield: asyncio.CancelledError во время ожидания
+            # LLM тоже обязан снимать бронь (иначе ретрай навсегда получит
+            # duplicate=True); shield дожидается отката даже при повторной
+            # отмене, а сбой отката не маскирует исходное исключение.
             try:
-                await self.store.release_event(ev.session_sha256, ev.event_id)
-            except Exception:  # noqa: BLE001 — откат не маскирует исходный сбой
+                await asyncio.shield(
+                    self.store.release_event(ev.session_sha256, ev.event_id)
+                )
+            except BaseException:  # noqa: BLE001 — откат не маскирует исходный сбой
                 pass
             raise
 

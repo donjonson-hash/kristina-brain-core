@@ -64,6 +64,16 @@ class FlakyLLM(CountingLLM):
         return self.canned_json
 
 
+class HangThenOKLLM(CountingLLM):
+    """Первый вызов complete() висит до отмены задачи, далее работает."""
+
+    async def complete(self, *args: Any, **kwargs: Any) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            await asyncio.Event().wait()  # висим до task.cancel()
+        return self.canned_json
+
+
 APPRAISAL_JSON = json.dumps(
     {
         "reaction": "curiosity",
@@ -221,6 +231,38 @@ async def _assert_failed_attempt_releases_reservation(
         await engine.shutdown()
 
 
+async def _assert_cancel_releases_reservation(
+    case: unittest.TestCase, store: Any
+) -> None:
+    """CancelledError во время LLM тоже снимает бронь события (B.5.2)."""
+    scope = f"cancel-{uuid.uuid4().hex[:12]}"
+    event = f"msg-{uuid.uuid4().hex[:12]}"
+    clock = FixedClock(datetime(2026, 11, 21, 12, 0, tzinfo=UTC), "UTC")
+    llm = HangThenOKLLM(APPRAISAL_JSON)
+    engine = BrainEngine(store, llm=llm, clock=clock)
+    await engine.start()
+    try:
+        task = asyncio.create_task(
+            engine.ingest_message(scope_id=scope, event_id=event, user_input="Срочно!")
+        )
+        for _ in range(200):
+            if llm.calls >= 1:
+                break
+            await asyncio.sleep(0.01)
+        case.assertEqual(llm.calls, 1, "задача должна зависнуть в LLM")
+        task.cancel()
+        with case.assertRaises(asyncio.CancelledError):
+            await task
+        # бронь снята: ретрай проходит, а не отбивается duplicate=True
+        retry = await engine.ingest_message(
+            scope_id=scope, event_id=event, user_input="Срочно!"
+        )
+        case.assertFalse(retry.get("duplicate"), retry)
+        case.assertTrue(retry["event_applied"])
+    finally:
+        await engine.shutdown()
+
+
 class V152ConcurrencySQLiteTest(unittest.IsolatedAsyncioTestCase):
     async def test_proactive_slot_single_winner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -233,6 +275,12 @@ class V152ConcurrencySQLiteTest(unittest.IsolatedAsyncioTestCase):
     async def test_failed_attempt_releases_reservation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             await _assert_failed_attempt_releases_reservation(
+                self, AsyncSQLiteStateStore(Path(tmp) / "s.db")
+            )
+
+    async def test_cancel_releases_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            await _assert_cancel_releases_reservation(
                 self, AsyncSQLiteStateStore(Path(tmp) / "s.db")
             )
 
@@ -250,6 +298,10 @@ class V152ConcurrencyPostgresTest(unittest.IsolatedAsyncioTestCase):
     async def test_failed_attempt_releases_reservation(self) -> None:
         store = create_state_store(os.environ["TEST_DATABASE_URL"])
         await _assert_failed_attempt_releases_reservation(self, store)
+
+    async def test_cancel_releases_reservation(self) -> None:
+        store = create_state_store(os.environ["TEST_DATABASE_URL"])
+        await _assert_cancel_releases_reservation(self, store)
 
 
 if __name__ == "__main__":
