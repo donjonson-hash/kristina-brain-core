@@ -26,7 +26,12 @@ In a 14-day multi-tenant B2B Customer Success simulation across 3 polar accounts
 ## Installation
 
 ```bash
-pip install "kristina-brain-core @ git+[https://github.com/donjonson-hash/kristina-brain-core.git@v1.1.0](https://github.com/donjonson-hash/kristina-brain-core.git@v1.1.0)"
+pip install "kristina-brain-core @ git+https://github.com/donjonson-hash/kristina-brain-core.git@v1.5.2"
+```
+
+## Quick start
+
+```python
 import asyncio
 from kristina_brain import (
     AsyncSQLiteStateStore,
@@ -58,6 +63,11 @@ async def main() -> None:
         await engine.shutdown()
 
 asyncio.run(main())
+```
+
+## MCP server configuration
+
+```yaml
 mcp_servers:
   kristina-brain:
     command: "/path/to/venv/bin/brain-core-mcp"
@@ -65,5 +75,8 @@ mcp_servers:
     env:
       BRAIN_CORE_DB: "/home/user/.local/share/kristina-brain/state.db"
       BRAIN_CORE_OLLAMA_MODEL: "glm-5.3-flash:cloud,qwen3:8b"
-License
+```
+
+## License
+
 Apache-2.0

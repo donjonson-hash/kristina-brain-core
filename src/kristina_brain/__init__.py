@@ -103,6 +103,7 @@ __all__ = [
     "ResponsePacingEngine",
     "WorldStateAnchor",
     "resolve_iana_timezone",
+    "__version__",
 ]
 
-__version__ = "1.3.0"
+from ._version import __version__

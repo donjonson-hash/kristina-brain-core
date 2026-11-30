@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from kristina_brain.engine import BrainEngine
-from kristina_brain.llm_provider import MessageDict
+from kristina_brain.llm_provider import LLMProviderError, MessageDict
 from kristina_brain.mcp_server import BrainMCPServer
 from kristina_brain.state_store import AsyncSQLiteStateStore
 from kristina_brain.subagent_bus import (
@@ -372,3 +372,91 @@ def test_is_positive_upsell_intent_matches_disguised_codes_and_spares_negations(
     # Обычные сервисные коды -> не апсейл
     assert _is_positive_upsell_intent("CALL_PLUMBER") is False
     assert _is_positive_upsell_intent("PREPARE_EARLY_BREAKFAST") is False
+
+
+@pytest.mark.asyncio
+async def test_pfc_llm_call_runs_outside_scope_lock(tmp_path: Path) -> None:
+    """B.5.2: сетевой вызов PFC-LLM идёт вне _lock_for(scope) — медленный
+    провайдер не блокирует homeostasis-RMW скоупа."""
+    scope = "hotel:lock_probe"
+    holder: dict = {}
+
+    class _LockProbeLLM(_ScriptedPFCLLM):
+        lock_held: bool | None = None
+
+        async def complete(
+            self,
+            messages: Sequence[MessageDict],
+            *,
+            temperature: float = 0.7,
+            max_tokens: int = 800,
+            timeout: float | None = None,
+            json_mode: bool = False,
+        ) -> str:
+            lock = holder["eng"].homeostasis._lock_for(scope)
+            self.lock_held = lock.locked()
+            return await super().complete(
+                messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=timeout,
+                json_mode=json_mode,
+            )
+
+    llm = _LockProbeLLM(
+        '{"decision": "PREPARE_EARLY_BREAKFAST", "upsell_blocked": true, "confidence": 0.9}'
+    )
+    eng = BrainEngine(AsyncSQLiteStateStore(tmp_path / "bus_lock.db"), llm=llm)
+    holder["eng"] = eng
+    await eng.start()
+    try:
+        res = await eng.dispatch_subagents(
+            scope_id=scope,
+            event_id="ev-lock-1",
+            stimulus_text="Гость просит завтрак к 06:00",
+            signal_strength=0.9,
+        )
+        assert llm.calls == 1
+        assert llm.lock_held is False, "LLM-вызов обязан идти вне лока скоупа"
+        assert res.llm_called is True
+        assert verify_bus_receipt(res) is True
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_pfc_llm_error_falls_back_to_deterministic_plan(tmp_path: Path) -> None:
+    """B.5.2: LLMProviderError не роняет диспатч — детерминированный запасной план."""
+
+    class _FailingLLM(_ScriptedPFCLLM):
+        async def complete(
+            self,
+            messages: Sequence[MessageDict],
+            *,
+            temperature: float = 0.7,
+            max_tokens: int = 800,
+            timeout: float | None = None,
+            json_mode: bool = False,
+        ) -> str:
+            self.calls += 1
+            raise LLMProviderError("LLM backend down")
+
+    llm = _FailingLLM("{}")
+    eng = BrainEngine(AsyncSQLiteStateStore(tmp_path / "bus_fallback.db"), llm=llm)
+    await eng.start()
+    try:
+        res = await eng.dispatch_subagents(
+            scope_id="hotel:fallback",
+            event_id="ev-fb-1",
+            stimulus_text="Гость просит тихий номер",
+            signal_strength=0.9,
+        )
+        assert llm.calls == 1
+        assert res.decision == "PFC_LLM_FALLBACK"
+        assert res.response_text == "Deterministic fallback plan prepared."
+        assert res.upsell_blocked is True
+        assert res.risk_zone == ConformalRiskZone.AMBER
+        assert res.selected_path == "pfc_amber_review"
+        assert verify_bus_receipt(res) is True
+    finally:
+        await eng.shutdown()

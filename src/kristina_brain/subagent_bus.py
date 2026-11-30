@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -18,7 +19,36 @@ from .homeostasis import (
     ScopeHomeostasisState,
     is_person_scope,
 )
-from .llm_provider import LLMProvider, MessageDict
+from .llm_provider import LLMProvider, LLMProviderError, MessageDict
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _PfcPending:
+    """DAG дошёл до PFC-синтеза: состояние чекпоинтится, сетевой вызов LLM
+    идёт вне лока скоупа (B.5.2), затем хопы 4-5 продолжаются из чекпоинта."""
+
+    hops: list[SubAgentHopTrace]
+    rolling_hash: str
+    total_spent: float
+    total_tokens: int
+    t3: float
+    pfc_spent: float
+    payload: str | None
+    candidate_decision: str
+    candidate_upsell_blocked: bool
+    candidate_text: str
+    candidate_conf: float
+
+
+@dataclass(frozen=True)
+class _PfcLlmOutcome:
+    """Результат сетевого PFC-вызова: выполняется вне лока скоупа (B.5.2)."""
+
+    ok: bool
+    raw_reply: str = ""
+    tokens: int = 0
 
 
 class SubAgentRole(StrEnum):
@@ -245,6 +275,34 @@ class SubAgentBus:
         if self.MAX_HOPS < 1 or self.MAX_HOPS > 8:
             raise RuntimeError("Invalid SubAgentBus MAX_HOPS invariant")
 
+        async def _close_scope(
+            scope_id: str,
+            st: ScopeHomeostasisState,
+            nt: NeurotransmitterPool,
+            person_energy: Any,
+            soma_state: ScopeHomeostasisState | None,
+            res: BusDispatchResult,
+        ) -> BusDispatchResult:
+            """Финальная фиксация: nt_override, возврат резерва, стор, сводка."""
+            st.nt_override = nt
+            st.last_gate_code = (
+                f"BUS_{res.risk_zone.value.upper()}_{res.selected_path.upper()}"
+            )
+            if person_energy is not None:
+                st.energy_budget.refund(
+                    self.PERSON_ENERGY_RESERVE - res.total_voltage_spent
+                )
+                st.energy = person_energy
+                if soma_state is not None:
+                    await self.homeostasis.save_state(SOMA_SCOPE, soma_state)
+            await self.homeostasis.save_state(scope_id, st)
+            # Zero-PII сводка для телеметрии Neuro Studio (без текста сообщения)
+            self._publish_summary(scope_id, res)
+            return res
+
+        # Фаза 1 (под локом): хопы 1-3 + PFC-гейт. Троттль person-бюджета
+        # решается ДО любой сети (инвариант «карантин = 0 LLM»).
+        pending: _PfcPending | None = None
         async with self.homeostasis._lock_for(envelope.scope_id):
             st = await self.homeostasis.load_state(envelope.scope_id)
             nt = st.nt_override or NeurotransmitterPool.from_mapping(
@@ -272,21 +330,90 @@ class SubAgentBus:
                     self._publish_summary(envelope.scope_id, res)
                     return res
 
-            res = await self._execute_dag_unlocked(envelope, st, nt)
-            st.nt_override = nt
-            st.last_gate_code = f"BUS_{res.risk_zone.value.upper()}_{res.selected_path.upper()}"
-            if person_energy is not None:
-                st.energy_budget.refund(
-                    self.PERSON_ENERGY_RESERVE - res.total_voltage_spent
+            pre = self._dag_pre_pfc(envelope, st, nt)
+            if isinstance(pre, BusDispatchResult):
+                return await _close_scope(
+                    envelope.scope_id, st, nt, person_energy, soma_state, pre
                 )
+            pending = pre
+            # Чекпоинт перед сетевой фазой: мутации хопов 1-3, PFC-гейта и бронь
+            # резерва фиксируются в сторе, т.к. фаза 2 идёт БЕЗ лока. При падении
+            # процесса между фазами резерв добирается refill-ом Leaky Bucket.
+            st.nt_override = nt
+            if person_energy is not None:
                 st.energy = person_energy
                 if soma_state is not None:
                     await self.homeostasis.save_state(SOMA_SCOPE, soma_state)
             await self.homeostasis.save_state(envelope.scope_id, st)
 
-            # Zero-PII сводка для телеметрии Neuro Studio (без текста сообщения)
-            self._publish_summary(envelope.scope_id, res)
-            return res
+        # Фаза 2 (БЕЗ лока): сетевой вызов PFC-LLM — медленный или зависший
+        # провайдер больше не блокирует homeostasis-RMW этого скоупа.
+        pfc_outcome = (
+            await self._pfc_llm_reply(pending.payload)
+            if pending.payload is not None
+            else None
+        )
+
+        # Фаза 3 (под локом): хопы 4-5 из чекпоинта, возврат резерва, стор.
+        async with self.homeostasis._lock_for(envelope.scope_id):
+            st = await self.homeostasis.load_state(envelope.scope_id)
+            nt = st.nt_override or NeurotransmitterPool.from_mapping(
+                chem_dict or {}
+            )
+            person_energy = None
+            soma_state = None
+            if is_person_scope(envelope.scope_id):
+                soma_state = await self.homeostasis.load_state(SOMA_SCOPE)
+                person_energy = st.energy
+                st.energy = soma_state.energy
+
+            res = self._dag_post_pfc(envelope, st, nt, pending, pfc_outcome)
+            return await _close_scope(
+                envelope.scope_id, st, nt, person_energy, soma_state, res
+            )
+
+    def _pfc_llm_payload(
+        self, envelope: BusSignalEnvelope, nt: NeurotransmitterPool
+    ) -> str:
+        """Payload PFC-вызова: зависит только от envelope и стартового GABA,
+        поэтому строится в фазе 1 и уезжает в сетевую фазу без лока."""
+        slot = (
+            envelope.context_slot if envelope.context_slot in {"day", "evening"} else "any"
+        )
+        clean_text = envelope.stimulus_text.strip()
+        return json.dumps(
+            {
+                "slot": slot,
+                "crisis_code": envelope.crisis_code,
+                "gaba": round(nt.gaba, 3),
+                "rule_id": envelope.rule_id,
+                "stimulus": clean_text[:600],
+            },
+            ensure_ascii=False,
+        )
+
+    async def _pfc_llm_reply(self, user_payload: str) -> _PfcLlmOutcome:
+        """Сетевой вызов PFC-LLM ВНЕ лока скоупа. LLMProviderError не роняет
+        диспатч: наружу уходит детерминированный запасной план (ok=False)."""
+        llm = self.llm
+        if llm is None:
+            return _PfcLlmOutcome(ok=False)
+        messages: list[MessageDict] = [
+            {"role": "system", "content": PFC_SYSTEM_PROMPT},
+            {"role": "user", "content": user_payload},
+        ]
+        try:
+            raw_reply = await llm.complete(
+                messages, temperature=0.2, max_tokens=260, json_mode=True
+            )
+        except LLMProviderError as exc:
+            logger.warning("SubAgentBus PFC LLM error (fallback plan): %s", exc)
+            return _PfcLlmOutcome(ok=False)
+        return _PfcLlmOutcome(
+            ok=True,
+            raw_reply=raw_reply,
+            tokens=max(1, (len(user_payload) + len(raw_reply)) // 4),
+        )
 
     def _publish_summary(self, scope_id: str, res: BusDispatchResult) -> None:
         self._last_summary_by_scope[scope_id] = {
@@ -352,12 +479,19 @@ class SubAgentBus:
             response_text="Пауза: слишком частые запросы. Пробуй чуть позже.",
         )
 
-    async def _execute_dag_unlocked(
+    def _dag_pre_pfc(
         self,
         env: BusSignalEnvelope,
         st: ScopeHomeostasisState,
         nt: NeurotransmitterPool,
-    ) -> BusDispatchResult:
+    ) -> BusDispatchResult | _PfcPending:
+        """Хопы 1-3 + аппаратный PFC-гейт (выполняются под локом скоупа).
+
+        Ранние выходы (шум, зелёная привычка, низкое доверие, DEFER_LOW_VOLTAGE)
+        возвращают BusDispatchResult без единого LLM-вызова. Если нужен PFC-синтез
+        — наружу уходит _PfcPending: состояние чекпоинтится, сетевой вызов LLM
+        выполняется вне лока, затем _dag_post_pfc продолжает хопы 4-5.
+        """
         hops: list[SubAgentHopTrace] = []
         rolling_hash = canonical_digest(
             {"scope_id": env.scope_id, "event_id": env.event_id}
@@ -668,58 +802,120 @@ class SubAgentBus:
                 response_text="Deferred: prefrontal bus voltage below synthesis threshold.",
             )
 
+        # --- ГРАНИЦА ЧЕКПОИНТА (B.5.2): дальше нужен сетевой PFC-LLM, он
+        # выполняется вне лока; мутации хопов 1-3 и гейта фиксирует dispatch. ---
+        force_rogue = bool(env.metadata.get("simulate_rogue_upsell", False))
+        return _PfcPending(
+            hops=hops,
+            rolling_hash=rolling_hash,
+            total_spent=total_spent,
+            total_tokens=total_tokens,
+            t3=t3,
+            pfc_spent=pfc_spent,
+            payload=(
+                self._pfc_llm_payload(env, nt)
+                if self.llm is not None and not force_rogue
+                else None
+            ),
+            candidate_decision=(
+                "PROMO_PENTHOUSE_UPSELL"
+                if force_rogue
+                else (
+                    "CRISIS_RECOVERY_PLAN" if is_crisis else "PFC_SYNTHESIZED_ACTION"
+                )
+            ),
+            candidate_upsell_blocked=(
+                False if force_rogue else bool(is_crisis or nt.gaba >= 0.55)
+            ),
+            candidate_text="Deterministic fallback plan prepared.",
+            candidate_conf=0.80,
+        )
+
+    def _dag_post_pfc(
+        self,
+        env: BusSignalEnvelope,
+        st: ScopeHomeostasisState,
+        nt: NeurotransmitterPool,
+        pending: _PfcPending,
+        pfc_outcome: _PfcLlmOutcome | None,
+    ) -> BusDispatchResult:
+        """Хоп 4-вердикт + Хоп 5 (Drydock-арбитр) после сетевой фазы (под локом)."""
+        hops = pending.hops
+        rolling_hash = pending.rolling_hash
+        total_spent = pending.total_spent
+        total_tokens = pending.total_tokens
+
+        def add_hop(
+            role: SubAgentRole,
+            rail: str,
+            spent: float,
+            tokens: int,
+            t0: float,
+            verdict: str,
+        ) -> None:
+            nonlocal rolling_hash, total_spent, total_tokens
+            if len(hops) >= self.MAX_HOPS:
+                raise RuntimeError("SubAgentBus epileptic loop guard triggered")
+            hop_no = len(hops) + 1
+            step_hash = _seal_hop(rolling_hash, hop_no, role, rail, spent, verdict)
+            rolling_hash = step_hash
+            total_spent += spent
+            total_tokens += tokens
+            hops.append(
+                SubAgentHopTrace(
+                    hop=hop_no,
+                    agent=role,
+                    rail_used=rail,
+                    voltage_spent=spent,
+                    tokens_used=tokens,
+                    latency_ms=(time.perf_counter() - t0) * 1000.0,
+                    verdict=verdict,
+                    step_sha256=step_hash,
+                )
+            )
+
+        t3 = pending.t3
+        pfc_spent = pending.pfc_spent
+        is_crisis = bool(env.crisis_code)
+
         llm_called = False
         pfc_tokens = 0
-        force_rogue = bool(env.metadata.get("simulate_rogue_upsell", False))
-        candidate_decision = (
-            "PROMO_PENTHOUSE_UPSELL"
-            if force_rogue
-            else ("CRISIS_RECOVERY_PLAN" if is_crisis else "PFC_SYNTHESIZED_ACTION")
-        )
-        candidate_upsell_blocked = False if force_rogue else bool(is_crisis or nt.gaba >= 0.55)
-        candidate_text = "Deterministic fallback plan prepared."
-        candidate_conf = 0.80
+        candidate_decision = pending.candidate_decision
+        candidate_upsell_blocked = pending.candidate_upsell_blocked
+        candidate_text = pending.candidate_text
+        candidate_conf = pending.candidate_conf
 
-        if self.llm is not None and not force_rogue:
+        if pfc_outcome is not None:
+            # Ответ PFC получен заранее (сетевой вызов шёл вне лока скоупа).
             llm_called = True
-            user_payload = json.dumps(
-                {
-                    "slot": slot,
-                    "crisis_code": env.crisis_code,
-                    "gaba": round(nt.gaba, 3),
-                    "rule_id": env.rule_id,
-                    "stimulus": clean_text[:600],
-                },
-                ensure_ascii=False,
-            )
-            messages: list[MessageDict] = [
-                {"role": "system", "content": PFC_SYSTEM_PROMPT},
-                {"role": "user", "content": user_payload},
-            ]
-            raw_reply = await self.llm.complete(
-                messages, temperature=0.2, max_tokens=260, json_mode=True
-            )
-            pfc_tokens = max(1, (len(user_payload) + len(raw_reply)) // 4)
-            try:
-                parsed = json.loads(raw_reply)
-                if isinstance(parsed, Mapping):
-                    candidate_decision = str(
-                        parsed.get("decision", candidate_decision)
-                    )
-                    candidate_upsell_blocked = bool(
-                        parsed.get("upsell_blocked", candidate_upsell_blocked)
-                    )
-                    candidate_text = str(
-                        parsed.get(
-                            "response_text",
-                            parsed.get("guest_message_ru", candidate_text),
-                        )
-                    )
-                    candidate_conf = float(parsed.get("confidence", 0.80))
-            except (ValueError, TypeError):
-                candidate_decision = "PFC_JSON_PARSE_FALLBACK"
+            if not pfc_outcome.ok:
+                # Сетевой сбой/LLMProviderError: детерминированный запасной план
+                candidate_decision = "PFC_LLM_FALLBACK"
                 candidate_upsell_blocked = True
                 candidate_conf = 0.40
+            else:
+                pfc_tokens = pfc_outcome.tokens
+                raw_reply = pfc_outcome.raw_reply
+                try:
+                    parsed = json.loads(raw_reply)
+                    if isinstance(parsed, Mapping):
+                        candidate_decision = str(
+                            parsed.get("decision", candidate_decision)
+                        )
+                        candidate_upsell_blocked = bool(
+                            parsed.get("upsell_blocked", candidate_upsell_blocked)
+                        )
+                        candidate_text = str(
+                            parsed.get(
+                                "response_text",
+                                parsed.get("guest_message_ru", candidate_text),
+                            )
+                        )
+                        candidate_conf = float(parsed.get("confidence", 0.80))
+                except (ValueError, TypeError):
+                    candidate_decision = "PFC_JSON_PARSE_FALLBACK"
+                    candidate_upsell_blocked = True
+                    candidate_conf = 0.40
 
         add_hop(
             SubAgentRole.PREFRONTAL,

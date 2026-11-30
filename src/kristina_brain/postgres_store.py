@@ -329,6 +329,17 @@ class AsyncPostgresStateStore:
                 raise ValueError(f"Idempotency conflict for event_id={event_id}")
             return False
 
+    async def release_event(self, session_sha256: str, event_id: str) -> bool:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            tag: str = await conn.execute(
+                "DELETE FROM emotional_message_events"
+                " WHERE session_sha256 = $1 AND event_id = $2",
+                session_sha256,
+                event_id,
+            )
+            return tag.endswith(" 1")
+
     async def record_experiment_once(self, scope_id: str, experiment_id: str, outcome: str, applied_at: str) -> bool:
         pool = await self._ensure_pool()
         async with pool.acquire() as conn, conn.transaction():

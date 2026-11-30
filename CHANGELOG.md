@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.2] — 2026-11-30 (Resilience, pool and hygiene)
+- `SubAgentBus`: сетевой вызов PFC-LLM вынесен из-под `_lock_for(scope)` — трёхфазный диспатч с чекпоинтом состояния; `LLMProviderError` не роняет диспатч, действует детерминированный запасной план (`PFC_LLM_FALLBACK`).
+- `FailoverLLMProvider`: `ValueError`/`JSONDecodeError` от `resp.json()` заворачиваются в `LLMProviderError` (каскад срабатывает); Ollama `404` — cooldown 300s вместо перманентного tripping.
+- `PostgresIdentityGraphReader`: переиспользуемый `psycopg_pool.ConnectionPool` (`max_size=4`, `connect_timeout=3`, read-only) вместо `psycopg.connect()` на каждый запрос; чтения из async-маршрутов через `asyncio.to_thread`; ошибки — `logger.warning`.
+- `StateStore.release_event()` (SQLite + PostgreSQL): откат брони события при сбое после резерва — легитимный ретрай больше не получает `duplicate=True` и не теряет сообщение.
+- MCP stdio: `-32700 Parse error` без завершения процесса, ошибки тулов возвращаются в `result` с `isError: True`, протокол `2025-06-18`.
+- Единая версия пакета `1.5.2`: `pyproject.toml` + `importlib.metadata` (pip list, `/healthz`, FastAPI и MCP отдают одну версию).
+- `POST /v1/sleep` — типизированное тело `SleepRequest` (422 вместо 500 на битых типах).
+
+## [1.5.1] — 2026-11-30
+- `PostgresIdentityGraphReader` + `build_identity_reader()` (Этап B): ленивый импорт psycopg, read-only на уровне движка (`default_transaction_read_only=on`, `statement_timeout=3000`), фолбэк `BRAIN_IDENTITY_DATABASE_URL` → `DATABASE_URL` → SQLite.
+
+## [1.5.0] — 2026-11-29 (Stage A)
+- Двухуровневый скоупинг `kristina:core` / `person:{id}`, Leaky Bucket энергии персоны (red-team изоляция), панель Identity Graph (zero-PII, трёхсостоятельная авторизация).
+
 ## [1.0.0] — 2026-11-22 (General Availability)
 - Promoted public SDK, 10-tool MCP server (`brain-core-mcp`), and Cloud Control Plane (`brain-core-cloud`) to **1.0.0 Production/Stable** API contract.
 - Full end-to-end verification across Python SDK, stdio MCP, FastAPI Control Plane, SQLite WAL, and PostgreSQL (`asyncpg`) contracts.

@@ -54,6 +54,26 @@ class CountingLLM:
         return None
 
 
+class FlakyLLM(CountingLLM):
+    """Первый вызов complete() падает (сбой в appraiser), далее работает."""
+
+    async def complete(self, *args: Any, **kwargs: Any) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("LLM backend crashed")
+        return self.canned_json
+
+
+class HangThenOKLLM(CountingLLM):
+    """Первый вызов complete() висит до отмены задачи, далее работает."""
+
+    async def complete(self, *args: Any, **kwargs: Any) -> str:
+        self.calls += 1
+        if self.calls == 1:
+            await asyncio.Event().wait()  # висим до task.cancel()
+        return self.canned_json
+
+
 APPRAISAL_JSON = json.dumps(
     {
         "reaction": "curiosity",
@@ -184,6 +204,65 @@ async def _assert_ingest_early_idempotency(case: unittest.TestCase, store: Any) 
         await engine.shutdown()
 
 
+async def _assert_failed_attempt_releases_reservation(
+    case: unittest.TestCase, store: Any
+) -> None:
+    """Сбой после брони не блокирует легитимный ретрай (ревью PR #10)."""
+    scope = f"retry-{uuid.uuid4().hex[:12]}"
+    event = f"msg-{uuid.uuid4().hex[:12]}"
+    clock = FixedClock(datetime(2026, 11, 21, 12, 0, tzinfo=UTC), "UTC")
+    llm = FlakyLLM(APPRAISAL_JSON)
+    engine = BrainEngine(store, llm=llm, clock=clock)
+    await engine.start()
+    try:
+        with case.assertRaises(RuntimeError):
+            await engine.ingest_message(
+                scope_id=scope, event_id=event, user_input="Срочно!"
+            )
+        # бронь откачена: ретрай с тем же event_id проходит целиком,
+        # а не отбивается duplicate=True
+        retry = await engine.ingest_message(
+            scope_id=scope, event_id=event, user_input="Срочно!"
+        )
+        case.assertFalse(retry.get("duplicate"), retry)
+        case.assertTrue(retry["event_applied"])
+        case.assertEqual(llm.calls, 2, "ретрай должен получить свой LLM-вызов")
+    finally:
+        await engine.shutdown()
+
+
+async def _assert_cancel_releases_reservation(
+    case: unittest.TestCase, store: Any
+) -> None:
+    """CancelledError во время LLM тоже снимает бронь события (B.5.2)."""
+    scope = f"cancel-{uuid.uuid4().hex[:12]}"
+    event = f"msg-{uuid.uuid4().hex[:12]}"
+    clock = FixedClock(datetime(2026, 11, 21, 12, 0, tzinfo=UTC), "UTC")
+    llm = HangThenOKLLM(APPRAISAL_JSON)
+    engine = BrainEngine(store, llm=llm, clock=clock)
+    await engine.start()
+    try:
+        task = asyncio.create_task(
+            engine.ingest_message(scope_id=scope, event_id=event, user_input="Срочно!")
+        )
+        for _ in range(200):
+            if llm.calls >= 1:
+                break
+            await asyncio.sleep(0.01)
+        case.assertEqual(llm.calls, 1, "задача должна зависнуть в LLM")
+        task.cancel()
+        with case.assertRaises(asyncio.CancelledError):
+            await task
+        # бронь снята: ретрай проходит, а не отбивается duplicate=True
+        retry = await engine.ingest_message(
+            scope_id=scope, event_id=event, user_input="Срочно!"
+        )
+        case.assertFalse(retry.get("duplicate"), retry)
+        case.assertTrue(retry["event_applied"])
+    finally:
+        await engine.shutdown()
+
+
 class V152ConcurrencySQLiteTest(unittest.IsolatedAsyncioTestCase):
     async def test_proactive_slot_single_winner(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -192,6 +271,18 @@ class V152ConcurrencySQLiteTest(unittest.IsolatedAsyncioTestCase):
     async def test_ingest_early_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             await _assert_ingest_early_idempotency(self, AsyncSQLiteStateStore(Path(tmp) / "s.db"))
+
+    async def test_failed_attempt_releases_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            await _assert_failed_attempt_releases_reservation(
+                self, AsyncSQLiteStateStore(Path(tmp) / "s.db")
+            )
+
+    async def test_cancel_releases_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            await _assert_cancel_releases_reservation(
+                self, AsyncSQLiteStateStore(Path(tmp) / "s.db")
+            )
 
 
 @unittest.skipUnless(os.getenv("TEST_DATABASE_URL"), "TEST_DATABASE_URL not set — PG runs in CI")
@@ -203,6 +294,14 @@ class V152ConcurrencyPostgresTest(unittest.IsolatedAsyncioTestCase):
     async def test_ingest_early_idempotency(self) -> None:
         store = create_state_store(os.environ["TEST_DATABASE_URL"])
         await _assert_ingest_early_idempotency(self, store)
+
+    async def test_failed_attempt_releases_reservation(self) -> None:
+        store = create_state_store(os.environ["TEST_DATABASE_URL"])
+        await _assert_failed_attempt_releases_reservation(self, store)
+
+    async def test_cancel_releases_reservation(self) -> None:
+        store = create_state_store(os.environ["TEST_DATABASE_URL"])
+        await _assert_cancel_releases_reservation(self, store)
 
 
 if __name__ == "__main__":

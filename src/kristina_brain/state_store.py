@@ -75,6 +75,13 @@ class StateStore(Protocol):
         """
         ...
 
+    async def release_event(self, session_sha256: str, event_id: str) -> bool:
+        """Откат брони события (B.5.2): применение сорвалось после
+        try_reserve_event — снять резерв, чтобы легитимный ретрай (например,
+        повтор вебхука) не получал duplicate=True и не терял сообщение.
+        True — бронь снята, False — записи не было."""
+        ...
+
     async def record_experiment_once(
         self, scope_id: str, experiment_id: str, outcome: str, applied_at: str
     ) -> bool: ...
@@ -546,6 +553,27 @@ class AsyncSQLiteStateStore:
                 )
                 conn.execute("COMMIT;")
                 return True
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+
+        return await self._run(_op)
+
+    async def release_event(self, session_sha256: str, event_id: str) -> bool:
+        def _op(conn: sqlite3.Connection) -> bool:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                cur = conn.execute(
+                    """
+                    DELETE FROM emotional_message_events
+                    WHERE session_sha256 = ? AND event_id = ?
+                    """,
+                    (session_sha256, event_id),
+                )
+                deleted = cur.rowcount > 0
+                conn.execute("COMMIT;")
+                return deleted
             except Exception:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK;")

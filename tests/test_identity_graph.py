@@ -326,16 +326,15 @@ def test_pg_reader_counters_and_zero_pii():
 def test_pg_reader_is_engine_level_read_only():
     _pg_seed()
     reader = PostgresIdentityGraphReader(TEST_DSN)
-    conn = reader._connect()
-    assert conn is not None
-    try:
-        errors = importlib.import_module("psycopg.errors")
-        with pytest.raises(errors.ReadOnlySqlTransaction):
+    pool = reader._ensure_pool()
+    assert pool is not None
+    errors = importlib.import_module("psycopg.errors")
+    with pytest.raises(errors.ReadOnlySqlTransaction):
+        with pool.connection() as conn:
             conn.execute(
                 "INSERT INTO persons (created_at) VALUES ('хакерская запись')"
             )
-    finally:
-        conn.close()
+    reader.close()
 
 
 @pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
@@ -350,6 +349,40 @@ def test_pg_reader_missing_tables_return_zeros():
     reader = PostgresIdentityGraphReader(TEST_DSN)
     assert reader.public_counters()["total_persons"] == 0
     assert reader.operator_snapshot() == {"persons": [], "op_log": []}
+
+
+@pytest.mark.skipif(not TEST_DSN, reason="TEST_DATABASE_URL not set")
+def test_pg_reader_pool_reuses_connections_under_repeated_reads():
+    """B.5.2 (ревью PR #11): 10 чтений подряд на max_size=2 не утекают слоты.
+
+    Раньше сырой conn.close() без putconn() закрывал сокет, не возвращая слот:
+    операторский /neuro-studio/api/identity (2 чтения) утекал 2 слота из 4,
+    3-й HTTP-запрос зависал до PoolTimeout. Теперь чтения идут через
+    pool.connection() и переиспользуют одни и те же backend-процессы.
+    """
+    _pg_seed()
+    reader = PostgresIdentityGraphReader(TEST_DSN, max_size=2)
+    try:
+        pool = reader._ensure_pool()
+        assert pool is not None
+        seen_pids: set = set()
+        orig_getconn = pool.getconn
+
+        def spy_getconn(*args, **kwargs):
+            conn = orig_getconn(*args, **kwargs)
+            pid = conn.execute("SELECT pg_backend_pid() AS pid").fetchone()["pid"]
+            seen_pids.add(int(pid))
+            return conn
+
+        pool.getconn = spy_getconn
+        for _ in range(10):
+            counters = reader.public_counters()
+            snap = reader.operator_snapshot()
+            assert counters["total_persons"] == 2, counters
+            assert snap["persons"], snap
+        assert 1 <= len(seen_pids) <= 2, seen_pids
+    finally:
+        reader.close()
 
 
 def test_identity_endpoint_survives_missing_db(tmp_path, monkeypatch):
