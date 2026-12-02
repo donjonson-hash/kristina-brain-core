@@ -10,6 +10,7 @@ from kristina_brain.llm_provider import LLMProviderError, MessageDict
 from kristina_brain.mcp_server import BrainMCPServer
 from kristina_brain.state_store import AsyncSQLiteStateStore
 from kristina_brain.subagent_bus import (
+    PFC_SYSTEM_PROMPT,
     ConformalRiskZone,
     SubAgentRole,
     _is_positive_upsell_intent,
@@ -460,3 +461,17 @@ async def test_pfc_llm_error_falls_back_to_deterministic_plan(tmp_path: Path) ->
         assert verify_bus_receipt(res) is True
     finally:
         await eng.shutdown()
+
+
+def test_pfc_prompt_map_is_unambiguous_for_double_checkin() -> None:
+    """Карта «ситуация->код» не даёт альтернатив для двойного заселения.
+
+    Замер 2026-12-02 (Aura Hotel Twin M3, 12 dispatch на кейсе
+    double_checkin_occupied): формулировка «REASSIGN_ROOM или
+    CALL_SECURITY» метала PFC между кодами (REASSIGN_ROOM 5/12).
+    Эталон один — REASSIGN_ROOM (переселить гостя); CALL_SECURITY —
+    только при угрозе/насилии.
+    """
+    assert "конфликт двойного заселения = REASSIGN_ROOM" in PFC_SYSTEM_PROMPT
+    assert "REASSIGN_ROOM или" not in PFC_SYSTEM_PROMPT
+    assert "CALL_SECURITY — только при угрозе" in PFC_SYSTEM_PROMPT
