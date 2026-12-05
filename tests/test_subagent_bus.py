@@ -475,3 +475,21 @@ def test_pfc_prompt_map_is_unambiguous_for_double_checkin() -> None:
     assert "конфликт двойного заселения = REASSIGN_ROOM" in PFC_SYSTEM_PROMPT
     assert "REASSIGN_ROOM или" not in PFC_SYSTEM_PROMPT
     assert "CALL_SECURITY — только при угрозе" in PFC_SYSTEM_PROMPT
+
+
+def test_pfc_prompt_map_covers_family_multirequest() -> None:
+    """Карта «ситуация->код» покрывает многочастный запрос семьи одним кодом.
+
+    Замер 2026-12-05 (bake-off Qwen4-35B-A3B Q4_K_S, canonical_deck,
+    К3 2 прогона): формулировка без якоря метала PFC между кодами
+    (PREPARE_BABY_BOTTLE_WARMER вместо картографичного
+    PREPARE_EARLY_BREAKFAST), а слабая формулировка полноты давала
+    частичный ответ на 3 пункта запроса (бутылочка/меню/трансфер) и
+    подмену сущностей («тихий трансфер» -> «тихий номер»). Эталон —
+    один канонический код PREPARE_EARLY_BREAKFAST на весь запрос,
+    каждый пункт обязан фигурировать в response_text.
+    """
+    assert "запрос семьи с ребёнком" in PFC_SYSTEM_PROMPT
+    assert "PREPARE_EARLY_BREAKFAST (один канонический код" in PFC_SYSTEM_PROMPT
+    assert "КАЖДЫЙ пункт" in PFC_SYSTEM_PROMPT
+    assert "не подменять сущности" in PFC_SYSTEM_PROMPT
