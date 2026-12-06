@@ -43,7 +43,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kristina Brain Engine — Cloud Control Plane</title>
+<title>BrainEngine × Drydock — Cloud Control Plane</title>
 <style>
   :root {
     --bg: #0B0F17; --panel: #111827; --border: #1F2937; --text: #F3F4F6;
@@ -79,12 +79,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <body>
 <header>
   <div>
-    <h1>Kristina Brain Engine · Cloud Control Plane</h1>
+    <h1>BrainEngine × Drydock · Cloud Control Plane</h1>
     <div style="font-size:13px;color:var(--muted)">12 Slow Organism Modes · Dual-Clock Quiet Hours · PII-Free Shadow A/B ROI</div>
   </div>
   <div class="toolbar">
     <input id="apiKey" type="password" placeholder="API Key (if enabled)" style="width:170px">
-    <input id="scopeId" type="text" value="hermes:syndiai" placeholder="scope_id" style="width:180px">
+    <input id="scopeId" type="text" value="demo:sandbox" placeholder="scope_id" style="width:180px">
     <button onclick="refreshAll()">Refresh Telemetry</button>
     <button class="secondary" onclick="triggerHeartbeat()">Run Heartbeat Tick</button>
     <span class="badge" id="versionBadge">v1.1.0</span>
@@ -351,7 +351,7 @@ def create_control_plane_app(
             await eng.shutdown()
 
     app = FastAPI(
-        title="Kristina Brain Engine — Cloud Control Plane",
+        title="BrainEngine Cloud Control Plane",
         version=__version__,
         lifespan=lifespan,
     )

@@ -404,7 +404,7 @@ def evaluate_neural_drydock(
 
 def _neural_binding(scope_id: str, pulse_seq: int) -> dict[str, Any]:
     return {
-        "engine": f"kristina-brain-core-v{OBSERVATORY_VERSION}",
+        "engine": f"brainengine-core-v{OBSERVATORY_VERSION}",
         "scope_id": scope_id,
         "pulse_seq": int(pulse_seq),
     }
