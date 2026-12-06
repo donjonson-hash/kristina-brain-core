@@ -399,6 +399,8 @@ def create_control_plane_app(
     # сопоставляет маршруты в порядке регистрации, иначе ловушка
     # /v1/neuro/{scope_id:path} перехватит /v1/neuro/live/...
     mount_neuro_observatory(app, state_holder, expected_api_key=expected_key)
+    from .multitenant_store import install_multitenant_control_plane
+    install_multitenant_control_plane(app, state_holder, expected_api_key=expected_key)
 
     @app.get("/v1/profile", dependencies=[Depends(verify_api_key)])
     async def get_profile() -> dict[str, Any]:
@@ -524,7 +526,7 @@ def create_control_plane_app(
         )
 
         webhook_dispatched = False
-        if wh_url and tick["effective_decision"]["action"] == "message":
+        if wh_url and not scope_id.startswith("t$") and tick["effective_decision"]["action"] == "message":
             if not await asyncio.to_thread(webhook_target_is_public, wh_url):
                 raise HTTPException(
                     status_code=502,
