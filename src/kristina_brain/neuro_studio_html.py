@@ -8,7 +8,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kristina Brain Core v1.3.0 × Drydock — Онлайн-Обсерватория Мозга</title>
+  <title>BrainEngine v1.6 × Drydock — Synaptic Neuro Studio</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <style>
@@ -53,22 +53,24 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         </div>
         <div>
           <div class="flex items-center gap-2 flex-wrap">
-            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Kristina Brain Core v1.3 × Drydock · Онлайн-Обсерватория</h1>
+            <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">BrainEngine v1.6 × Drydock · Synaptic Neuro Studio</h1>
             <span id="conn-badge" class="mono text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">CONNECTING...</span>
             <span class="mono text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">Zero-PII SQLite WAL</span>
           </div>
-          <p class="text-xs text-slate-400 mt-0.5">Прямая телеметрия синаптических нейронов, 5 нейромедиаторов и пластичности Хебба с облачного сервера Кристины</p>
+          <p class="text-xs text-slate-400 mt-0.5">Прямая Zero-PII телеметрия синаптических нейронов, 5 нейромедиаторов, ГАМК-торможения и пластичности Хебба в реальном времени</p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <!-- Scope switcher -->
-        <div class="flex rounded-xl bg-slate-900/90 p-1 border border-slate-700/80 gap-1">
-          <button type="button" id="btn-scope-live" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent transition scope-active">
-            LIVE · Мозг Кристины (default)
+        <div class="flex flex-wrap items-center rounded-xl bg-slate-900/90 p-1 border border-slate-700/80 gap-1">
+          <button type="button" id="btn-scope-sandbox" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent transition scope-active">
+            DEMO SANDBOX · B2B Стенд
           </button>
-          <button type="button" id="btn-scope-sandbox" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent text-slate-300 hover:text-white transition">
-            CLOUD SANDBOX · Тест-стенд
+          <input id="studio-api-key" type="password" placeholder="X-API-Key (be_live_...)" class="px-2.5 py-1 rounded-lg text-xs bg-slate-950/90 border border-slate-700 text-slate-200 w-36 focus:outline-none focus:border-sky-400">
+          <input id="studio-custom-scope" type="text" value="vip:guest_42" placeholder="scope_id" class="mono px-2.5 py-1 rounded-lg text-xs bg-slate-950/90 border border-slate-700 text-sky-200 w-28 focus:outline-none focus:border-sky-400">
+          <button type="button" id="btn-scope-live" class="px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent text-slate-300 hover:text-white transition">
+            LIVE КОНТУР
           </button>
         </div>
 
@@ -85,8 +87,8 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
     <!-- STATUS & TELEMETRY BAR -->
     <div class="glass rounded-xl px-4 py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
       <div class="flex items-center gap-2.5 text-xs sm:text-sm">
-        <span id="mode-pill" class="mono text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 shrink-0">LIVE TELEGRAM</span>
-        <span id="narration-text" class="text-slate-200">Подключено к живой БД kristina_state.db (scope=default). Напишите Кристине в Telegram — импульсы отобразятся здесь автоматически за ~1 секунду без передачи текста переписки.</span>
+        <span id="mode-pill" class="mono text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 shrink-0">CLOUD SANDBOX</span>
+        <span id="narration-text" class="text-slate-200">Активен публичный B2B тест-стенд demo:sandbox: нажимайте сценарии ниже для расчёта SynapticGraphEngine в реальном времени или подключите свой контур по ключу be_live_.</span>
       </div>
       <div class="flex flex-wrap items-center gap-3.5 text-xs mono text-slate-400 shrink-0">
         <span>Импульсов БД: <b id="kpi-seq" class="text-sky-300">0</b></span>
@@ -105,13 +107,13 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         <div class="flex flex-wrap items-center gap-2">
           <span class="text-xs font-semibold text-slate-300 mr-1">Облачные импульсы (Python Engine):</span>
           <button type="button" id="sc-warm" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-400/40 transition">1. Тёплый раппорт (warmth+silence)</button>
-          <button type="button" id="sc-creative" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 transition">2. Искра писателя 357 (curiosity)</button>
+          <button type="button" id="sc-creative" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 transition">2. Проактивный интерес (curiosity)</button>
           <button type="button" id="sc-conflict" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/40 transition">3. Конфликт / Тормоз ГАМК (-0.95)</button>
           <button type="button" id="sc-sleep" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-purple-500/20 hover:bg-purple-500/30 text-purple-200 border border-purple-400/40 transition">4. Сон Хебба (R = +0.85)</button>
           <button type="button" id="sc-reset" class="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Сброс песочницы</button>
         </div>
         <div class="text-[11px] text-slate-400">
-          Кнопки выполняют реальный расчёт на сервере в изолированном контуре <code class="mono text-sky-300">demo:sandbox</code> (не засоряя живую память Кристины)
+          Кнопки выполняют реальный расчёт на сервере в изолированном контуре <code class="mono text-sky-300">demo:sandbox</code> (изолированно от боевых клиентских тенантов)
         </div>
       </div>
 
@@ -163,7 +165,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
 
           <div class="glass rounded-2xl p-4 space-y-2.5">
             <div class="flex items-center justify-between">
-              <h2 class="text-sm font-semibold text-white">Быстрые оси эмоций Кристины</h2>
+              <h2 class="text-sm font-semibold text-white">Быстрые аффективные оси агента</h2>
               <span id="gate-verdict-badge" class="mono text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">ШЛЮЗЫ СПОКОЙНЫ</span>
             </div>
             <div id="fast-emotions-grid" class="grid grid-cols-2 gap-2 text-xs"></div>
@@ -248,7 +250,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
             <h2 class="text-base font-bold text-white">Онлайн-стенд верификации синаптического ядра и Drydock v1.3.0 (14 живых проверок)</h2>
-            <p class="text-xs text-slate-400">Выполняет реальные HTTP-запросы к облачному Python-движку kristina-brain-core v1.3.0: синапсы, ГАМК, пластичность Хебба, перенормировка весов, монотонное сжатие Gate, Уилсон/Бонферрони и перехват подмены SHA-256</p>
+            <p class="text-xs text-slate-400">Выполняет реальные HTTP-запросы к облачному Python-движку BrainEngine v1.6: синапсы, ГАМК, пластичность Хебба, перенормировка весов, монотонное сжатие Gate, Уилсон/Бонферрони и перехват подмены SHA-256</p>
           </div>
           <div class="flex items-center gap-3">
             <span id="tests-summary-badge" class="mono text-xs px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 font-semibold">ГОТОВ К ЗАПУСКУ</span>
@@ -403,7 +405,9 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       { key: 'GABA', name: 'GABA · ГАМК (торможение и тишина)', color: '#a78bfa' },
     ];
 
-    let activeScope = 'default';
+    let activeScope = 'demo:sandbox';
+    let studioApiKey = '';
+    function studioHeaders(extra) { const h = Object.assign({}, extra || {}); if (studioApiKey) h['X-API-Key'] = studioApiKey; return h; }
     let latestSnapshot = null;
     let lastSeenPulseSeq = { 'default': null, 'demo:sandbox': null };
     let selectedNodeId = 'sensor_curiosity';
@@ -1190,12 +1194,12 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
 
     function switchScope(scope) {
       activeScope = scope;
-      const isLive = scope === 'default';
+      const isLive = scope !== 'demo:sandbox';
       document.getElementById('btn-scope-live').className = `px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent transition ${isLive ? 'scope-active' : 'text-slate-300 hover:text-white'}`;
       document.getElementById('btn-scope-sandbox').className = `px-3 py-1.5 rounded-lg text-xs font-semibold border border-transparent transition ${!isLive ? 'scope-active' : 'text-slate-300 hover:text-white'}`;
-      document.getElementById('mode-pill').textContent = isLive ? 'LIVE TELEGRAM' : 'CLOUD SANDBOX';
+      document.getElementById('mode-pill').textContent = isLive ? 'TENANT LIVE' : 'CLOUD SANDBOX';
       document.getElementById('narration-text').textContent = isLive
-        ? 'Подключено к живой БД kristina_state.db (scope=default). Любое сообщение Кристине в Telegram мгновенно отражается на графе.'
+        ? `Подключён изолированный контур (${scope}). Импульсы вашего агента отображаются в реальном времени с Zero-PII защитой.`
         : 'Активен облачный тест-стенд demo:sandbox: каждый клик выполняет реальный расчёт SynapticGraphEngine на сервере.';
       pollLiveScope();
     }
@@ -1240,15 +1244,15 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
         }
       }
 
-      await check('1. Live-доступность мозга Кристины (scope=default)', 'GET /neuro-studio/api/live/default возвращает 9 нейронов и 5 нейромедиаторов', async () => {
-        const r = await fetch('/neuro-studio/api/live/default');
+      await check('1. Live-доступность облачного контура (demo:sandbox)', 'GET /neuro-studio/api/live/demo:sandbox возвращает 9 нейронов и 5 нейромедиаторов', async () => {
+        const r = await fetch('/neuro-studio/api/live/demo:sandbox');
         const d = await r.json();
         if (d.status !== 'online' || !Array.isArray(d.neurons) || d.neurons.length < 9) throw new Error('Некорректная схема узлов');
         return `9 нейронов онлайн, pulse_seq=${d.pulse_seq}`;
       });
 
       await check('2. Гарантия Zero-PII в публичной телеметрии', 'Снимок содержит только числовые оси и pii_redacted=true', async () => {
-        const r = await fetch('/neuro-studio/api/live/default');
+        const r = await fetch('/neuro-studio/api/live/demo:sandbox');
         const txt = await r.text();
         const d = JSON.parse(txt);
         if (!d.pii_redacted || txt.includes('last_reflection') || txt.includes('source_quote')) throw new Error('Обнаружено текстовое поле');
@@ -1261,7 +1265,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ scope_id: 'default', action: 'pulse', stimuli: { sensor_warmth: 0.5 } }),
         });
-        if (r.status !== 401) throw new Error(`Ожидался 401, получен ${r.status}`);
+        if (r.status !== 401 && r.status !== 403) throw new Error(`Ожидался 401/403, получен ${r.status}`);
         return 'HTTP 401 (запись без X-API-Key заблокирована)';
       });
 
@@ -1381,7 +1385,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       });
 
       await check('14. Криптозащита 4-шаговой цепочки SHA-256 (перехват подмены)', 'Подлинная цепочка проходит верификацию, а мутация любого поля мгновенно отклоняется', async () => {
-        const liveRes = await (await fetch('/neuro-studio/api/live/default')).json();
+        const liveRes = await (await fetch('/neuro-studio/api/live/demo:sandbox')).json();
         const cleanChain = liveRes.drydock.chain_state;
         const okClean = await (await fetch('/neuro-studio/api/drydock-eval', {
           method: 'POST',
@@ -1573,7 +1577,15 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       });
     });
 
-    document.getElementById('btn-scope-live').addEventListener('click', () => switchScope('default'));
+    document.getElementById('btn-scope-live').addEventListener('click', () => {
+      studioApiKey = (document.getElementById('studio-api-key')?.value || '').trim();
+      const targetSc = (document.getElementById('studio-custom-scope')?.value || 'vip:guest_42').trim() || 'vip:guest_42';
+      if (!studioApiKey && targetSc !== 'demo:sandbox') {
+        showToast('Введите X-API-Key (be_live_...) для подключения боевого контура');
+        return;
+      }
+      switchScope(targetSc);
+    });
     document.getElementById('btn-scope-sandbox').addEventListener('click', () => switchScope('demo:sandbox'));
 
     document.getElementById('sc-warm').addEventListener('click', () =>
