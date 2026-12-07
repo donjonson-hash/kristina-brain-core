@@ -14,7 +14,7 @@ Architecture & Safety Guarantees:
      `t$<tenant_id>$<client_scope_id>`, blocked from operator-only endpoints
      (`/neuro-studio/api/identity`, `/v1/shadow/roi`, `/v1/admin/*`, non-GET `/v1/profile`),
      and stripped of internal `t$<tenant_id>$` prefixes on JSON responses.
-3. Clean-Room RFC 8785 (JCS) Canonicalizer:
+3. Clean-Room RFC 8785 (JCS) Canonicalizer (`kristina_brain.jcs`, shared with the SDK):
    - Zero Python imports from AGPL-3.0 `Drydock` (`shipit`); strict network-only boundary.
 """
 
@@ -26,7 +26,6 @@ import datetime as dt
 import hashlib
 import hmac
 import json
-import math
 import os
 import re
 import secrets
@@ -46,6 +45,11 @@ except ImportError:  # pragma: no cover - allows standalone CLI without FastAPI 
     APIRouter = Any  # type: ignore[assignment,misc]
     HTTPException = Exception  # type: ignore[assignment,misc]
     Request = Any  # type: ignore[assignment,misc]
+
+try:
+    from .jcs import jcs_canonicalize, jcs_sha256
+except ImportError:  # pragma: no cover - executed as a standalone script (python multitenant_store.py)
+    from kristina_brain.jcs import jcs_canonicalize, jcs_sha256
 
 DEFAULT_TENANT_ID = "default"
 TENANT_KEY_PREFIX = "be_live_"
@@ -95,47 +99,8 @@ _FORBIDDEN_SCOPE_CHARS = frozenset({"\x00", "\r", "\n", "\t"})
 # 1. Clean-Room RFC 8785 (JCS) Canonicalizer (Zero AGPL imports from Drydock)
 # ---------------------------------------------------------------------------
 
-def _jcs_format_number(val: int | float) -> str:
-    if isinstance(val, bool):
-        return "true" if val else "false"
-    if isinstance(val, int):
-        return str(val)
-    if not math.isfinite(val):
-        raise ValueError("RFC 8785 forbids NaN or Infinity in JSON numbers.")
-    if val == 0.0:
-        return "0"
-    if val.is_integer() and abs(val) < (1 << 53):
-        return str(int(val))
-    return json.dumps(val)
-
-
-def jcs_canonicalize(obj: Any) -> str:
-    """Serializes JSON data per IETF RFC 8785 (10.0 == 10, UTF-16 code-unit key order)."""
-    if obj is None:
-        return "null"
-    if isinstance(obj, bool):
-        return "true" if obj else "false"
-    if isinstance(obj, (int, float)):
-        return _jcs_format_number(obj)
-    if isinstance(obj, str):
-        return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    if isinstance(obj, (list, tuple)):
-        return "[" + ",".join(jcs_canonicalize(item) for item in obj) + "]"
-    if isinstance(obj, dict):
-        sorted_items = sorted(
-            obj.items(),
-            key=lambda kv: [b for b in str(kv[0]).encode("utf-16-be")],
-        )
-        parts = [
-            f"{json.dumps(str(k), ensure_ascii=False)}:{jcs_canonicalize(v)}"
-            for k, v in sorted_items
-        ]
-        return "{" + ",".join(parts) + "}"
-    raise TypeError(f"Unsupported type for JCS canonicalization: {type(obj)!r}")
-
-
-def jcs_sha256(obj: Any) -> str:
-    return hashlib.sha256(jcs_canonicalize(obj).encode("utf-8")).hexdigest()
+# Single RFC 8785 implementation shared with drydock_math and the BrainEngine SDK:
+# `jcs_canonicalize` / `jcs_sha256` are imported from `kristina_brain.jcs` above.
 
 
 # ---------------------------------------------------------------------------

@@ -21,6 +21,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .jcs import jcs_sha256
+
 DRYDOCK_MATH_VERSION = "1.3.0"
 
 SeverityLevel = Literal["critical", "high", "medium", "low"]
@@ -269,8 +271,19 @@ def bonferroni_threshold(alpha: float = 0.05, comparisons: int = 1) -> float:
     return round(alpha / max(1, int(comparisons)), 6)
 
 
+DIGEST_ALG_JCS = "jcs-rfc8785"
+"""RFC 8785 canonical JSON + SHA-256: the default for every new receipt and chain."""
+
+DIGEST_ALG_LEGACY = "legacy-json-v1"
+"""Pre-v1.6.1 digest (``json.dumps(sort_keys=True, ensure_ascii=True)``). It is NOT RFC 8785:
+non-ASCII strings are escaped, keys are sorted by code point and floats use Python repr.
+Kept only so receipts and chains issued before the switch keep verifying."""
+
+DIGEST_ALGS = frozenset({DIGEST_ALG_JCS, DIGEST_ALG_LEGACY})
+
+
 def _jcs_normalize(value: Any) -> Any:
-    """Нормализует целые float (10.0 -> 10) по RFC 8785 для совместимости с JS JSON."""
+    """Legacy normalization (integral float -> int) used by `legacy_canonical_digest`."""
     if isinstance(value, bool) or value is None or isinstance(value, str):
         return value
     if isinstance(value, float):
@@ -286,8 +299,8 @@ def _jcs_normalize(value: Any) -> Any:
     return value
 
 
-def canonical_digest(value: Any) -> str:
-    """Детерминированный SHA-256 канонического JSON без NaN (RFC 8785 JS-safe)."""
+def legacy_canonical_digest(value: Any) -> str:
+    """Pre-v1.6.1 digest; verification of old receipts only (see `DIGEST_ALG_LEGACY`)."""
     encoded = json.dumps(
         _jcs_normalize(value),
         sort_keys=True,
@@ -298,9 +311,35 @@ def canonical_digest(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _plain_json(value: Any) -> Any:
+    """Turns Mappings into dicts and tuples into lists so they canonicalize like JSON."""
+    if isinstance(value, Mapping):
+        return {k: _plain_json(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_json(v) for v in value]
+    return value
+
+
+def canonical_digest(value: Any, *, alg: str = DIGEST_ALG_JCS) -> str:
+    """SHA-256 over the canonical JSON form of `value`.
+
+    The default is RFC 8785 (JCS), identical to `brainengine.jcs_sha256` in the SDK and to
+    any other conforming implementation. `alg=DIGEST_ALG_LEGACY` reproduces digests issued
+    before v1.6.1 for verification.
+    """
+    if alg == DIGEST_ALG_JCS:
+        return jcs_sha256(_plain_json(value))
+    if alg == DIGEST_ALG_LEGACY:
+        return legacy_canonical_digest(value)
+    raise ValueError(f"Unknown digest algorithm {alg!r}")
+
+
 def _state_without_chain(state: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in state.items() if k != "cognitive_chain"}
 
+
+_CHAIN_VERSION_BY_ALG = {DIGEST_ALG_LEGACY: 1, DIGEST_ALG_JCS: 2}
+_CHAIN_ALG_BY_VERSION = {v: k for k, v in _CHAIN_VERSION_BY_ALG.items()}
 
 WorkerResult = tuple[dict[str, Any], Literal["completed", "blocked"], str]
 WorkerFn = Callable[[dict[str, Any]], WorkerResult]
@@ -314,15 +353,22 @@ def run_cognitive_chain(
     allowed_fields: Mapping[ChainRole, set[str]],
     goals: Mapping[ChainRole, str],
     identity_fields: Sequence[str] = ("scope_id",),
+    alg: str = DIGEST_ALG_JCS,
 ) -> dict[str, Any]:
-    """Выполняет 4-шаговый конвейер detector -> researcher -> experimenter -> verifier."""
+    """Выполняет 4-шаговый конвейер detector -> researcher -> experimenter -> verifier.
+
+    Новые цепочки подписываются RFC 8785 (``version`` 2); ``alg=DIGEST_ALG_LEGACY`` выпускает
+    цепочку прежнего формата (``version`` 1) — только для тестов совместимости.
+    """
+    if alg not in DIGEST_ALGS:
+        raise ValueError(f"Unknown digest algorithm {alg!r}")
     accepted: dict[str, Any] = deepcopy(dict(seed))
     queue: deque[ChainRole] = deque([CHAIN_ROLES[0]])
     receipts: list[dict[str, Any]] = []
 
     while queue and len(receipts) < len(CHAIN_ROLES):
         role = queue.popleft()
-        before_sha = canonical_digest(_state_without_chain(accepted))
+        before_sha = canonical_digest(_state_without_chain(accepted), alg=alg)
         status: Literal["completed", "blocked", "error"] = "error"
         reason = "worker_failed"
         attempts = 0
@@ -352,7 +398,7 @@ def run_cognitive_chain(
                 if invalid_transition:
                     raise ValueError("Invalid cognitive worker transition")
                 proposed = deepcopy(proposed)
-                canonical_digest(_state_without_chain(proposed))
+                canonical_digest(_state_without_chain(proposed), alg=alg)
                 accepted = proposed
                 status = w_status
                 reason = w_reason
@@ -363,10 +409,10 @@ def run_cognitive_chain(
         if role == "verifier":
             accepted.pop("_pending_pulse", None)
 
-        after_sha = canonical_digest(_state_without_chain(accepted))
+        after_sha = canonical_digest(_state_without_chain(accepted), alg=alg)
         receipts.append(
             {
-                "id": canonical_digest([dict(binding), role]),
+                "id": canonical_digest([dict(binding), role], alg=alg),
                 "agent": role,
                 "goal": goals[role],
                 "source": deepcopy(dict(binding)),
@@ -388,13 +434,21 @@ def run_cognitive_chain(
         "error" if has_err else ("waiting_for_evidence" if has_blk else "completed")
     )
     accepted["cognitive_chain"] = {
-        "version": 1,
+        "version": _CHAIN_VERSION_BY_ALG[alg],
         "mode": "drydock_in_process_queue",
         "status": chain_status,
         "max_tasks": len(CHAIN_ROLES),
         "tasks": receipts,
     }
     return accepted
+
+
+def _safe_digest(value: Any, alg: str) -> str | None:
+    """Digest for verification of untrusted input: un-canonicalizable data simply fails."""
+    try:
+        return canonical_digest(value, alg=alg)
+    except (TypeError, ValueError):
+        return None
 
 
 def verify_cognitive_chain(
@@ -408,8 +462,10 @@ def verify_cognitive_chain(
     if not isinstance(chain, dict):
         return False
     tasks = chain.get("tasks")
+    version = chain.get("version")
+    alg = _CHAIN_ALG_BY_VERSION.get(version) if isinstance(version, int) and not isinstance(version, bool) else None
     if (
-        chain.get("version") != 1
+        alg is None
         or chain.get("mode") != "drydock_in_process_queue"
         or chain.get("max_tasks") != len(CHAIN_ROLES)
         or not isinstance(tasks, list)
@@ -421,7 +477,7 @@ def verify_cognitive_chain(
     for role, task in zip(CHAIN_ROLES, tasks, strict=True):
         if not isinstance(task, dict):
             return False
-        exp_id = canonical_digest([dict(binding), role])
+        exp_id = _safe_digest([dict(binding), role], alg)
         exp_dep = [prev_task["id"]] if prev_task is not None else []
         if (
             task.get("id") != exp_id
@@ -445,5 +501,5 @@ def verify_cognitive_chain(
     )
     if chain.get("status") != expected_status:
         return False
-    final_sha = canonical_digest(_state_without_chain(state))
-    return bool(prev_task is not None and prev_task["output_sha256"] == final_sha)
+    final_sha = _safe_digest(_state_without_chain(state), alg)
+    return bool(prev_task is not None and final_sha is not None and prev_task["output_sha256"] == final_sha)

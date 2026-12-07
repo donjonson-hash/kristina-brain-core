@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] — RFC 8785 receipts
+- `canonical_digest` по умолчанию считает SHA-256 по **RFC 8785 (JCS)**: числа в формате ECMAScript (`3.2e-7`, `0.000035`, `100000000000000000000`), ключи по UTF-16 code units, строки литеральным UTF-8. Дайджесты совпадают с `brainengine.jcs_sha256` из SDK и с любой реализацией RFC 8785; раньше расходились для любой кириллицы и для малых/больших чисел.
+- Единая реализация `kristina_brain.jcs` (байт-в-байт как в SDK); дубликат с ошибками форматирования чисел в `multitenant_store` удалён (имена `jcs_canonicalize`/`jcs_sha256` там сохранены как реэкспорт).
+- Обратная совместимость: квитанции `SubAgentBus` получили поле `digest_alg` (`jcs-rfc8785`); квитанции без поля (выпущенные до этой версии) проверяются прежним дайджестом `legacy-json-v1`. Цепочка Drydock: `version: 2` = RFC 8785, `version: 1` = прежний дайджест. Подмена метки алгоритма или версии не проходит проверку.
+- `verify_bus_receipt` и `verify_cognitive_chain` на некорректном входе возвращают `False`, а не бросают исключение.
+- **Внешние системы**, сохранившие `bus_receipt_sha256` (например, evidence в Drydock), продолжают проверять старые квитанции; новые квитанции имеют другие хэши, чем выдал бы старый алгоритм.
+
 ## [1.5.2] — 2026-11-30 (Resilience, pool and hygiene)
 - `SubAgentBus`: сетевой вызов PFC-LLM вынесен из-под `_lock_for(scope)` — трёхфазный диспатч с чекпоинтом состояния; `LLMProviderError` не роняет диспатч, действует детерминированный запасной план (`PFC_LLM_FALLBACK`).
 - `FailoverLLMProvider`: `ValueError`/`JSONDecodeError` от `resp.json()` заворачиваются в `LLMProviderError` (каскад срабатывает); Ollama `404` — cooldown 300s вместо перманентного tripping.
