@@ -1617,6 +1617,27 @@ def _opt_int(value: Any) -> int | None:
     return int(value)
 
 
+def _revoke_filter(body: dict[str, Any], name: str) -> str | None:
+    """A revoke filter that is present must be a non-blank string.
+
+    A blank filter must not silently become "no filter": `{"except_key_prefix": ""}`
+    (an unset shell variable in a rotation script) would otherwise revoke every key.
+    """
+    if name not in body:
+        return None
+    value = body[name]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string when present.")
+    return value.strip()
+
+
+def _strict_bool(body: dict[str, Any], name: str) -> bool:
+    value = body.get(name, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a JSON boolean.")
+    return value
+
+
 async def _json_object_or_empty(request: Any) -> dict[str, Any]:
     try:
         body = await request.json()
@@ -1724,16 +1745,24 @@ def install_multitenant_control_plane(
     async def admin_revoke_tenant(tenant_id: str, request: Request) -> dict[str, Any]:
         _require_master_operator(request)
         body = await _json_object_or_empty(request)
+        try:
+            key_prefix = _revoke_filter(body, "key_prefix")
+            label = _revoke_filter(body, "label")
+            except_key_prefix = _revoke_filter(body, "except_key_prefix")
+            allow_multiple = _strict_bool(body, "allow_multiple")
+            deactivate_tenant = _strict_bool(body, "deactivate_tenant")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         reg = _get_registry()
         try:
             return await asyncio.to_thread(
                 reg.revoke_tenant_keys,
                 tenant_id,
-                key_prefix=_opt_str(body.get("key_prefix")),
-                label=_opt_str(body.get("label")),
-                except_key_prefix=_opt_str(body.get("except_key_prefix")),
-                allow_multiple=bool(body.get("allow_multiple", False)),
-                deactivate_tenant=bool(body.get("deactivate_tenant", False)),
+                key_prefix=key_prefix,
+                label=label,
+                except_key_prefix=except_key_prefix,
+                allow_multiple=allow_multiple,
+                deactivate_tenant=deactivate_tenant,
             )
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

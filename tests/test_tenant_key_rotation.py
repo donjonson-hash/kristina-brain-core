@@ -242,3 +242,25 @@ def test_admin_http_rotation(tmp_path: Path) -> None:
         tenant_key = new.json()["api_key"]
         denied = client.post("/v1/admin/tenants/game_studio/keys", headers={"X-API-Key": tenant_key}, json={})
         assert denied.status_code == 403
+
+
+def test_admin_revoke_rejects_blank_or_malformed_filters(tmp_path: Path) -> None:
+    app = FastAPI()
+    install_multitenant_control_plane(app, {}, expected_api_key="master-key", registry_db_path=tmp_path / "b.db")
+    op = {"X-API-Key": "master-key"}
+    with TestClient(app) as client:
+        client.post("/v1/admin/tenants", headers=op, json={"tenant_id": "game_studio", "key_label": "old"})
+        client.post("/v1/admin/tenants/game_studio/keys", headers=op, json={"key_label": "new"})
+        for body in (
+            {"except_key_prefix": ""},  # unset shell variable in a rotation script
+            {"except_key_prefix": None},
+            {"except_key_prefix": "   "},
+            {"key_prefix": ""},
+            {"label": 5},
+            {"allow_multiple": "false"},
+            {"deactivate_tenant": "yes"},
+        ):
+            r = client.post("/v1/admin/tenants/game_studio/revoke", headers=op, json=body)
+            assert r.status_code == 422, (body, r.status_code, r.text)
+        keys = client.get("/v1/admin/tenants", headers=op).json()["tenants"]
+        assert next(t for t in keys if t["tenant_id"] == "game_studio")["active_keys"] == 2
