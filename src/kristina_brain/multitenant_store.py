@@ -30,6 +30,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -53,6 +54,8 @@ except ImportError:  # pragma: no cover - executed as a standalone script (pytho
 
 DEFAULT_TENANT_ID = "default"
 TENANT_KEY_PREFIX = "be_live_"
+KEY_PREFIX_RANDOM_CHARS = 8
+KEY_LAST_USED_RESOLUTION_S = 60
 TENANT_SCOPE_PREFIX = "t$"
 PUBLIC_READ_SCOPES: frozenset[str] = frozenset({"default", "demo:sandbox", "kristina"})
 SANDBOX_SCOPE = "demo:sandbox"
@@ -168,7 +171,11 @@ def generate_tenant_api_key(tenant_id: str) -> tuple[str, str, str]:
     slug = "".join(ch for ch in tenant_id.lower() if ch.isalnum())[:10] or "tenant"
     token_secret = secrets.token_urlsafe(24)
     plaintext = f"{TENANT_KEY_PREFIX}{slug}_{token_secret}"
-    prefix = plaintext[:20]
+    # The prefix identifies a key for listing/revocation, so it must carry randomness of its
+    # own: `be_live_` + slug + `_` + 8 secret characters (~48 bits). It used to be the first
+    # 20 characters, which left 0-2 random characters for long tenant slugs, so two keys of
+    # one tenant could share a prefix and `revoke --prefix` would revoke both.
+    prefix = plaintext[: len(TENANT_KEY_PREFIX) + len(slug) + 1 + KEY_PREFIX_RANDOM_CHARS]
     digest = hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
     return plaintext, prefix, digest
 
@@ -337,20 +344,27 @@ class TenantRegistryStore:
         self,
         tenant_id: str,
         *,
-        display_name: str = "",
-        plan: str = "starter",
-        max_scopes: int = 1_000,
-        daily_tick_limit: int = 10_000,
-        drydock_guard_enabled: bool = False,
-        webhook_url: str = "",
+        display_name: str | None = None,
+        plan: str | None = None,
+        max_scopes: int | None = None,
+        daily_tick_limit: int | None = None,
+        drydock_guard_enabled: bool | None = None,
+        webhook_url: str | None = None,
         key_label: str = "primary",
     ) -> dict[str, Any]:
-        """Creates or updates a commercial tenant and issues a fresh be_live_... API key."""
+        """Creates a commercial tenant, or updates one, and issues a fresh be_live_... API key.
+
+        For an existing tenant, settings left as ``None`` keep their current values: running
+        ``provision`` again (for example to get another key) never downgrades the plan,
+        limits or Drydock flag. A new tenant gets the defaults (starter, 1000 scopes,
+        10000 daily ticks, Drydock off). To only issue a key, prefer `issue_tenant_key`.
+        """
         t_id = validate_tenant_id(tenant_id)
         if t_id == DEFAULT_TENANT_ID:
             raise ValueError("Cannot issue a commercial tenant key for reserved 'default' tenant.")
-        if max_scopes < 1 or daily_tick_limit < 1:
-            raise ValueError("max_scopes and daily_tick_limit must be positive integers.")
+        for name, value in (("max_scopes", max_scopes), ("daily_tick_limit", daily_tick_limit)):
+            if value is not None and int(value) < 1:
+                raise ValueError(f"{name} must be a positive integer.")
 
         self.ensure_schema()
         plaintext, prefix, digest = generate_tenant_api_key(t_id)
@@ -360,6 +374,40 @@ class TenantRegistryStore:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE;")
+                cur_row = conn.execute(
+                    """
+                    SELECT display_name, plan, max_scopes, daily_tick_limit,
+                           drydock_guard_enabled, webhook_url
+                    FROM brain_tenants WHERE tenant_id = ?
+                    """,
+                    (t_id,),
+                ).fetchone()
+                current: dict[str, Any] = (
+                    dict(cur_row)
+                    if cur_row is not None
+                    else {
+                        "display_name": t_id,
+                        "plan": "starter",
+                        "max_scopes": 1_000,
+                        "daily_tick_limit": 10_000,
+                        "drydock_guard_enabled": 0,
+                        "webhook_url": "",
+                    }
+                )
+                final: dict[str, Any] = {
+                    "display_name": (display_name or "").strip() or str(current["display_name"]),
+                    "plan": (plan or "").strip() or str(current["plan"]),
+                    "max_scopes": int(max_scopes) if max_scopes is not None else int(current["max_scopes"]),
+                    "daily_tick_limit": (
+                        int(daily_tick_limit) if daily_tick_limit is not None else int(current["daily_tick_limit"])
+                    ),
+                    "drydock_guard_enabled": (
+                        bool(drydock_guard_enabled)
+                        if drydock_guard_enabled is not None
+                        else bool(current["drydock_guard_enabled"])
+                    ),
+                    "webhook_url": (webhook_url.strip() if webhook_url is not None else str(current["webhook_url"])),
+                }
                 conn.execute(
                     """
                     INSERT INTO brain_tenants (
@@ -367,35 +415,28 @@ class TenantRegistryStore:
                         drydock_guard_enabled, webhook_url, is_active, created_ts, updated_ts
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                     ON CONFLICT(tenant_id) DO UPDATE SET
-                        display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE brain_tenants.display_name END,
+                        display_name = excluded.display_name,
                         plan = excluded.plan,
                         max_scopes = excluded.max_scopes,
                         daily_tick_limit = excluded.daily_tick_limit,
                         drydock_guard_enabled = excluded.drydock_guard_enabled,
-                        webhook_url = CASE WHEN excluded.webhook_url != '' THEN excluded.webhook_url ELSE brain_tenants.webhook_url END,
+                        webhook_url = excluded.webhook_url,
                         is_active = 1,
                         updated_ts = excluded.updated_ts
                     """,
                     (
                         t_id,
-                        display_name.strip() or t_id,
-                        plan.strip(),
-                        int(max_scopes),
-                        int(daily_tick_limit),
-                        int(bool(drydock_guard_enabled)),
-                        webhook_url.strip(),
+                        final["display_name"],
+                        final["plan"],
+                        final["max_scopes"],
+                        final["daily_tick_limit"],
+                        int(final["drydock_guard_enabled"]),
+                        final["webhook_url"],
                         now,
                         now,
                     ),
                 )
-                conn.execute(
-                    """
-                    INSERT INTO brain_api_keys (
-                        key_sha256, key_prefix, tenant_id, label, revoked_ts, created_ts, last_used_ts
-                    ) VALUES (?, ?, ?, ?, 0, ?, 0)
-                    """,
-                    (digest, prefix, t_id, key_label.strip() or "primary", now),
-                )
+                self._insert_key(conn, digest, prefix, t_id, key_label, now)
                 conn.commit()
             except Exception:
                 conn.rollback()
@@ -405,14 +446,90 @@ class TenantRegistryStore:
 
         return {
             "tenant_id": t_id,
-            "display_name": display_name.strip() or t_id,
-            "plan": plan.strip(),
-            "max_scopes": int(max_scopes),
-            "daily_tick_limit": int(daily_tick_limit),
-            "drydock_guard_enabled": bool(drydock_guard_enabled),
+            "display_name": final["display_name"],
+            "plan": final["plan"],
+            "max_scopes": final["max_scopes"],
+            "daily_tick_limit": final["daily_tick_limit"],
+            "drydock_guard_enabled": final["drydock_guard_enabled"],
+            "created": cur_row is None,
             "api_key": plaintext,
             "key_prefix": prefix,
+            "key_label": key_label.strip() or "primary",
             "created_ts": now,
+        }
+
+    @staticmethod
+    def _insert_key(
+        conn: sqlite3.Connection, digest: str, prefix: str, tenant_id: str, label: str, now: int
+    ) -> None:
+        conn.execute(
+            """
+            INSERT INTO brain_api_keys (
+                key_sha256, key_prefix, tenant_id, label, revoked_ts, created_ts, last_used_ts
+            ) VALUES (?, ?, ?, ?, 0, ?, 0)
+            """,
+            (digest, prefix, tenant_id, label.strip() or "primary", now),
+        )
+
+    @staticmethod
+    def _active_keys(conn: sqlite3.Connection, tenant_id: str) -> list[dict[str, Any]]:
+        rows = conn.execute(
+            """
+            SELECT key_prefix, label, created_ts, last_used_ts
+            FROM brain_api_keys
+            WHERE tenant_id = ? AND revoked_ts = 0
+            ORDER BY created_ts DESC
+            """,
+            (tenant_id,),
+        ).fetchall()
+        return [
+            {
+                "key_prefix": str(r["key_prefix"]),
+                "label": str(r["label"]),
+                "created_ts": int(r["created_ts"]),
+                "last_used_ts": int(r["last_used_ts"]),
+            }
+            for r in rows
+        ]
+
+    def issue_tenant_key(self, tenant_id: str, *, key_label: str = "primary") -> dict[str, Any]:
+        """Issues an additional be_live_... key for an existing, active tenant (key rotation step 1).
+
+        Tenant settings are not touched. Old keys stay valid until revoked, so clients can
+        switch to the new key first and the old one is revoked afterwards (no downtime).
+        """
+        t_id = validate_tenant_id(tenant_id)
+        if t_id == DEFAULT_TENANT_ID:
+            raise ValueError("Cannot issue a commercial tenant key for reserved 'default' tenant.")
+        self.ensure_schema()
+        plaintext, prefix, digest = generate_tenant_api_key(t_id)
+        now = int(time.time())
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE;")
+                row = conn.execute(
+                    "SELECT is_active FROM brain_tenants WHERE tenant_id = ?", (t_id,)
+                ).fetchone()
+                if row is None:
+                    raise ValueError(f"Unknown tenant {t_id!r}; use provision to create it.")
+                if int(row["is_active"]) != 1:
+                    raise ValueError(f"Tenant {t_id!r} is deactivated; reactivate it with provision first.")
+                self._insert_key(conn, digest, prefix, t_id, key_label, now)
+                conn.commit()
+                active = self._active_keys(conn, t_id)
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                self._close_if_ephemeral(conn)
+        return {
+            "tenant_id": t_id,
+            "api_key": plaintext,
+            "key_prefix": prefix,
+            "key_label": key_label.strip() or "primary",
+            "created_ts": now,
+            "other_active_keys": [k for k in active if k["key_prefix"] != prefix],
         }
 
     def authenticate_api_key(self, plaintext_key: str) -> TenantContext:
@@ -441,6 +558,7 @@ class TenantRegistryStore:
 
         if row is None or int(row["revoked_ts"]) > 0 or int(row["is_active"]) != 1:
             raise TenantAccessError(401, "Invalid, revoked, or inactive tenant API key")
+        self._touch_key(digest)
 
         return TenantContext(
             tenant_id=str(row["tenant_id"]),
@@ -452,6 +570,25 @@ class TenantRegistryStore:
             webhook_url=str(row["webhook_url"]),
             is_operator=False,
         )
+
+    def _touch_key(self, digest: str) -> None:
+        """Records key usage (at most once per KEY_LAST_USED_RESOLUTION_S per key).
+
+        Lets operators confirm an old key is no longer used before revoking it.
+        """
+        now = int(time.time())
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE brain_api_keys SET last_used_ts = ? WHERE key_sha256 = ? AND last_used_ts < ?",
+                    (now, digest, now - KEY_LAST_USED_RESOLUTION_S),
+                )
+                conn.commit()
+            except sqlite3.Error:
+                conn.rollback()  # usage tracking must never fail an authenticated request
+            finally:
+                self._close_if_ephemeral(conn)
 
     def check_and_record_scope_access(
         self,
@@ -620,7 +757,7 @@ class TenantRegistryStore:
                 ).fetchall()
                 key_rows = conn.execute(
                     """
-                    SELECT tenant_id, key_prefix, label, created_ts
+                    SELECT tenant_id, key_prefix, label, created_ts, last_used_ts
                     FROM brain_api_keys
                     WHERE revoked_ts = 0
                     ORDER BY created_ts DESC
@@ -636,6 +773,7 @@ class TenantRegistryStore:
                     "key_prefix": str(kr["key_prefix"]),
                     "label": str(kr["label"]),
                     "created_ts": int(kr["created_ts"]),
+                    "last_used_ts": int(kr["last_used_ts"]),
                 }
             )
 
@@ -689,32 +827,58 @@ class TenantRegistryStore:
         tenant_id: str,
         *,
         key_prefix: str | None = None,
+        label: str | None = None,
+        except_key_prefix: str | None = None,
+        allow_multiple: bool = False,
         deactivate_tenant: bool = False,
     ) -> dict[str, Any]:
+        """Revokes active keys of a tenant.
+
+        - ``key_prefix``: one key; refused if the prefix matches several active keys
+          (older keys have short prefixes) unless ``allow_multiple=True``.
+        - ``label``: every active key with that label.
+        - ``except_key_prefix``: every active key except that one (rotation step 2); the
+          prefix must match exactly one active key, so a typo cannot revoke everything.
+        - none of the filters: every active key of the tenant.
+        """
+        if except_key_prefix is not None and (key_prefix or label):
+            raise ValueError("except_key_prefix cannot be combined with key_prefix or label.")
         self.ensure_schema()
         now = int(time.time())
+        clauses = ["tenant_id = ?", "revoked_ts = 0"]
+        params: list[Any] = [tenant_id]
+        if key_prefix:
+            clauses.append("key_prefix = ?")
+            params.append(key_prefix.strip())
+        if label:
+            clauses.append("label = ?")
+            params.append(label.strip())
+        if except_key_prefix is not None:
+            clauses.append("key_prefix != ?")
+            params.append(except_key_prefix.strip())
+        where = " AND ".join(clauses)
+
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE;")
-                if key_prefix:
-                    cur = conn.execute(
-                        """
-                        UPDATE brain_api_keys
-                        SET revoked_ts = ?
-                        WHERE tenant_id = ? AND key_prefix = ? AND revoked_ts = 0
-                        """,
-                        (now, tenant_id, key_prefix.strip()),
-                    )
-                else:
-                    cur = conn.execute(
-                        """
-                        UPDATE brain_api_keys
-                        SET revoked_ts = ?
-                        WHERE tenant_id = ? AND revoked_ts = 0
-                        """,
-                        (now, tenant_id),
-                    )
+                if except_key_prefix is not None:
+                    kept = conn.execute(
+                        "SELECT COUNT(*) FROM brain_api_keys WHERE tenant_id = ? AND revoked_ts = 0 AND key_prefix = ?",
+                        (tenant_id, except_key_prefix.strip()),
+                    ).fetchone()[0]
+                    if int(kept) != 1:
+                        raise ValueError(
+                            f"except_key_prefix must match exactly one active key of {tenant_id!r}; matched {kept}."
+                        )
+                if key_prefix and not allow_multiple:
+                    matched = conn.execute(f"SELECT COUNT(*) FROM brain_api_keys WHERE {where}", params).fetchone()[0]
+                    if int(matched) > 1:
+                        raise ValueError(
+                            f"key_prefix {key_prefix!r} matches {matched} active keys; revoke by label or "
+                            "except_key_prefix, or pass allow_multiple to revoke them all."
+                        )
+                cur = conn.execute(f"UPDATE brain_api_keys SET revoked_ts = ? WHERE {where}", [now, *params])
                 revoked_count = int(cur.rowcount or 0)
                 if deactivate_tenant and tenant_id != DEFAULT_TENANT_ID:
                     conn.execute(
@@ -722,6 +886,7 @@ class TenantRegistryStore:
                         (now, tenant_id),
                     )
                 conn.commit()
+                remaining = self._active_keys(conn, tenant_id)
             except Exception:
                 conn.rollback()
                 raise
@@ -732,6 +897,7 @@ class TenantRegistryStore:
             "tenant_id": tenant_id,
             "revoked_keys": revoked_count,
             "deactivated": bool(deactivate_tenant and tenant_id != DEFAULT_TENANT_ID),
+            "active_keys": remaining,
         }
 
 
@@ -1435,6 +1601,30 @@ class MultiTenantGateMiddleware:
         await self.app(mutated_scope, downstream_receive, _wrapped_send)
 
 
+def _opt_str(value: Any) -> str | None:
+    """Admin payload helper: absent/null/blank -> None (keep current value)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _opt_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError("Expected an integer, got a boolean.")
+    return int(value)
+
+
+async def _json_object_or_empty(request: Any) -> dict[str, Any]:
+    try:
+        body = await request.json()
+    except Exception:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def install_multitenant_control_plane(
     app: Any,
     state_holder: dict[str, Any],
@@ -1495,17 +1685,32 @@ def install_multitenant_control_plane(
             created = await asyncio.to_thread(
                 reg.provision_tenant,
                 str(body.get("tenant_id") or ""),
-                display_name=str(body.get("display_name") or ""),
-                plan=str(body.get("plan") or "starter"),
-                max_scopes=int(body.get("max_scopes", 1_000)),
-                daily_tick_limit=int(body.get("daily_tick_limit", 10_000)),
-                drydock_guard_enabled=bool(body.get("drydock_guard_enabled", False)),
-                webhook_url=str(body.get("webhook_url") or ""),
+                display_name=_opt_str(body.get("display_name")),
+                plan=_opt_str(body.get("plan")),
+                max_scopes=_opt_int(body.get("max_scopes")),
+                daily_tick_limit=_opt_int(body.get("daily_tick_limit")),
+                drydock_guard_enabled=(
+                    None if body.get("drydock_guard_enabled") is None else bool(body["drydock_guard_enabled"])
+                ),
+                webhook_url=_opt_str(body.get("webhook_url")),
                 key_label=str(body.get("key_label") or "primary"),
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return created
+
+    @admin_router.post("/tenants/{tenant_id}/keys")
+    async def admin_issue_tenant_key(tenant_id: str, request: Request) -> dict[str, Any]:
+        """Key rotation step 1: a new key for an existing tenant; settings and old keys untouched."""
+        _require_master_operator(request)
+        body = await _json_object_or_empty(request)
+        reg = _get_registry()
+        try:
+            return await asyncio.to_thread(
+                reg.issue_tenant_key, tenant_id, key_label=str(body.get("key_label") or "primary")
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        return created
 
     @admin_router.get("/tenants/{tenant_id}/scopes")
     async def admin_list_tenant_scopes(tenant_id: str, request: Request, limit: int = 200) -> dict[str, Any]:
@@ -1518,19 +1723,20 @@ def install_multitenant_control_plane(
     @admin_router.post("/tenants/{tenant_id}/revoke")
     async def admin_revoke_tenant(tenant_id: str, request: Request) -> dict[str, Any]:
         _require_master_operator(request)
-        try:
-            body = await request.json()
-        except Exception:
-            body = {}
-        if not isinstance(body, dict):
-            body = {}
+        body = await _json_object_or_empty(request)
         reg = _get_registry()
-        return await asyncio.to_thread(
-            reg.revoke_tenant_keys,
-            tenant_id,
-            key_prefix=body.get("key_prefix"),
-            deactivate_tenant=bool(body.get("deactivate_tenant", False)),
-        )
+        try:
+            return await asyncio.to_thread(
+                reg.revoke_tenant_keys,
+                tenant_id,
+                key_prefix=_opt_str(body.get("key_prefix")),
+                label=_opt_str(body.get("label")),
+                except_key_prefix=_opt_str(body.get("except_key_prefix")),
+                allow_multiple=bool(body.get("allow_multiple", False)),
+                deactivate_tenant=bool(body.get("deactivate_tenant", False)),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     app.include_router(admin_router)
     app.add_middleware(
@@ -1634,17 +1840,42 @@ def main(argv: list[str] | None = None) -> int:
     p_prov = sub.add_parser("provision", help="Create/update a commercial tenant and issue be_live_ API key")
     p_prov.add_argument("--db", default=os.getenv("BRAIN_CORE_DB", "kristina_state.db"))
     p_prov.add_argument("--tenant", required=True, help="Tenant slug, e.g. hotel_aurora")
-    p_prov.add_argument("--name", default="", help="Display name")
-    p_prov.add_argument("--plan", default="pro", choices=["starter", "pro", "enterprise_crc"])
-    p_prov.add_argument("--max-scopes", type=int, default=1_000)
-    p_prov.add_argument("--daily-ticks", type=int, default=10_000)
-    p_prov.add_argument("--drydock", action="store_true", help="Enable Drydock CRC flag")
+    p_prov.add_argument("--name", default=None, help="Display name (existing tenant: keep current)")
+    p_prov.add_argument(
+        "--plan",
+        default=None,
+        choices=["starter", "pro", "enterprise_crc"],
+        help="New tenant: default pro. Existing tenant: keep current unless given.",
+    )
+    p_prov.add_argument("--max-scopes", type=int, default=None, help="New: 1000. Existing: keep current.")
+    p_prov.add_argument("--daily-ticks", type=int, default=None, help="New: 10000. Existing: keep current.")
+    p_prov.add_argument(
+        "--drydock",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Enable/disable the Drydock CRC flag (existing tenant: keep current unless given)",
+    )
     p_prov.add_argument("--label", default="primary")
+
+    p_rot = sub.add_parser(
+        "rotate",
+        help="Key rotation step 1: issue a new key for an existing tenant; settings and old keys untouched",
+    )
+    p_rot.add_argument("--db", default=os.getenv("BRAIN_CORE_DB", "kristina_state.db"))
+    p_rot.add_argument("--tenant", required=True)
+    p_rot.add_argument("--label", required=True, help="Where the new key will live, e.g. game-backend-2026-12")
 
     p_rev = sub.add_parser("revoke", help="Revoke API keys (and optionally deactivate) a tenant")
     p_rev.add_argument("--db", default=os.getenv("BRAIN_CORE_DB", "kristina_state.db"))
     p_rev.add_argument("--tenant", required=True)
-    p_rev.add_argument("--prefix", default=None)
+    p_rev.add_argument("--prefix", default=None, help="Revoke the one active key with this prefix")
+    p_rev.add_argument("--label", default=None, help="Revoke every active key with this label")
+    p_rev.add_argument(
+        "--except-prefix",
+        default=None,
+        help="Key rotation step 2: revoke every active key except this one (must match exactly one key)",
+    )
+    p_rev.add_argument("--allow-multiple", action="store_true", help="Allow --prefix to match several keys")
     p_rev.add_argument("--deactivate", action="store_true")
 
     args = parser.parse_args(argv)
@@ -1674,10 +1905,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "provision":
+        is_new = not any(t["tenant_id"] == args.tenant for t in reg.list_tenants())
         out = reg.provision_tenant(
             args.tenant,
             display_name=args.name,
-            plan=args.plan,
+            plan=args.plan if args.plan is not None else ("pro" if is_new else None),
             max_scopes=args.max_scopes,
             daily_tick_limit=args.daily_ticks,
             drydock_guard_enabled=args.drydock,
@@ -1686,10 +1918,23 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
 
+    if args.cmd == "rotate":
+        out = reg.issue_tenant_key(args.tenant, key_label=args.label)
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+        print(
+            "\nNext: deploy the new key to your server, wait until the old keys' last_used_ts stops "
+            f"changing (`list`), then run:\n  revoke --tenant {args.tenant} --except-prefix {out['key_prefix']}",
+            file=sys.stderr,
+        )
+        return 0
+
     if args.cmd == "revoke":
         out = reg.revoke_tenant_keys(
             args.tenant,
             key_prefix=args.prefix,
+            label=args.label,
+            except_key_prefix=args.except_prefix,
+            allow_multiple=args.allow_multiple,
             deactivate_tenant=args.deactivate,
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
