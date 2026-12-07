@@ -29,14 +29,14 @@ import json
 import os
 import re
 import secrets
-import shutil
 import sqlite3
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import quote, unquote
 
 try:
@@ -175,7 +175,7 @@ def generate_tenant_api_key(tenant_id: str) -> tuple[str, str, str]:
 
 def _utc_day_str(now_ts: float | None = None) -> str:
     ts = now_ts if now_ts is not None else time.time()
-    return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(ts, tz=dt.UTC).strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------------------
@@ -1417,7 +1417,7 @@ class MultiTenantGateMiddleware:
                         }
                     out_bytes = json.dumps(cleaned, ensure_ascii=False).encode("utf-8")
                 except Exception:
-                    prefix_bytes = f"{TENANT_SCOPE_PREFIX}{ctx.tenant_id}$".encode("utf-8")
+                    prefix_bytes = f"{TENANT_SCOPE_PREFIX}{ctx.tenant_id}$".encode()
                     out_bytes = full_bytes.replace(prefix_bytes, b"")
 
                 updated_hdrs = [
@@ -1656,7 +1656,7 @@ def main(argv: list[str] | None = None) -> int:
         db_p = Path(args.db)
         bak_out = None
         if args.backup_dir and db_p.exists() and db_p.stat().st_size > 0:
-            ts = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+            ts = dt.datetime.now(tz=dt.UTC).strftime("%Y%m%d-%H%M%S")
             bak_out = hot_backup_sqlite(db_p, Path(args.backup_dir) / f"{db_p.name}.{ts}.bak")
         before = snapshot_table_schemas(db_p)
         reg = TenantRegistryStore(db_p)
