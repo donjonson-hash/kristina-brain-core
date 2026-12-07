@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Встроенный HTML-интерфейс онлайн-обсерватории Neuro Studio v1.3.0 × Drydock (60 FPS Canvas + Readiness Gate + Merit + SHA-256 Chain)."""
+"""Встроенный HTML-интерфейс онлайн-обсерватории Neuro Studio v1.6.0 × Drydock (60 FPS Canvas + Readiness Gate + Merit + SHA-256 Chain)."""
 
 from __future__ import annotations
 
@@ -249,7 +249,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
       <div class="glass rounded-2xl p-5 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h2 class="text-base font-bold text-white">Онлайн-стенд верификации синаптического ядра и Drydock v1.3.0 (14 живых проверок)</h2>
+            <h2 class="text-base font-bold text-white">Онлайн-стенд верификации синаптического ядра и Drydock v1.6.0 (14 живых проверок)</h2>
             <p class="text-xs text-slate-400">Выполняет реальные HTTP-запросы к облачному Python-движку BrainEngine v1.6: синапсы, ГАМК, пластичность Хебба, перенормировка весов, монотонное сжатие Gate, Уилсон/Бонферрони и перехват подмены SHA-256</p>
           </div>
           <div class="flex items-center gap-3">
@@ -291,7 +291,7 @@ NEURO_STUDIO_HTML: str = """<!DOCTYPE html>
     <section id="view-drydock" class="hidden space-y-4">
       <div class="glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 class="text-base font-bold text-white">Математическое и эпистемическое ядро Drydock v1.3.0</h2>
+          <h2 class="text-base font-bold text-white">Математическое и эпистемическое ядро Drydock v1.6.0</h2>
           <p class="text-xs text-slate-400">Прямая телеметрия готовности нейроконтура без «мёртвого веса» неисследованных категорий, монотонное сжатие Gate (&times;0.69 &le; 6.9), трёхзначный вердикт Merit и 4-шаговая цепочка SHA-256</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">

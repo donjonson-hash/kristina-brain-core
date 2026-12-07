@@ -30,14 +30,14 @@ import math
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import tempfile
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Callable
 from urllib.parse import quote, unquote
 
 try:
@@ -52,6 +52,40 @@ TENANT_KEY_PREFIX = "be_live_"
 TENANT_SCOPE_PREFIX = "t$"
 PUBLIC_READ_SCOPES: frozenset[str] = frozenset({"default", "demo:sandbox", "kristina"})
 SANDBOX_SCOPE = "demo:sandbox"
+
+ENTERPRISE_SLOW_MODE_ALIASES: dict[str, str] = {
+    "abandonment_wound": "retention_churn_sensitivity",
+    "aesthetic_drive": "craft_quality_drive",
+    "agency_exec": "autonomous_initiative",
+    "core_741": "identity_anchor_stability",
+    "creativity_357": "divergent_problem_solving",
+    "crisis_957": "incident_escalation_readiness",
+    "empathy_963": "counterparty_rapport_attunement",
+    "invisibility_wound": "unacknowledged_signal_drift",
+    "self_critique": "policy_self_audit",
+    "social_overload": "interaction_fatigue_load",
+    "validation_need": "feedback_confirmation_drive",
+    "withdrawal_147": "protective_cooldown_standby",
+}
+
+
+def enrich_b2b_telemetry_obj(obj: Any) -> Any:
+    """Additively attaches `slow_modes_b2b` with enterprise-clean keys alongside `slow_modes`."""
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            out[k] = enrich_b2b_telemetry_obj(v)
+        sm = out.get("slow_modes")
+        if isinstance(sm, dict) and "slow_modes_b2b" not in out:
+            out["slow_modes_b2b"] = {
+                ENTERPRISE_SLOW_MODE_ALIASES.get(str(mk), str(mk)): mv
+                for mk, mv in sm.items()
+            }
+        return out
+    if isinstance(obj, list):
+        return [enrich_b2b_telemetry_obj(item) for item in obj]
+    return obj
+
 
 _TENANT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 _FORBIDDEN_SCOPE_CHARS = frozenset({"\x00", "\r", "\n", "\t"})
@@ -176,7 +210,7 @@ def generate_tenant_api_key(tenant_id: str) -> tuple[str, str, str]:
 
 def _utc_day_str(now_ts: float | None = None) -> str:
     ts = now_ts if now_ts is not None else time.time()
-    return dt.datetime.fromtimestamp(ts, tz=dt.UTC).strftime("%Y-%m-%d")
+    return dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------------------
@@ -917,6 +951,193 @@ class MultiTenantGateMiddleware:
         self.app = app
         self._registry_getter = registry_getter
         self._expected_api_key = (expected_api_key or "").strip()
+        self._bus_preserves_pulse_seq: bool | None = None
+
+    async def _internal_post_json(self, path: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        """Executes an in-memory ASGI POST against `self.app` (zero network I/O)."""
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        hdrs: list[tuple[bytes, bytes]] = [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(raw)).encode("ascii")),
+        ]
+        master = self._effective_master_key()
+        if master:
+            hdrs.append((b"x-api-key", master.encode("utf-8")))
+        sub_scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": path,
+            "raw_path": quote(path, safe="/:$_-.").encode("ascii"),
+            "query_string": b"",
+            "headers": hdrs,
+            "client": ("127.0.0.1", 0),
+            "server": ("127.0.0.1", 8080),
+            "_be_internal": True,
+        }
+        sent = False
+
+        async def _sub_recv() -> dict[str, Any]:
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": raw, "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        status_code = 500
+        chunks: list[bytes] = []
+
+        async def _sub_send(msg: dict[str, Any]) -> None:
+            nonlocal status_code
+            if msg.get("type") == "http.response.start":
+                status_code = int(msg.get("status", 500))
+            elif msg.get("type") == "http.response.body":
+                chunks.append(msg.get("body", b""))
+
+        await self.app(sub_scope, _sub_recv, _sub_send)
+        try:
+            parsed = json.loads(b"".join(chunks).decode("utf-8"))
+            return status_code, parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return status_code, {}
+
+    async def _internal_get_json(self, path: str) -> tuple[int, dict[str, Any]]:
+        hdrs: list[tuple[bytes, bytes]] = [(b"accept", b"application/json")]
+        master = self._effective_master_key()
+        if master:
+            hdrs.append((b"x-api-key", master.encode("utf-8")))
+        sub_scope: dict[str, Any] = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": path,
+            "raw_path": quote(path, safe="/:$_-.").encode("ascii"),
+            "query_string": b"",
+            "headers": hdrs,
+            "client": ("127.0.0.1", 0),
+            "server": ("127.0.0.1", 8080),
+            "_be_internal": True,
+        }
+
+        async def _sub_recv() -> dict[str, Any]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        status_code = 500
+        chunks: list[bytes] = []
+
+        async def _sub_send(msg: dict[str, Any]) -> None:
+            nonlocal status_code
+            if msg.get("type") == "http.response.start":
+                status_code = int(msg.get("status", 500))
+            elif msg.get("type") == "http.response.body":
+                chunks.append(msg.get("body", b""))
+
+        await self.app(sub_scope, _sub_recv, _sub_send)
+        try:
+            parsed = json.loads(b"".join(chunks).decode("utf-8"))
+            return status_code, parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return status_code, {}
+
+    async def _sync_subagent_bus_if_safe(self, internal_scope_id: str) -> None:
+        """Refreshes 5-hop SubAgentBus trace for `internal_scope_id` if bus does not alter `pulse_seq`."""
+        if self._bus_preserves_pulse_seq is False:
+            return
+        if self._bus_preserves_pulse_seq is None:
+            st0, d0 = await self._internal_get_json(f"/neuro-studio/api/live/{internal_scope_id}")
+            seq0 = d0.get("pulse_seq") if st0 == 200 else None
+            b_st, _ = await self._internal_post_json(
+                "/neuro-studio/api/sandbox-bus", {"scope_id": internal_scope_id}
+            )
+            if b_st != 200:
+                self._bus_preserves_pulse_seq = False
+                return
+            if seq0 is not None:
+                st1, d1 = await self._internal_get_json(f"/neuro-studio/api/live/{internal_scope_id}")
+                seq1 = d1.get("pulse_seq") if st1 == 200 else None
+                self._bus_preserves_pulse_seq = (seq0 == seq1)
+            else:
+                self._bus_preserves_pulse_seq = True
+            return
+        await self._internal_post_json("/neuro-studio/api/sandbox-bus", {"scope_id": internal_scope_id})
+
+    async def _serve_enriched_public_or_operator(
+        self,
+        scope: dict[str, Any],
+        receive: Callable[..., Any],
+        send: Callable[..., Any],
+        *,
+        method: str,
+        path: str,
+    ) -> None:
+        """Enriches public/operator telemetry responses with `slow_modes_b2b` & cold-hydrates `last_subagent_bus`."""
+        is_live_get = method == "GET" and (
+            path.startswith("/neuro-studio/api/live/") or path.startswith("/v1/neuro/live/")
+        )
+        is_state_get = method == "GET" and path.startswith("/v1/state/")
+        if not (is_live_get or is_state_get):
+            await self.app(scope, receive, send)
+            return
+
+        resp_start_msg: dict[str, Any] | None = None
+        resp_status = 200
+        is_json_resp = False
+        resp_chunks: list[bytes] = []
+
+        async def _capture_send(message: dict[str, Any]) -> None:
+            nonlocal resp_start_msg, resp_status, is_json_resp
+            mtype = message.get("type")
+            if mtype == "http.response.start":
+                resp_status = int(message.get("status", 200))
+                raw_hdrs = list(message.get("headers") or [])
+                ctype = _extract_header_str(raw_hdrs, b"content-type").lower()
+                is_json_resp = ctype.startswith("application/json")
+                if is_json_resp and resp_status == 200:
+                    resp_start_msg = {**message, "headers": raw_hdrs}
+                else:
+                    await send(message)
+                return
+
+            if mtype == "http.response.body" and is_json_resp and resp_start_msg is not None:
+                resp_chunks.append(message.get("body", b""))
+                if message.get("more_body", False):
+                    return
+                full_bytes = b"".join(resp_chunks)
+                try:
+                    decoded = json.loads(full_bytes.decode("utf-8"))
+                    if (
+                        is_live_get
+                        and isinstance(decoded, dict)
+                        and "last_subagent_bus" in decoded
+                        and decoded.get("last_subagent_bus") is None
+                        and not scope.get("_be_internal")
+                    ):
+                        prefix = "/neuro-studio/api/live/" if path.startswith("/neuro-studio/api/live/") else "/v1/neuro/live/"
+                        target_sc = path[len(prefix):] or SANDBOX_SCOPE
+                        await self._sync_subagent_bus_if_safe(target_sc)
+                        st2, hydrated = await self._internal_get_json(path)
+                        if st2 == 200 and hydrated:
+                            decoded = hydrated
+                    enriched = enrich_b2b_telemetry_obj(decoded)
+                    out_bytes = json.dumps(enriched, ensure_ascii=False).encode("utf-8")
+                except Exception:
+                    out_bytes = full_bytes
+
+                updated_hdrs = [
+                    (k, v) for (k, v) in resp_start_msg["headers"] if k.lower() != b"content-length"
+                ]
+                updated_hdrs.append((b"content-length", str(len(out_bytes)).encode("ascii")))
+                await send({**resp_start_msg, "headers": updated_hdrs})
+                await send({"type": "http.response.body", "body": out_bytes, "more_body": False})
+                return
+
+            await send(message)
+
+        await self.app(scope, receive, _capture_send)
 
     def _effective_master_key(self) -> str:
         return self._expected_api_key or os.getenv("BRAIN_CONTROL_API_KEY", "").strip()
@@ -976,17 +1197,27 @@ class MultiTenantGateMiddleware:
                             return {"type": "http.request", "body": raw_body, "more_body": False}
                         return {"type": "http.request", "body": b"", "more_body": False}
 
+                    if path in ("/neuro-studio/api/sandbox-pulse", "/v1/neuro/sandbox-pulse") and isinstance(parsed, dict):
+                        act = str(parsed.get("action") or "pulse").lower()
+                        sc_pulse = str(parsed.get("scope_id") or SANDBOX_SCOPE).strip() or SANDBOX_SCOPE
+                        if act == "pulse" and sc_pulse == SANDBOX_SCOPE:
+                            await self._sync_subagent_bus_if_safe(sc_pulse)
+
                     await self.app(scope, _replay_unauth_body, send)
                     return
 
-                await self.app(scope, receive, send)
+                await self._serve_enriched_public_or_operator(
+                    scope, receive, send, method=method, path=path
+                )
                 return
 
             # Optional operator convenience: if Master Key passes X-Brain-Tenant: <tenant>,
             # envelope path/body scope cleanly while keeping full operator privileges.
             op_tenant = _extract_header_str(headers, b"x-brain-tenant").lower()
             if not op_tenant or op_tenant == DEFAULT_TENANT_ID:
-                await self.app(scope, receive, send)
+                await self._serve_enriched_public_or_operator(
+                    scope, receive, send, method=method, path=path
+                )
                 return
 
             try:
@@ -1131,6 +1362,9 @@ class MultiTenantGateMiddleware:
                 is_write=is_write,
             )
             body_obj["scope_id"] = internal_scope
+            if path in ("/neuro-studio/api/sandbox-pulse", "/v1/neuro/sandbox-pulse"):
+                if str(body_obj.get("action") or "pulse").lower() == "pulse":
+                    await self._sync_subagent_bus_if_safe(internal_scope)
             rewritten_bytes = json.dumps(body_obj, ensure_ascii=False).encode("utf-8")
 
             original_headers = [
@@ -1194,7 +1428,20 @@ class MultiTenantGateMiddleware:
                 full_bytes = b"".join(resp_chunks)
                 try:
                     decoded = json.loads(full_bytes.decode("utf-8"))
-                    cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
+                    if (
+                        method == "GET"
+                        and (path.startswith("/neuro-studio/api/live/") or path.startswith("/v1/neuro/live/"))
+                        and isinstance(decoded, dict)
+                        and "last_subagent_bus" in decoded
+                        and decoded.get("last_subagent_bus") is None
+                    ):
+                        target_int = str(mutated_scope.get("path", "")).split("/live/", 1)[-1]
+                        if target_int:
+                            await self._sync_subagent_bus_if_safe(target_int)
+                            st_t, hyd_t = await self._internal_get_json(str(mutated_scope.get("path", "")))
+                            if st_t == 200 and hyd_t:
+                                decoded = hyd_t
+                    cleaned = enrich_b2b_telemetry_obj(strip_tenant_prefix_obj(decoded, ctx.tenant_id))
                     if path == "/v1/profile" and isinstance(cleaned, dict) and not ctx.is_operator:
                         cleaned["tenant"] = {
                             "tenant_id": ctx.tenant_id,
@@ -1205,7 +1452,7 @@ class MultiTenantGateMiddleware:
                         }
                     out_bytes = json.dumps(cleaned, ensure_ascii=False).encode("utf-8")
                 except Exception:
-                    prefix_bytes = f"{TENANT_SCOPE_PREFIX}{ctx.tenant_id}$".encode()
+                    prefix_bytes = f"{TENANT_SCOPE_PREFIX}{ctx.tenant_id}$".encode("utf-8")
                     out_bytes = full_bytes.replace(prefix_bytes, b"")
 
                 updated_hdrs = [
@@ -1231,8 +1478,9 @@ def install_multitenant_control_plane(
     registry_db_path: str | Path | None = None,
 ) -> TenantRegistryStore:
     """Mounts operator `/v1/admin/tenants` routes and `MultiTenantGateMiddleware` onto FastAPI."""
-    if getattr(app.state, "multitenant_installed", False):
-        return cast(TenantRegistryStore, app.state.tenant_registry)
+    existing_reg = getattr(app.state, "tenant_registry", None)
+    if getattr(app.state, "multitenant_installed", False) and isinstance(existing_reg, TenantRegistryStore):
+        return existing_reg
 
     registry_cache: dict[str, TenantRegistryStore] = {}
 
@@ -1245,7 +1493,8 @@ def install_multitenant_control_plane(
         return store
 
     def _require_master_operator(request: Request) -> None:
-        master = (expected_api_key or os.getenv("BRAIN_CONTROL_API_KEY") or "").strip()
+        raw_master: str = expected_api_key if expected_api_key is not None else os.environ.get("BRAIN_CONTROL_API_KEY", "")
+        master = raw_master.strip()
         if not master:
             if os.getenv("BRAIN_CONTROL_NO_AUTH", "").strip().lower() in ("1", "true", "yes", "on"):
                 return
@@ -1442,7 +1691,7 @@ def main(argv: list[str] | None = None) -> int:
         db_p = Path(args.db)
         bak_out = None
         if args.backup_dir and db_p.exists() and db_p.stat().st_size > 0:
-            ts = dt.datetime.now(tz=dt.UTC).strftime("%Y%m%d-%H%M%S")
+            ts = dt.datetime.now(tz=dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
             bak_out = hot_backup_sqlite(db_p, Path(args.backup_dir) / f"{db_p.name}.{ts}.bak")
         before = snapshot_table_schemas(db_p)
         reg = TenantRegistryStore(db_p)

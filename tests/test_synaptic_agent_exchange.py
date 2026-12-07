@@ -212,7 +212,8 @@ def test_online_observatory_v130_drydock_zero_pii_and_tamper_guard(
         raw_text = r_live.text
         assert private_text not in raw_text
         live_json = json.loads(raw_text)
-        assert live_json["version"] == "1.3.0"
+        from kristina_brain.live_observatory import OBSERVATORY_VERSION
+        assert live_json["version"] == OBSERVATORY_VERSION
         assert live_json["pii_redacted"] is True
         assert live_json["pulse_seq"] == 2
         assert live_json["drydock"]["chain_verified"] is True

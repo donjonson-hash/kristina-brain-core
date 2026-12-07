@@ -61,7 +61,7 @@ from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
-OBSERVATORY_VERSION = "1.3.0"
+from ._version import __version__ as OBSERVATORY_VERSION
 SANDBOX_SCOPE = "demo:sandbox"
 
 NEURAL_CATEGORY_WEIGHTS: dict[str, float] = {
