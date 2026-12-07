@@ -1,0 +1,167 @@
+{
+ "bus_receipt": {
+  "scope_id": "отель:101",
+  "event_id": "ev_легаси_1",
+  "risk_zone": "green",
+  "incident_severity": "none",
+  "action_conformal_zone": "green",
+  "selected_path": "pfc_cognitive_synth",
+  "decision": "APOLOGY_QUIET_ROOM",
+  "upsell_blocked": true,
+  "motor_output_allowed": true,
+  "llm_called": true,
+  "total_voltage_spent": 0.08,
+  "total_tokens_used": 65,
+  "regime_after": "full_agency",
+  "response_text": "Приносим извинения, переселим вас в тихий номер.",
+  "hops": [
+   {
+    "hop": 1,
+    "agent": "thalamus_ingress",
+    "rail_used": "v_vital",
+    "voltage_spent": 0.0,
+    "tokens_used": 0,
+    "latency_ms": 0.038,
+    "verdict": "ROUTED_SLOT_DAY",
+    "step_sha256": "cee533eae9308b1b6372a56a86ed423ff8f8628008657539a63021b0048767db"
+   },
+   {
+    "hop": 2,
+    "agent": "amygdala_nociceptor",
+    "rail_used": "v_vital",
+    "voltage_spent": 0.0,
+    "tokens_used": 0,
+    "latency_ms": 0.015,
+    "verdict": "THREAT_CLEAR",
+    "step_sha256": "5284673107f8d80bb3f638335a45f14b702535a640d392e1a8779a25c5d9c086"
+   },
+   {
+    "hop": 3,
+    "agent": "cerebellum_habit",
+    "rail_used": "v_vital",
+    "voltage_spent": 0.0,
+    "tokens_used": 0,
+    "latency_ms": 0.011,
+    "verdict": "NO_MATCHING_HABIT_ESCALATE_PFC",
+    "step_sha256": "eaeb44acaf53932f81b3761f1222af62adeea025a3b2840b3e76f5ee629bff95"
+   },
+   {
+    "hop": 4,
+    "agent": "prefrontal_cortex",
+    "rail_used": "v_cognitive",
+    "voltage_spent": 0.08,
+    "tokens_used": 65,
+    "latency_ms": 0.732,
+    "verdict": "PFC_PROPOSED:APOLOGY_QUIET_ROOM",
+    "step_sha256": "a11399169c084a95255776a6d7fcd0cdac83dcca481ccca71bb19d0656d30eff"
+   },
+   {
+    "hop": 5,
+    "agent": "drydock_arbitrator",
+    "rail_used": "v_vital",
+    "voltage_spent": 0.0,
+    "tokens_used": 0,
+    "latency_ms": 0.018,
+    "verdict": "CONFORMAL_GREEN_APPROVED",
+    "step_sha256": "9e030159863c714400d1262a14286825f8e847f9f29fe293f740c1a4df4815fe"
+   }
+  ],
+  "bus_receipt_sha256": "ba52fcc7110b8d318e96cbdf7ac5f4fe850f0aec902dcef3cc53483a77f1e4cb"
+ },
+ "chain": {
+  "state": {
+   "scope_id": "отель:101",
+   "step": 4,
+   "note": "шаг 4",
+   "p_value": 3.2e-07,
+   "cognitive_chain": {
+    "version": 1,
+    "mode": "drydock_in_process_queue",
+    "status": "completed",
+    "max_tasks": 4,
+    "tasks": [
+     {
+      "id": "95da71f19867f30468b4f48bd22ea74e0bef52fdca6f85da34dae75d38dcc6c4",
+      "agent": "detector",
+      "goal": "цель detector",
+      "source": {
+       "scope_id": "отель:101",
+       "pipeline": "дрейдок"
+      },
+      "depends_on": [],
+      "input_sha256": "fa0640fda7fe35f45a36b5b09d764c592f11bbe421b69a2e77f0d03fb22d300d",
+      "output_sha256": "0170b3d98bcc341eebefeaa609570f8e7384473223be2472bc59d77e1e936342",
+      "attempts": 1,
+      "max_attempts": 1,
+      "status": "completed",
+      "reason": "ok"
+     },
+     {
+      "id": "30770c75d1d129c11d899146a92832181a69599a2a7e9fdccff0d1b7270220d2",
+      "agent": "researcher",
+      "goal": "цель researcher",
+      "source": {
+       "scope_id": "отель:101",
+       "pipeline": "дрейдок"
+      },
+      "depends_on": [
+       "95da71f19867f30468b4f48bd22ea74e0bef52fdca6f85da34dae75d38dcc6c4"
+      ],
+      "input_sha256": "0170b3d98bcc341eebefeaa609570f8e7384473223be2472bc59d77e1e936342",
+      "output_sha256": "ee7217af4bffe9982ce909e19e6539a546988dec571177663273114b459fa344",
+      "attempts": 1,
+      "max_attempts": 1,
+      "status": "completed",
+      "reason": "ok"
+     },
+     {
+      "id": "d24520d5600ce0b7c6ad8ceb9486cb5c331acb7a7f2e60b260bb74ca6e45b989",
+      "agent": "experimenter",
+      "goal": "цель experimenter",
+      "source": {
+       "scope_id": "отель:101",
+       "pipeline": "дрейдок"
+      },
+      "depends_on": [
+       "30770c75d1d129c11d899146a92832181a69599a2a7e9fdccff0d1b7270220d2"
+      ],
+      "input_sha256": "ee7217af4bffe9982ce909e19e6539a546988dec571177663273114b459fa344",
+      "output_sha256": "e2a1e2e1ed53a3b0a1b4af593e9579da34a4ff7340240bb9b5864c4b7fa40a4a",
+      "attempts": 1,
+      "max_attempts": 1,
+      "status": "completed",
+      "reason": "ok"
+     },
+     {
+      "id": "ffd102a0f4f3a83f68324182bb6d965357eb7eba8f68213b1cc95ecd8068c4f0",
+      "agent": "verifier",
+      "goal": "цель verifier",
+      "source": {
+       "scope_id": "отель:101",
+       "pipeline": "дрейдок"
+      },
+      "depends_on": [
+       "d24520d5600ce0b7c6ad8ceb9486cb5c331acb7a7f2e60b260bb74ca6e45b989"
+      ],
+      "input_sha256": "e2a1e2e1ed53a3b0a1b4af593e9579da34a4ff7340240bb9b5864c4b7fa40a4a",
+      "output_sha256": "a8f16940d752be05972cb98bd9451c58921a01d858f6ab9d9e8e856033566d7a",
+      "attempts": 1,
+      "max_attempts": 1,
+      "status": "completed",
+      "reason": "ok"
+     }
+    ]
+   }
+  },
+  "binding": {
+   "scope_id": "отель:101",
+   "pipeline": "дрейдок"
+  },
+  "goals": {
+   "detector": "цель detector",
+   "researcher": "цель researcher",
+   "experimenter": "цель experimenter",
+   "verifier": "цель verifier"
+  }
+ }
+}

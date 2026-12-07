@@ -25,6 +25,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
+from ._version import __version__ as OBSERVATORY_VERSION
 from .drydock_math import (
     DRYDOCK_MATH_VERSION,
     MERIT_DELIVERED,
@@ -61,7 +62,6 @@ from .neuro import NeuromodulatorField
 from .neuro_studio_html import NEURO_STUDIO_HTML
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
-from ._version import __version__ as OBSERVATORY_VERSION
 SANDBOX_SCOPE = "demo:sandbox"
 
 NEURAL_CATEGORY_WEIGHTS: dict[str, float] = {

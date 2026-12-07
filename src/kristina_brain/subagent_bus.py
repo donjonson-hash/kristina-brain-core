@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from .drydock_math import canonical_digest
+from .drydock_math import DIGEST_ALG_JCS, DIGEST_ALG_LEGACY, DIGEST_ALGS, canonical_digest
 from .homeostasis import (
     SOMA_SCOPE,
     CognitiveRegime,
@@ -158,6 +158,7 @@ class BusDispatchResult:
     response_text: str
     hops: tuple[SubAgentHopTrace, ...]
     bus_receipt_sha256: str
+    digest_alg: str = DIGEST_ALG_JCS
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -177,6 +178,7 @@ class BusDispatchResult:
             "response_text": self.response_text,
             "hops": [h.to_dict() for h in self.hops],
             "bus_receipt_sha256": self.bus_receipt_sha256,
+            "digest_alg": self.digest_alg,
         }
 
 
@@ -196,6 +198,7 @@ def _seal_hop(
     rail: str,
     spent: float,
     verdict: str,
+    alg: str = DIGEST_ALG_JCS,
 ) -> str:
     return canonical_digest(
         {
@@ -205,49 +208,63 @@ def _seal_hop(
             "rail": rail,
             "spent": round(spent, 6),
             "verdict": verdict,
-        }
+        },
+        alg=alg,
     )
 
 
 def verify_bus_receipt(result: BusDispatchResult | Mapping[str, Any]) -> bool:
-    """Криптографически проверяет целостность цепочки подагентов и финальной квитанции."""
+    """Криптографически проверяет целостность цепочки подагентов и финальной квитанции.
+
+    Алгоритм берётся из поля ``digest_alg`` квитанции: новые квитанции подписаны RFC 8785
+    (``jcs-rfc8785``); квитанции без поля выпущены до v1.6.1 и проверяются прежним
+    дайджестом (``legacy-json-v1``). Неизвестный алгоритм не проходит проверку.
+    """
     data = result.to_dict() if isinstance(result, BusDispatchResult) else dict(result)
+    alg = data.get("digest_alg", DIGEST_ALG_LEGACY)
+    if alg not in DIGEST_ALGS:
+        return False
     hops_raw = data.get("hops")
     if not isinstance(hops_raw, list) or not hops_raw:
         return False
 
-    rolling = canonical_digest(
-        {"scope_id": data.get("scope_id"), "event_id": data.get("event_id")}
-    )
-    for idx, item in enumerate(hops_raw, 1):
-        if not isinstance(item, Mapping) or int(item.get("hop", -1)) != idx:
-            return False
-        try:
-            role = SubAgentRole(str(item["agent"]))
-        except ValueError:
-            return False
-        expected_step = _seal_hop(
-            rolling,
-            idx,
-            role,
-            str(item["rail_used"]),
-            float(item["voltage_spent"]),
-            str(item["verdict"]),
+    try:
+        rolling = canonical_digest(
+            {"scope_id": data.get("scope_id"), "event_id": data.get("event_id")}, alg=alg
         )
-        if expected_step != item.get("step_sha256"):
-            return False
-        rolling = expected_step
+        for idx, item in enumerate(hops_raw, 1):
+            if not isinstance(item, Mapping) or int(item.get("hop", -1)) != idx:
+                return False
+            try:
+                role = SubAgentRole(str(item["agent"]))
+            except ValueError:
+                return False
+            expected_step = _seal_hop(
+                rolling,
+                idx,
+                role,
+                str(item["rail_used"]),
+                float(item["voltage_spent"]),
+                str(item["verdict"]),
+                alg,
+            )
+            if expected_step != item.get("step_sha256"):
+                return False
+            rolling = expected_step
 
-    expected_final = canonical_digest(
-        {
-            "chain_tip": rolling,
-            "incident_severity": data.get("incident_severity", "none"),
-            "risk_zone": data.get("risk_zone"),
-            "decision": data.get("decision"),
-            "upsell_blocked": bool(data.get("upsell_blocked")),
-            "motor_output_allowed": bool(data.get("motor_output_allowed")),
-        }
-    )
+        expected_final = canonical_digest(
+            {
+                "chain_tip": rolling,
+                "incident_severity": data.get("incident_severity", "none"),
+                "risk_zone": data.get("risk_zone"),
+                "decision": data.get("decision"),
+                "upsell_blocked": bool(data.get("upsell_blocked")),
+                "motor_output_allowed": bool(data.get("motor_output_allowed")),
+            },
+            alg=alg,
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
     return expected_final == data.get("bus_receipt_sha256")
 
 
@@ -439,6 +456,7 @@ class SubAgentBus:
             "total_tokens_used": res.total_tokens_used,
             "hop_count": len(res.hops),
             "bus_receipt_sha256": res.bus_receipt_sha256,
+            "digest_alg": res.digest_alg,
         }
 
     def _throttled_result(
