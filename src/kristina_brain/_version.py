@@ -9,4 +9,4 @@ import importlib.metadata
 try:
     __version__ = importlib.metadata.version("kristina-brain-core")
 except importlib.metadata.PackageNotFoundError:  # исходники без установки пакета
-    __version__ = "1.6.0"
+    __version__ = "1.7.0"
