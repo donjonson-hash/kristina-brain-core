@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.1] — 2026-12-08 (Hotfix: restore production features + sleep plasticity)
+- Восстанавливает на проде мультитенантный шлюз (`MultiTenantGateMiddleware`, `/v1/admin/tenants`, `/v1/tenant/usage`, изоляция `t$<tenant>$<scope>`), 3-уровневый LLM-каскад (`KRISTINA_LLM_CASCADE=1`), ребрендинг Neuro Studio и B2B-песочницу: деплой v1.5.5 переустановил пакет с тега без этих модулей, которые до того были накатаны на прод вручную (см. v1.6.0).
+- **Исправлено: ночное обучение Хебба учило по устаревшему следу** (backport из `main`): след `eligibility_trace` угасает до момента сна (полураспад 18 ч) перед обновлением весов.
+- Не входит: квитанции RFC 8785 и безопасная ротация ключей — они выйдут в 1.7.0.
+
 ## [1.5.2] — 2026-11-30 (Resilience, pool and hygiene)
 - `SubAgentBus`: сетевой вызов PFC-LLM вынесен из-под `_lock_for(scope)` — трёхфазный диспатч с чекпоинтом состояния; `LLMProviderError` не роняет диспатч, действует детерминированный запасной план (`PFC_LLM_FALLBACK`).
 - `FailoverLLMProvider`: `ValueError`/`JSONDecodeError` от `resp.json()` заворачиваются в `LLMProviderError` (каскад срабатывает); Ollama `404` — cooldown 300s вместо перманентного tripping.

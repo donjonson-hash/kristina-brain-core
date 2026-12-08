@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from .clock import ClockProvider, SystemClock
 from .homeostasis import PersistentHomeostasisManager
-from .neuro import NeuromodulatorField, SynapseEdge, SynapticGraphEngine, _clamp
+from .neuro import NeuromodulatorField, SynapseEdge, SynapticGraphEngine, _clamp, _decay_exp
 
 if TYPE_CHECKING:
     from .modes import AsyncOrganismModes
@@ -97,8 +97,13 @@ class SleepConsolidationWorker:
             new_synapses: dict[str, SynapseEdge] = {}
 
             for key, syn in synapses.items():
-                if syn.plasticity > 0.0 and syn.eligibility_trace >= 0.01 and abs(bounded_reward) > 1e-6:
-                    raw_dw = syn.plasticity * bounded_reward * syn.eligibility_trace * (1.0 - abs(syn.weight)) * da_gain
+                # The stored trace is as of syn.updated_at (the last pulse); decay it to the
+                # moment of sleep, exactly like a pulse does, so stale activity is not
+                # learned as if it had just happened.
+                idle_s = max(0.0, (now - syn.updated_at).total_seconds())
+                trace = _clamp(_decay_exp(syn.eligibility_trace, idle_s, syn.trace_half_life_hours * 3600.0))
+                if syn.plasticity > 0.0 and trace >= 0.01 and abs(bounded_reward) > 1e-6:
+                    raw_dw = syn.plasticity * bounded_reward * trace * (1.0 - abs(syn.weight)) * da_gain
                     new_w = _clamp(syn.weight + raw_dw, -1.0, 1.0)
                     actual_dw = round(new_w - syn.weight, 5)
                     if abs(actual_dw) > 1e-6:
@@ -108,7 +113,7 @@ class SleepConsolidationWorker:
                         target_id=syn.target_id,
                         weight=new_w,
                         plasticity=syn.plasticity,
-                        eligibility_trace=round(syn.eligibility_trace * 0.25, 5),
+                        eligibility_trace=round(trace * 0.25, 5),
                         trace_half_life_hours=syn.trace_half_life_hours,
                         updated_at=now,
                     )
@@ -118,7 +123,7 @@ class SleepConsolidationWorker:
                         target_id=syn.target_id,
                         weight=syn.weight,
                         plasticity=syn.plasticity,
-                        eligibility_trace=round(syn.eligibility_trace * 0.5, 5),
+                        eligibility_trace=round(trace * 0.5, 5),
                         trace_half_life_hours=syn.trace_half_life_hours,
                         updated_at=now,
                     )
