@@ -30,6 +30,7 @@ from kristina_brain import (
     SynapticGraphEngine,
 )
 from kristina_brain.control_plane import create_control_plane_app
+from kristina_brain.neuro import NeuromodulatorField
 
 
 @pytest.mark.asyncio
@@ -154,6 +155,55 @@ async def test_hebbian_sleep_preserves_pulse_seq_and_safety_brakes(
         assert after_map["sensor_conflict->gate_proactive_outreach"] == -0.95
     finally:
         await engine.shutdown()
+
+
+async def _sleep_delta_after(tmp_path: Path, name: str, idle_hours: float) -> tuple[float | None, float]:
+    """Pulse once, stay idle for `idle_hours`, sleep with a fixed chemistry.
+
+    Returns (weight delta of the learning edge or None, its eligibility trace after sleep).
+    """
+    clock = FixedClock(datetime(2026, 11, 23, 12, 0, tzinfo=UTC))
+    store = AsyncSQLiteStateStore(str(tmp_path / f"{name}.db"))
+    engine = BrainEngine(store, clock=clock)
+    await engine.start()
+    try:
+        await engine.pulse_synapses("kristina", {"sensor_curiosity": 0.95})
+        clock.advance(hours=idle_hours)
+        chem = NeuromodulatorField(
+            dopamine=0.5, noradrenaline=0.2, serotonin=0.5, oxytocin=0.4, gaba=0.15
+        )
+        rep = await engine.sleep_worker.consolidate(
+            "kristina", reward_signal=0.88, chem=chem, at=clock.now_utc()
+        )
+        graph = await engine.synapses.inspect_graph("kristina")
+        edge = "sensor_curiosity->inter_creative_spark"
+        trace = next(float(s["eligibility_trace"]) for s in graph["synapses"] if s["edge"] == edge)
+        return rep.synapse_deltas.get(edge), trace
+    finally:
+        await engine.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_hebbian_sleep_uses_eligibility_trace_decayed_to_sleep_time(
+    tmp_path: Path,
+) -> None:
+    # The trace has an 18 h half-life: after 72 h of silence only 0.5**4 of it remains,
+    # so the nightly weight change must shrink by the same factor.
+    fresh_dw, fresh_trace = await _sleep_delta_after(tmp_path, "fresh", idle_hours=0.0)
+    stale_dw, stale_trace = await _sleep_delta_after(tmp_path, "stale", idle_hours=72.0)
+    assert fresh_dw is not None and fresh_dw > 0.0
+    assert stale_dw is not None
+    assert stale_dw == pytest.approx(fresh_dw * 0.5**4, rel=0.02)
+    assert stale_trace == pytest.approx(fresh_trace * 0.5**4, rel=0.02)
+
+
+@pytest.mark.asyncio
+async def test_hebbian_sleep_ignores_traces_that_decayed_below_the_cutoff(
+    tmp_path: Path,
+) -> None:
+    # 144 h = 8 half-lives: 1.0 * 0.5**8 ~= 0.0039 < 0.01 learning cutoff.
+    stale_dw, _ = await _sleep_delta_after(tmp_path, "ancient", idle_hours=144.0)
+    assert stale_dw is None
 
 
 def test_online_observatory_v130_drydock_zero_pii_and_tamper_guard(
