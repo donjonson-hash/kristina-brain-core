@@ -47,8 +47,8 @@ async def test_initialize_advertises_protocol_and_single_version(tmp_path: Path)
         result = resp["result"]
         assert result["protocolVersion"] == "2025-06-18"
         assert result["serverInfo"]["version"] == __version__
-        assert __version__ == "1.5.2"
-        assert kristina_brain.__version__ == "1.5.2"
+        assert __version__ == "1.5.5"
+        assert kristina_brain.__version__ == "1.5.5"
     finally:
         await engine.shutdown()
 
