@@ -31,7 +31,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import AsyncEmotionalCore, EmotionalEvent
-from .homeostasis import PersistentHomeostasisManager
+from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
     IGNORED_REWARD,
@@ -52,6 +52,16 @@ from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
 logger = logging.getLogger(__name__)
+
+URGENT_GATE = "gate_urgent_escalation"
+CREATIVE_GATE = "gate_creative_imagination"
+
+
+def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) -> bool:
+    """Гейт активен, если срабатывал в пределах окна (окно 0 = выключено)."""
+    if last_fired is None or window <= timedelta(0):
+        return False
+    return timedelta(0) <= now - last_fired < window
 
 
 class BrainEngine:
@@ -336,6 +346,7 @@ class BrainEngine:
                     "delay_seconds": pacing.delay_seconds,
                     "verbosity_hint": pacing.verbosity_hint,
                     "sensory_curiosity_high": pacing.sensory_curiosity_high,
+                    "mood": pacing.mood,
                 },
                 "world_anchor": {
                     "counterparty_location": anchor.counterparty_location,
@@ -416,6 +427,45 @@ class BrainEngine:
             )
             learning["outreach_multiplier"] = multiplier
             ctx["learned_outreach_multiplier"] = multiplier
+
+        neural_gates: dict[str, Any] = {"enabled": bool(self.profile.neural_gates_in_decisions)}
+        if self.profile.neural_gates_in_decisions:
+            fired = await self.synapses.gate_last_fired(scope_id)
+            urgent_at = fired.get(URGENT_GATE)
+            creative_at = fired.get(CREATIVE_GATE)
+            urgent_hold = _gate_active(
+                urgent_at, utc_now, timedelta(hours=self.profile.urgent_gate_hold_hours)
+            )
+            creative_active = _gate_active(
+                creative_at, utc_now, timedelta(hours=self.profile.creative_gate_window_hours)
+            )
+            share_boost = self.profile.creative_gate_share_boost if creative_active else 0.0
+            ctx["urgent_gate_active"] = urgent_hold
+            ctx["creative_gate_share_boost"] = share_boost
+            neural_gates.update(
+                urgent_hold=urgent_hold,
+                urgent_last_fired_at=urgent_at.isoformat() if urgent_at else None,
+                creative_active=creative_active,
+                creative_last_fired_at=creative_at.isoformat() if creative_at else None,
+                share_boost=share_boost,
+            )
+
+        homeostatic_drive: dict[str, Any] = {"enabled": bool(self.profile.homeostasis_in_decisions)}
+        if self.profile.homeostasis_in_decisions:
+            hb_chem = NeuromodulatorField.from_brain_state(
+                fast_state, await self.modes.snapshot(scope_id), is_quiet_hours=bool(fast_state.get("is_night"))
+            )
+            signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+            hold_reason: str | None = None
+            if signals["regime"] == CognitiveRegime.PROTECTIVE_TORPOR.value:
+                hold_reason = "homeostatic_torpor"
+            elif signals["regime"] == CognitiveRegime.BIOROBOT_REFLEX.value:
+                hold_reason = "homeostatic_biorobot"
+            elif signals["gaba"] >= self.profile.gaba_outreach_brake:
+                hold_reason = "gaba_brake"
+            if hold_reason is not None:
+                ctx["homeostatic_hold_reason"] = hold_reason
+            homeostatic_drive.update(signals, hold_reason=hold_reason)
 
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
@@ -508,8 +558,11 @@ class BrainEngine:
                 "shifted_modes": list(projection.shifted_modes),
             },
             "fast_state_for_llm": for_llm,
+            "mood": self.pacing_engine.calculate(fast_state).mood,
             "homeostasis": _hb_hm,
             "learning": learning,
+            "neural_gates": neural_gates,
+            "homeostatic_drive": homeostatic_drive,
         }
 
     # --- Замкнутая петля самообучения (learning.py) -------------------------------
