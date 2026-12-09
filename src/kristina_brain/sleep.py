@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from .clock import ClockProvider, SystemClock
 from .homeostasis import PersistentHomeostasisManager
 from .neuro import NeuromodulatorField, SynapseEdge, SynapticGraphEngine, _clamp, _decay_exp
+from .profile import ModeSpec
 
 if TYPE_CHECKING:
     from .modes import AsyncOrganismModes
@@ -69,6 +71,7 @@ class SleepConsolidationWorker:
         chem: NeuromodulatorField | None = None,
         at: datetime | None = None,
         include_modes: bool = True,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> SleepConsolidationReport:
         """Публичная точка входа: сериализует сонную консолидацию по scope_id с импульсами.
 
@@ -77,7 +80,8 @@ class SleepConsolidationWorker:
         """
         async with self.synaptic_engine._lock_for(scope_id):
             return await self._consolidate_unlocked(
-                scope_id, reward_signal=reward_signal, chem=chem, at=at, include_modes=include_modes
+                scope_id, reward_signal=reward_signal, chem=chem, at=at, include_modes=include_modes,
+                custom_specs=custom_specs,
             )
 
     async def _consolidate_unlocked(
@@ -88,6 +92,7 @@ class SleepConsolidationWorker:
         chem: NeuromodulatorField | None = None,
         at: datetime | None = None,
         include_modes: bool = True,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> SleepConsolidationReport:
         now = (at or self.clock.now_utc()).astimezone(UTC)
         bounded_reward = max(-1.0, min(1.0, float(reward_signal)))
@@ -147,7 +152,7 @@ class SleepConsolidationWorker:
             # 2. Медленный гомеостатический дрейф baseline 12 мод (характер меняется от прожитого!)
             # Под локом мод скоупа: реплика между чтением и записью иначе была бы затёрта.
             async with self.modes_engine.scope_lock(scope_id):
-                snap = await self.modes_engine.relax_unlocked(scope_id, at=now)
+                snap = await self.modes_engine.relax_unlocked(scope_id, at=now, custom_specs=custom_specs)
                 updated_mode_rows: list[dict[str, Any]] = []
 
                 for name, st in snap.items():

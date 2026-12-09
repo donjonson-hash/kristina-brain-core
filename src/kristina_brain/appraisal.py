@@ -143,10 +143,12 @@ class CognitiveAppraiser:
         *,
         interest: Mapping[str, Any] | None = None,
         history: Sequence[Mapping[str, Any]] = (),
+        profile: PersonaProfile | None = None,
     ) -> str:
-        local_now = self.clock.now_local(self.profile.timezone)
+        p = profile or self.profile
+        local_now = self.clock.now_local(p.timezone)
         parts = [
-            f"Текущее локальное время ({self.profile.locale_city_label}, {self.profile.timezone}): "
+            f"Текущее локальное время ({p.locale_city_label}, {p.timezone}): "
             f"{local_now.isoformat()}. Оцени ТОЛЬКО последнее входящее сообщение пользователя "
             "(история дана лишь для контекста). Допустимые значения поля reaction СТРОГО из списка: "
             "curiosity, warmth, concern, frustration, neutral. "
@@ -169,16 +171,18 @@ class CognitiveAppraiser:
         history: Sequence[Mapping[str, Any]] = (),
         interest: Mapping[str, Any] | None = None,
         dialogue: Mapping[str, Any] | None = None,
+        profile: PersonaProfile | None = None,
     ) -> Appraisal | None:
         if not user_input or not user_input.strip():
             return None
+        p = profile or self.profile
 
         user_block = (
-            f"{self.build_context_header(interest=interest, history=history)}\n"
+            f"{self.build_context_header(interest=interest, history=history, profile=p)}\n"
             f"Входящее сообщение пользователя: {json.dumps(user_input, ensure_ascii=False)}"
         )
         messages = [
-            {"role": "system", "content": self.profile.appraisal_system_prompt},
+            {"role": "system", "content": p.appraisal_system_prompt},
             {"role": "user", "content": user_block},
         ]
 
