@@ -184,6 +184,21 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS brain_characters (
+        character_id TEXT PRIMARY KEY,
+        sheet_json JSONB NOT NULL,
+        rev BIGINT NOT NULL DEFAULT 1,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_scope_characters (
+        scope_id TEXT PRIMARY KEY,
+        character_id TEXT NOT NULL,
+        bound_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS brain_learning_states (
         scope_id TEXT PRIMARY KEY,
         state_json JSONB NOT NULL,
@@ -946,6 +961,60 @@ class AsyncPostgresStateStore:
     async def save_neural_graph(self, scope_id: str, graph: Mapping[str, Any]) -> None:
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
 
+
+    async def get_character(self, character_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT sheet_json, rev FROM brain_characters WHERE character_id = $1", character_id
+            )
+            if row is None:
+                return None
+            data = _loads_if_str(row["sheet_json"], {})
+            return {"sheet": dict(data) if isinstance(data, Mapping) else {}, "rev": int(row["rev"])}
+
+    async def put_character(self, character_id: str, sheet: Mapping[str, Any]) -> int:
+        pool = await self._ensure_pool()
+        serialized = json.dumps(dict(sheet), ensure_ascii=False, sort_keys=True)
+        async with pool.acquire() as conn:
+            rev = await conn.fetchval(
+                """
+                INSERT INTO brain_characters (character_id, sheet_json, rev, updated_at)
+                VALUES ($1, $2::jsonb, 1, NOW())
+                ON CONFLICT (character_id) DO UPDATE SET
+                    sheet_json = EXCLUDED.sheet_json, rev = brain_characters.rev + 1, updated_at = NOW()
+                RETURNING rev
+                """,
+                character_id,
+                serialized,
+            )
+            return int(rev)
+
+    async def delete_character(self, character_id: str) -> bool:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            status = await conn.execute("DELETE FROM brain_characters WHERE character_id = $1", character_id)
+            return str(status).endswith(" 1")
+
+    async def get_scope_character(self, scope_id: str) -> str | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT character_id FROM brain_scope_characters WHERE scope_id = $1", scope_id
+            )
+            return str(value) if value is not None else None
+
+    async def bind_scope_character(self, scope_id: str, character_id: str) -> None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO brain_scope_characters (scope_id, character_id, bound_at) VALUES ($1, $2, NOW())
+                ON CONFLICT (scope_id) DO UPDATE SET character_id = EXCLUDED.character_id, bound_at = NOW()
+                """,
+                scope_id,
+                character_id,
+            )
 
     async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()
