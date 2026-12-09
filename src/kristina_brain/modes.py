@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import math
@@ -108,13 +109,31 @@ class AsyncOrganismModes:
     ) -> None:
         self.store = store
         self.clock: ClockProvider = clock or SystemClock("UTC")
+        self._scope_locks: dict[str, asyncio.Lock] = {}
         merged: dict[str, ModeDefinition] = dict(DEFAULT_MODE_DEFINITIONS)
         if custom_specs:
             for name, spec in custom_specs.items():
                 merged[name] = ModeDefinition(baseline=spec.baseline, half_life_hours=spec.half_life_hours)
         self.definitions: Mapping[str, ModeDefinition] = merged
 
+    def scope_lock(self, scope_id: str) -> asyncio.Lock:
+        """Per-scope lock for load -> compute -> upsert of the 12 modes.
+
+        Concurrent events on one scope (e.g. a shared soul) otherwise overwrite each
+        other's amplitudes. asyncio.Lock is not re-entrant: take it only at entry
+        points and call the ``_unlocked`` helpers inside.
+        """
+        lock = self._scope_locks.get(scope_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._scope_locks[scope_id] = lock
+        return lock
+
     async def ensure_defaults(self, scope_id: str = "default", at: datetime | None = None) -> int:
+        async with self.scope_lock(scope_id):
+            return await self._ensure_defaults_unlocked(scope_id, at=at)
+
+    async def _ensure_defaults_unlocked(self, scope_id: str = "default", at: datetime | None = None) -> int:
         now = (at or self.clock.now_utc()).astimezone(UTC)
         existing = await self.store.load_modes(scope_id)
         missing = []
@@ -139,7 +158,16 @@ class AsyncOrganismModes:
         scope_id: str = "default",
         at: datetime | None = None,
     ) -> dict[str, ModeState]:
-        await self.ensure_defaults(scope_id, at=at)
+        async with self.scope_lock(scope_id):
+            return await self.relax_unlocked(scope_id, at=at)
+
+    async def relax_unlocked(
+        self,
+        scope_id: str = "default",
+        at: datetime | None = None,
+    ) -> dict[str, ModeState]:
+        """relax_to_baseline() for a caller that already holds scope_lock(scope_id)."""
+        await self._ensure_defaults_unlocked(scope_id, at=at)
         now = (at or self.clock.now_utc()).astimezone(UTC)
         raw_map = await self.store.load_modes(scope_id)
         updates: list[dict[str, object]] = []
@@ -242,8 +270,28 @@ class AsyncOrganismModes:
         kinds: Sequence[str],
         at: datetime | None = None,
     ) -> bool:
+        async with self.scope_lock(scope_id):
+            return await self._apply_message_event_unlocked(
+                scope_id=scope_id,
+                session_sha256=session_sha256,
+                event_id=event_id,
+                input_sha256=input_sha256,
+                kinds=kinds,
+                at=at,
+            )
+
+    async def _apply_message_event_unlocked(
+        self,
+        *,
+        scope_id: str,
+        session_sha256: str,
+        event_id: str,
+        input_sha256: str,
+        kinds: Sequence[str],
+        at: datetime | None,
+    ) -> bool:
         now = (at or self.clock.now_utc()).astimezone(UTC)
-        snap = await self.relax_to_baseline(scope_id, at=now)
+        snap = await self.relax_unlocked(scope_id, at=now)
 
         combined_deltas: dict[str, float] = {}
         for kind in kinds:

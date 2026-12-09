@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -76,6 +77,7 @@ class AsyncEmotionalCore:
     ) -> None:
         self.store = store
         self.profile = profile
+        self._scope_locks: dict[str, asyncio.Lock] = {}
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
 
     def _default_baseline_state(self) -> dict[str, float]:
@@ -122,7 +124,32 @@ class AsyncEmotionalCore:
             "recent_experiences": recent,
         }
 
+    def _lock_for(self, scope_id: str) -> asyncio.Lock:
+        """Per-scope lock: evolve() is load -> compute -> save; without it concurrent
+        turns on one scope (e.g. a shared soul) lose updates (8 parallel messages
+        kept the effect of one)."""
+        lock = self._scope_locks.get(scope_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._scope_locks[scope_id] = lock
+        return lock
+
     async def evolve(
+        self,
+        scope_id: str = "default",
+        context: Mapping[str, Any] | None = None,
+        *,
+        reaction: str | None = None,
+        intensity: float = 0.5,
+        reflection: str | None = None,
+        event: EmotionalEvent | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock_for(scope_id):
+            return await self._evolve_unlocked(
+                scope_id, context, reaction=reaction, intensity=intensity, reflection=reflection, event=event
+            )
+
+    async def _evolve_unlocked(
         self,
         scope_id: str = "default",
         context: Mapping[str, Any] | None = None,

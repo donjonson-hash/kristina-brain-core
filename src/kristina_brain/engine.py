@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -153,8 +154,17 @@ class BrainEngine:
         user_input: str,
         history: Sequence[Mapping[str, Any]] = (),
         explicit_appraisal: Appraisal | None = None,
+        affect_scope: str | None = None,
     ) -> dict[str, Any]:
+        """Применяет реплику собеседника.
+
+        ``affect_scope`` — «одна душа»: быстрые эмоции и 12 мод живут в этом скоупе
+        (например, ``kristina:core``), общем для всех собеседников, а расписание,
+        мир, диалог, синапсы, гомеостаз и обучение остаются в ``scope_id`` человека.
+        Без него всё состояние живёт в ``scope_id``, как раньше.
+        """
         utc_now = self.clock.now_utc()
+        affect = self._affect_scope(scope_id, affect_scope)
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
         # B.5: ранняя идемпотентность — резерв события ДО gate/LLM/энергии.
@@ -171,7 +181,7 @@ class BrainEngine:
                 "duplicate": True,
                 "mode_event_applied": False,
                 "appraisal": None,
-                "fast_state": await self.emotions.get_emotional_state(scope_id),
+                "fast_state": await self.emotions.get_emotional_state(affect),
                 "neural_pulse": None,
                 "response_pacing": None,
                 "world_anchor": None,
@@ -203,8 +213,11 @@ class BrainEngine:
                 else 0.0
             )
 
+            if affect != scope_id:
+                # Одиночество души считается от последнего контакта с кем угодно.
+                hours_since = await self._hours_since_any_contact(affect, utc_now)
             fast_state = await self.emotions.evolve(
-                scope_id,
+                affect,
                 context={"hours_since_contact": hours_since},
                 reaction=reaction,
                 intensity=intensity,
@@ -214,7 +227,7 @@ class BrainEngine:
             )
 
             mode_applied = await self.modes.apply_message_event(
-                scope_id=scope_id,
+                scope_id=affect,
                 session_sha256=ev.session_sha256,
                 event_id=ev.event_id,
                 input_sha256=ev.input_sha256,
@@ -271,6 +284,9 @@ class BrainEngine:
                     at=utc_now,
                 )
 
+            if fast_state.get("event_applied", False) and affect != scope_id:
+                await self._touch_affect_contact(affect, utc_now)
+
             if fast_state.get("event_applied", False):
                 await self.store.upsert_proactive_schedule(
                     ProactiveScheduleRecord(
@@ -298,7 +314,7 @@ class BrainEngine:
                 fast_state = dict(fast_state)
                 fast_state["for_llm"] = f"{fast_state['for_llm']} {' '.join(extra_lines)}"
 
-            mode_snap = await self.modes.snapshot(scope_id)
+            mode_snap = await self.modes.snapshot(affect)
             chem = NeuromodulatorField.from_brain_state(
                 fast_state,
                 mode_snap,
@@ -321,7 +337,7 @@ class BrainEngine:
             chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
             neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
             pacing = self.pacing_engine.calculate(fast_state, user_input_length=len(user_input))
-            dominant_modes = await self.modes.dominant(scope_id, limit=3)
+            dominant_modes = await self.modes.dominant(affect, limit=3)
 
             return {
                 "scope_id": scope_id,
@@ -381,8 +397,11 @@ class BrainEngine:
         scope_id: str = "default",
         *,
         commit_proactive_send: bool = False,
+        affect_scope: str | None = None,
     ) -> dict[str, Any]:
+        """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
         utc_now = self.clock.now_utc()
+        affect = self._affect_scope(scope_id, affect_scope)
         schedule = await self.store.get_proactive_schedule(scope_id)
         anchor = await self.store.get_world_anchor(scope_id)
         dialogue_state = await self.store.get_dialogue_state(scope_id)
@@ -398,11 +417,16 @@ class BrainEngine:
         if schedule.last_proactive_at and (utc_now - schedule.last_proactive_at) >= timedelta(hours=24):
             count_24h = 0
 
-        fast_state = await self.emotions.evolve(
-            scope_id,
-            context={"hours_since_contact": hours_since_contact},
+        affect_hours = (
+            hours_since_contact
+            if affect == scope_id
+            else await self._hours_since_any_contact(affect, utc_now)
         )
-        projection = await self.modes.project(scope_id, at=utc_now)
+        fast_state = await self.emotions.evolve(
+            affect,
+            context={"hours_since_contact": affect_hours},
+        )
+        projection = await self.modes.project(affect, at=utc_now)
         dual_clock = anchor.format_dual_clock_context(
             utc_now=utc_now,
             agent_tz=self.profile.timezone,
@@ -453,7 +477,7 @@ class BrainEngine:
         homeostatic_drive: dict[str, Any] = {"enabled": bool(self.profile.homeostasis_in_decisions)}
         if self.profile.homeostasis_in_decisions:
             hb_chem = NeuromodulatorField.from_brain_state(
-                fast_state, await self.modes.snapshot(scope_id), is_quiet_hours=bool(fast_state.get("is_night"))
+                fast_state, await self.modes.snapshot(affect), is_quiet_hours=bool(fast_state.get("is_night"))
             )
             signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
             hold_reason: str | None = None
@@ -521,7 +545,8 @@ class BrainEngine:
                 vec = fast_state.get("state", fast_state)
                 await self.pulse_synapses(
                     scope_id,
-                    {
+                    affect_scope=affect,
+                    stimuli={
                         "sensor_silence_window": min(1.0, 0.5 + hours_since_contact / 24.0),
                         "sensor_warmth": float(vec.get("happiness", 0.5)),
                     },
@@ -537,7 +562,7 @@ class BrainEngine:
             is_quiet=bool(fast_state.get('is_night', False)),
         )
         if self.profile.adaptive_learning and bool(fast_state.get("is_night", False)):
-            learning["auto_sleep"] = await self._maybe_auto_sleep(scope_id, utc_now)
+            learning["auto_sleep"] = await self._maybe_auto_sleep(scope_id, utc_now, affect_scope=affect)
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -564,6 +589,26 @@ class BrainEngine:
             "neural_gates": neural_gates,
             "homeostatic_drive": homeostatic_drive,
         }
+
+    # --- Общая душа (affect_scope) -------------------------------------------------
+
+    @staticmethod
+    def _affect_scope(scope_id: str, affect_scope: str | None) -> str:
+        cleaned = (affect_scope or "").strip()
+        return cleaned or scope_id
+
+    async def _hours_since_any_contact(self, affect: str, at: datetime) -> float:
+        """Часы с последнего сообщения кого угодно (журнал контактов души)."""
+        rec = await self.store.get_proactive_schedule(affect)
+        if rec.last_user_activity is None:
+            return 4.0
+        return max(0.0, (at - rec.last_user_activity).total_seconds() / 3600.0)
+
+    async def _touch_affect_contact(self, affect: str, at: datetime) -> None:
+        rec = await self.store.get_proactive_schedule(affect)
+        await self.store.upsert_proactive_schedule(
+            dataclasses.replace(rec, scope_id=affect, last_user_activity=at)
+        )
 
     # --- Замкнутая петля самообучения (learning.py) -------------------------------
 
@@ -626,7 +671,9 @@ class BrainEngine:
             return None  # окно ответа ещё открыто
         return await self._record_outcome(scope_id, proactive_at, "ignored", IGNORED_REWARD, at)
 
-    async def _maybe_auto_sleep(self, scope_id: str, at: datetime) -> dict[str, Any] | None:
+    async def _maybe_auto_sleep(
+        self, scope_id: str, at: datetime, *, affect_scope: str | None = None
+    ) -> dict[str, Any] | None:
         """Сон в тихие часы агента не чаще раза в learning_auto_sleep_interval_hours.
 
         Слот сна захватывается CAS-записью, поэтому из параллельных heartbeat'ов
@@ -653,7 +700,9 @@ class BrainEngine:
         if await self._update_learning_state(scope_id, claim) is None:
             return None
         try:
-            report = await self.run_sleep_consolidation(scope_id, reward_signal=float(claimed["reward"]))
+            report = await self.run_sleep_consolidation(
+                scope_id, reward_signal=float(claimed["reward"]), affect_scope=affect_scope
+            )
         except Exception:
             logger.exception("auto sleep consolidation failed for %s; rewards restored", scope_id)
 
@@ -792,11 +841,14 @@ class BrainEngine:
         self,
         scope_id: str,
         stimuli: Mapping[str, float],
+        *,
+        affect_scope: str | None = None,
     ) -> dict[str, Any]:
         """Прямой субсимвольный импульс в синаптическую сеть без вызова LLM (<1 мс)."""
         utc_now = self.clock.now_utc()
-        fast = await self.emotions.get_emotional_state(scope_id)
-        mode_snap = await self.modes.snapshot(scope_id)
+        affect = self._affect_scope(scope_id, affect_scope)
+        fast = await self.emotions.get_emotional_state(affect)
+        mode_snap = await self.modes.snapshot(affect)
         world = await self.get_world_context(scope_id)
         chem = NeuromodulatorField.from_brain_state(
             fast,
@@ -815,17 +867,25 @@ class BrainEngine:
         scope_id: str = "default",
         *,
         reward_signal: float = 0.0,
+        affect_scope: str | None = None,
     ) -> dict[str, Any]:
-        """Запускает ночное обучение синапсов Хебба, дрейф baseline и синтез семени сна DreamSeed."""
+        """Запускает ночное обучение синапсов Хебба, дрейф baseline и синтез семени сна DreamSeed.
+
+        С ``affect_scope`` (общая душа) сон человека учит только его синапсы: дрейф
+        характера и семя сна относятся к душе и идут её собственным сном
+        (`run_sleep_consolidation(affect_scope)`), а не сном каждого собеседника.
+        """
         utc_now = self.clock.now_utc()
-        fast = await self.emotions.get_emotional_state(scope_id)
-        mode_snap = await self.modes.snapshot(scope_id)
+        affect = self._affect_scope(scope_id, affect_scope)
+        fast = await self.emotions.get_emotional_state(affect)
+        mode_snap = await self.modes.snapshot(affect)
         chem = NeuromodulatorField.from_brain_state(fast, mode_snap, is_quiet_hours=True)
         rep = await self.sleep_worker.consolidate(
             scope_id,
             reward_signal=reward_signal,
             chem=chem,
             at=utc_now,
+            include_modes=affect == scope_id,
         )
         return {
             "scope_id": rep.scope_id,
