@@ -100,7 +100,10 @@ GAME_NPC_PACK = PersonaProfile(
         "source_quote, interest_action (keep|open|resolve|ignore), topic, reflection."
     ),
     persona_system_prompt=(
-        "You are a grounded in-world NPC with persistent memory of player betrayals, favors, and shared quests."
+        # Honest about what the engine keeps: mood, temperament and the relationship's emotional
+        # tone persist; specific past events (quests, betrayals) are not stored, the game passes them.
+        "You are a grounded in-world NPC. Your mood and your feelings toward the player carry over "
+        "between encounters; rely on the game's context for what actually happened in past quests."
     ),
 )
 

@@ -73,3 +73,11 @@ def test_appraisal_prompt_does_not_leak_wall_time_to_game_characters() -> None:
     game = appraiser.build_context_header(profile=dataclasses.replace(DEFAULT_PROFILE, clock="game"))
     assert "2026-12-01T12:00" in wall
     assert "2026-12-01" not in game and "игров" in game
+
+
+def test_game_npc_pack_promises_no_episodic_memory() -> None:
+    from kristina_brain.packs import GAME_NPC_PACK
+
+    prompt = GAME_NPC_PACK.persona_system_prompt.lower()
+    for claim in ("persistent memory", "memory of player", "betrayal"):
+        assert claim not in prompt
