@@ -271,6 +271,8 @@ class IngestRequest(BaseModel):
     detected_location: str | None = None
     detected_timezone: str | None = None
     environment_cue: str | None = None
+    # ADR-0003: binds the scope to a character (sheet set via PUT /v1/characters/{id}).
+    character_id: str | None = Field(default=None, max_length=160)
 
 
 class SleepRequest(BaseModel):
@@ -284,6 +286,7 @@ class HeartbeatRequest(BaseModel):
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
 
     commit_proactive_send: bool = False
+    character_id: str | None = Field(default=None, max_length=160)
 
 
 def webhook_target_is_public(url: str) -> bool:
@@ -413,8 +416,13 @@ def create_control_plane_app(
     install_multitenant_control_plane(app, state_holder, expected_api_key=expected_key)
 
     @app.get("/v1/profile", dependencies=[Depends(verify_api_key)])
-    async def get_profile() -> dict[str, Any]:
-        p: PersonaProfile = state_holder["engine"].profile
+    async def get_profile(character_id: str | None = None) -> dict[str, Any]:
+        """Профиль движка; с ``character_id`` — эффективный характер персонажа
+        (шлюз так отдаёт тенанту его характер по умолчанию)."""
+        eng: BrainEngine = state_holder["engine"]
+        p: PersonaProfile = (
+            await eng.effective_character_profile(character_id) if character_id else eng.profile
+        )
         return {
             "persona_id": p.persona_id,
             "display_name": p.display_name,
@@ -533,18 +541,23 @@ def create_control_plane_app(
             if body.reaction is not None
             else None
         )
-        return await eng.ingest_message(
-            scope_id=scope_id,
-            event_id=event_id,
-            user_input=user_input,
-            explicit_appraisal=explicit,
-        )
+        try:
+            return await eng.ingest_message(
+                scope_id=scope_id,
+                event_id=event_id,
+                user_input=user_input,
+                explicit_appraisal=explicit,
+                character_id=(body.character_id or "").strip() or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/v1/state/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def state_endpoint(scope_id: str) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
-        fast = await eng.emotions.get_emotional_state(scope_id)
-        modes_snap = await eng.modes.snapshot(scope_id)
+        profile = await eng.profile_for(scope_id)
+        fast = await eng.emotions.get_emotional_state(scope_id, profile=profile)
+        modes_snap = await eng.modes.snapshot(scope_id, custom_specs=profile.custom_modes)
         world = await eng.get_world_context(scope_id)
         intents = await eng.intentions.list_for_scope(scope_id, limit=5)
         ordered_modes = sorted(modes_snap.values(), key=lambda m: (-abs(m.deviation), m.name))
@@ -570,9 +583,14 @@ def create_control_plane_app(
     @app.post("/v1/heartbeat/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def heartbeat_endpoint(scope_id: str, body: HeartbeatRequest) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
-        tick = await eng.heartbeat_tick(
-            scope_id, commit_proactive_send=body.commit_proactive_send
-        )
+        try:
+            tick = await eng.heartbeat_tick(
+                scope_id,
+                commit_proactive_send=body.commit_proactive_send,
+                character_id=(body.character_id or "").strip() or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         webhook_dispatched = False
         if wh_url and not scope_id.startswith("t$") and tick["effective_decision"]["action"] == "message":
@@ -620,6 +638,28 @@ def create_control_plane_app(
         """Состояние петли самообучения скоупа: награды, исходы, множитель проактивности."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.get_learning_status(scope_id)
+
+    # --- Персонажи (ADR-0003): лист характера на персонажа ---------------------------
+    @app.put("/v1/characters/{character_id:path}", dependencies=[Depends(verify_api_key)])
+    async def put_character(character_id: str, sheet: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.set_character(character_id, sheet)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/v1/characters/{character_id:path}", dependencies=[Depends(verify_api_key)])
+    async def get_character(character_id: str) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        found = await eng.get_character(character_id)
+        if found is None:
+            raise HTTPException(status_code=404, detail="Character not found")
+        return found
+
+    @app.delete("/v1/characters/{character_id:path}", dependencies=[Depends(verify_api_key)])
+    async def delete_character(character_id: str) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        return {"deleted": await eng.delete_character(character_id)}
 
     @app.post("/v1/sleep/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def sleep_endpoint(
