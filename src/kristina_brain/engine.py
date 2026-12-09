@@ -33,7 +33,7 @@ from .dialogue import (
     empty_dialogue_state,
     is_repeated_question,
 )
-from .emotions import AsyncEmotionalCore, EmotionalEvent, validate_game_hour
+from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
 from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
@@ -1000,6 +1000,83 @@ class BrainEngine:
             "pending_question": updated.get("pending_question"),
             "proactive_since_user": updated.get("proactive_since_user", 0),
         }
+
+    async def apply_experience(
+        self,
+        *,
+        scope_id: str,
+        reaction: str,
+        intensity: float = 0.5,
+        reflection: str | None = None,
+        mode_deltas: Mapping[str, float] | None = None,
+    ) -> dict[str, Any]:
+        """Событие собственной жизни персонажа (новость близкого, удача в работе): без реплики собеседника.
+
+        Сдвигает быстрые эмоции на ``reaction`` и амплитуды мод на ``mode_deltas``. Ни диалог,
+        ни одиночество, ни расписание проактивности не трогает: это не разговор.
+        Неизвестная реакция или мода, сдвиг вне [-1, 1] — ``ValueError``, ничего не меняется.
+        """
+        if reaction not in REACTION_DELTAS:
+            raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {reaction!r}")
+        intensity = float(intensity)
+        if not 0.0 <= intensity <= 1.0:
+            raise ValueError(f"intensity must be within [0, 1], got {intensity}")
+        deltas = {str(k): float(v) for k, v in (mode_deltas or {}).items()}
+        for name, delta in deltas.items():
+            if not -1.0 <= delta <= 1.0:
+                raise ValueError(f"mode delta for {name!r} must be within [-1, 1], got {delta}")
+        profile = await self.profile_for(scope_id)
+        changed: list[str] = []
+        if deltas:
+            async with self.modes.scope_lock(scope_id):
+                snapshot = await self.modes.relax_unlocked(scope_id, custom_specs=profile.custom_modes)
+                unknown = sorted(set(deltas) - set(snapshot))
+                if unknown:
+                    raise ValueError(f"unknown modes: {unknown}")
+                rows = []
+                for name, delta in deltas.items():
+                    st = snapshot[name]
+                    rows.append(
+                        {
+                            "name": name,
+                            "baseline": st.baseline,
+                            "amplitude": min(1.0, max(0.0, st.amplitude + delta)),
+                            "phase": st.phase,
+                            "half_life_hours": st.half_life_hours,
+                            "updated_at": st.updated_at.isoformat(),
+                        }
+                    )
+                await self.store.upsert_modes_atomic(scope_id, rows)
+                changed = list(deltas)
+        # hours_since_contact=0: an event in the character's own life is not a pause in a conversation.
+        fast_state = await self.emotions.evolve(
+            scope_id,
+            context={"hours_since_contact": 0.0},
+            reaction=reaction,
+            intensity=intensity,
+            reflection=(reflection or "").strip()[:300] or None,
+            profile=profile,
+        )
+        return {"scope_id": scope_id, "fast_state": fast_state, "modes_changed": changed}
+
+    async def complete_intention(
+        self,
+        *,
+        scope_id: str,
+        intention_id: str,
+        result: Mapping[str, Any] | None = None,
+        status: str = "completed",
+        reason: str | None = None,
+    ) -> bool:
+        """Закрывает активное намерение этого scope; чужое или уже закрытое — False."""
+        return await self.intentions.complete(
+            intention_id,
+            result=dict(result or {}),
+            status=status,
+            reason=reason,
+            scope_id=scope_id,
+            only_active=True,
+        )
 
     async def save_artifact(
         self,

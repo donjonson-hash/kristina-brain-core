@@ -752,21 +752,28 @@ class AsyncPostgresStateStore:
         result: Mapping[str, Any] | None,
         reason: str | None,
         updated_at_iso: str,
+        scope_id: str | None = None,
+        only_active: bool = False,
     ) -> bool:
         pool = await self._ensure_pool()
         res_str = json.dumps(dict(result), ensure_ascii=False) if result is not None else None
         async with pool.acquire() as conn, conn.transaction():
+            # API callers may only finish an active intention of their own scope.
             tag: str = await conn.execute(
                 """
                 UPDATE brain_durable_intentions
                 SET status = $1, result_json = $2::jsonb, reason = $3, updated_at = $4
                 WHERE intention_id = $5
+                  AND ($6::text IS NULL OR scope_id = $6)
+                  AND (NOT $7 OR status IN ('planning', 'planned', 'running'))
                 """,
                 status,
                 res_str,
                 reason,
                 _dt_utc(updated_at_iso) or datetime.now(UTC),
                 intention_id,
+                scope_id,
+                only_active,
             )
             return tag.endswith(" 1")
 

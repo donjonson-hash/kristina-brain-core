@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.0] — 2026-12-10 (API облака для диалоговых клиентов, ADR-0005)
+- **`POST /v1/ingest` принимает полную оценку** от клиента со своей LLM: `topic`, `reflection`, `interest_action` (`keep` | `open` | `resolve` | `ignore`), `source_quote`. Только вместе с `reaction`, иначе 422. `interest_action="open"` с `intensity` ≥ 0.6 планирует намерение по `topic`, как во встроенном движке.
+- **`POST /v1/reply/{scope}`** — ход агента (ответ или проактивное сообщение): `reply_id`, `reply_text`, `is_proactive`, `pause_hours`. Повтор уже заданного вопроса не принимается: `accepted: false, reason: repeated_question`.
+- **`POST /v1/experience/{scope}`** — событие собственной жизни персонажа: `reaction`, `intensity`, `reflection`, `mode_deltas` (до 12 мод, сдвиг амплитуды в [-1, 1]). Меняет эмоции и моды, диалог и расписание не трогает. Неизвестная реакция или мода — 422.
+- **Намерения:** `GET /v1/intentions/{scope}`, `POST /v1/intentions/claim/{scope}` (взять ближайшее в работу), `POST /v1/intentions/complete/{scope}` (`intention_id`, `status`, `result` до 4000 символов). Закрыть можно только активное намерение своего scope: чужое или уже закрытое — 404.
+- Движок: `apply_experience`, `complete_intention`; `finish_intention` в хранилищах (SQLite и Postgres) принимает `scope_id` и `only_active`. Прежние вызовы без них работают как раньше.
+- Все новые маршруты проходят через пространство тенанта; записи считаются тиками.
+
 ## [1.10.0] — 2026-12-09
 - **Язык профиля `language` (`"en"` | `"ru"`). ⚠️ Меняет вывод по умолчанию.** Строки состояния для LLM — `for_llm`, `mood_description` и контекст мира собеседника (`world_anchor.prompt_line`, хвост `fast_state_for_llm` в heartbeat) — теперь по умолчанию на английском: `Local time (UTC): 2026-12-01 12:00 (day). Mood: ...`. Русский — `language="ru"` в профиле. Тенант облака выбирает язык листом `__default__` (`PUT /v1/characters/__default__ {"language": "ru"}`). Неизвестный язык — `ValueError` / 422.
 - Продуктам на русском нужно передать `language="ru"` в своём `PersonaProfile` при переходе на 1.10.0 (бот Кристины — в `kristina_profile.py`).
