@@ -71,6 +71,13 @@ class DesireEngine:
             ask += proj.ask_bias
             be_alone += proj.be_alone_bias
 
+        # Выученная синаптическая тяга к проактивности (learning.py); 1.0 — без изменений.
+        outreach_mult = float(ctx.get("learned_outreach_multiplier", 1.0))
+        if outreach_mult != 1.0:
+            talk *= outreach_mult
+            share *= outreach_mult
+            ask *= outreach_mult
+
         return {
             "talk": _clamp01(talk),
             "share": _clamp01(share),

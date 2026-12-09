@@ -281,6 +281,11 @@ DEFAULT_SYNAPSE_TEMPLATES: tuple[dict[str, Any], ...] = (
 )
 
 
+DEFAULT_SYNAPSE_WEIGHTS: dict[str, float] = {
+    f"{t['source_id']}->{t['target_id']}": float(t["weight"]) for t in DEFAULT_SYNAPSE_TEMPLATES
+}
+
+
 def _decay_exp(val: float, dt_seconds: float, half_life_seconds: float) -> float:
     if dt_seconds <= 0.0 or val == 0.0:
         return val
@@ -355,6 +360,11 @@ class SynapticGraphEngine:
                 updated_at=now,
             )
         return neurons, synapses
+
+    async def synapse_weights(self, scope_id: str = "default") -> dict[str, float]:
+        """Текущие (возможно, выученные) веса синапсов скоупа; только чтение."""
+        _, synapses, _ = await self._load_circuit(scope_id)
+        return {key: s.weight for key, s in synapses.items()}
 
     async def _load_circuit(
         self,

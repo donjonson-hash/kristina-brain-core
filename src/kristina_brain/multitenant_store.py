@@ -956,6 +956,7 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("GET", "/v1/state/", False),
     ("POST", "/v1/heartbeat/", True),
     ("POST", "/v1/sleep/", True),
+    ("GET", "/v1/learning/", False),
     ("GET", "/v1/neuro/", False),
 )
 

@@ -183,6 +183,14 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
         updated_at TIMESTAMPTZ NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_learning_states (
+        scope_id TEXT PRIMARY KEY,
+        state_json JSONB NOT NULL,
+        rev BIGINT NOT NULL DEFAULT 0,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_pg_shadow_observed ON shadow_decision_telemetry(observed_at DESC)",
 )
 
@@ -938,6 +946,53 @@ class AsyncPostgresStateStore:
     async def save_neural_graph(self, scope_id: str, graph: Mapping[str, Any]) -> None:
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
 
+
+    async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT state_json, rev FROM brain_learning_states WHERE scope_id = $1",
+                scope_id,
+            )
+            if row is None:
+                return None
+            data = _loads_if_str(row["state_json"], {})
+            out = dict(data) if isinstance(data, Mapping) else {}
+            out["rev"] = int(row["rev"])
+            return out
+
+    async def commit_learning_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_rev: int
+    ) -> bool:
+        """CAS-запись под блокировкой строки (SELECT ... FOR UPDATE)."""
+        pool = await self._ensure_pool()
+        payload = {k: v for k, v in dict(state).items() if k != "rev"}
+        serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO brain_learning_states (scope_id, state_json, rev, updated_at)
+                VALUES ($1, '{}'::jsonb, 0, NOW())
+                ON CONFLICT (scope_id) DO NOTHING
+                """,
+                scope_id,
+            )
+            cur_rev = await conn.fetchval(
+                "SELECT rev FROM brain_learning_states WHERE scope_id = $1 FOR UPDATE",
+                scope_id,
+            )
+            if int(cur_rev or 0) != int(expected_rev):
+                return False
+            await conn.execute(
+                """
+                UPDATE brain_learning_states
+                SET state_json = $2::jsonb, rev = rev + 1, updated_at = NOW()
+                WHERE scope_id = $1
+                """,
+                scope_id,
+                serialized,
+            )
+            return True
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()
