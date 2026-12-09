@@ -32,7 +32,7 @@ from .pacing import ResponsePacing, ResponsePacingEngine
 from .packs import AI_COMPANION_PACK, B2B_CSM_PACK, GAME_NPC_PACK, VERTICAL_PACKS, load_vertical_pack
 from .postgres_store import AsyncPostgresStateStore, create_state_store
 from .priors import ColdStartPrior, PriorProvider
-from .profile import DEFAULT_KRISTINA_PROFILE, BigFiveTraits, ModeSpec, PersonaProfile
+from .profile import DEFAULT_PROFILE, BigFiveTraits, ModeSpec, PersonaProfile
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import DreamSeed, SleepConsolidationReport, SleepConsolidationWorker
 from .state_store import (
@@ -49,7 +49,7 @@ __all__ = [
     "PersonaProfile",
     "BigFiveTraits",
     "ModeSpec",
-    "DEFAULT_KRISTINA_PROFILE",
+    "DEFAULT_PROFILE",
     "LLMProvider",
     "HTTPXChatCompletionsProvider",
     "FailoverLLMProvider",

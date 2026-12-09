@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .clock import ClockProvider, SystemClock
-from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from .profile import DEFAULT_PROFILE, PersonaProfile
 from .state_store import StateStore
 
 FAST_STATE_KEYS = (
@@ -81,7 +81,7 @@ class AsyncEmotionalCore:
         self,
         store: StateStore,
         *,
-        profile: PersonaProfile = DEFAULT_KRISTINA_PROFILE,
+        profile: PersonaProfile = DEFAULT_PROFILE,
         clock: ClockProvider | None = None,
     ) -> None:
         self.store = store

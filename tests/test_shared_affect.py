@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE
 
 CORE = "kristina:core"
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -30,7 +30,7 @@ async def _engine(tmp_path: Path, at: datetime = NOON, **profile: Any) -> tuple[
     base.update(profile)
     eng = BrainEngine(
         AsyncSQLiteStateStore(tmp_path / "soul.db"),
-        profile=dataclasses.replace(DEFAULT_KRISTINA_PROFILE, **base),
+        profile=dataclasses.replace(KRISTINA_FIXTURE, **base),
         clock=clock,
     )
     await eng.start()

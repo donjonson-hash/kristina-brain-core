@@ -15,15 +15,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
 from kristina_brain.characters import DEFAULT_CHARACTER_ID, compose_profile, profile_to_dict, tenant_default_id
 from kristina_brain.postgres_store import create_state_store
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from kristina_brain.profile import PersonaProfile
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
-ENGINE = dataclasses.replace(DEFAULT_KRISTINA_PROFILE, timezone="UTC", proactive_threshold=0.05)
+ENGINE = dataclasses.replace(KRISTINA_FIXTURE, timezone="UTC", proactive_threshold=0.05)
 
 GUARD = {
     "display_name": "Tor the Guard",

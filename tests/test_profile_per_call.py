@@ -16,16 +16,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal, CognitiveAppraiser
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE, BigFiveTraits, ModeSpec, PersonaProfile
+from kristina_brain.profile import BigFiveTraits, ModeSpec, PersonaProfile
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
-BASE = dataclasses.replace(DEFAULT_KRISTINA_PROFILE, timezone="UTC", proactive_threshold=0.05)
+BASE = dataclasses.replace(KRISTINA_FIXTURE, timezone="UTC", proactive_threshold=0.05)
 OTHER = dataclasses.replace(
-    DEFAULT_KRISTINA_PROFILE,
+    KRISTINA_FIXTURE,
     persona_id="grumpy_guard",
     display_name="Tor",
     timezone="Asia/Tokyo",

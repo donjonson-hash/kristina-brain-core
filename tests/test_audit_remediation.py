@@ -20,8 +20,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from persona_fixtures import KRISTINA_FIXTURE
+
 from kristina_brain import (
-    DEFAULT_KRISTINA_PROFILE,
     Appraisal,
     AsyncPostgresStateStore,
     AsyncSQLiteStateStore,
@@ -99,7 +100,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(migrated["state"]["energy"], 0.81, places=2)
 
                 clock = FixedClock(datetime(2026, 11, 21, 10, 0, tzinfo=UTC), "Europe/Stockholm")
-                engine = BrainEngine(store, profile=DEFAULT_KRISTINA_PROFILE, clock=clock)
+                engine = BrainEngine(store, profile=KRISTINA_FIXTURE, clock=clock)
 
                 # Параллельный залп из 25 корутин по разным scope_id + проверка живости event loop
                 heartbeat_ticks = 0
@@ -438,7 +439,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
             store = AsyncSQLiteStateStore(Path(tmp) / "v050.db")
             # 10:20 UTC = 11:20 Стокгольм / 15:50 Коломбо (+4.5ч)
             clock = FixedClock(datetime(2026, 11, 22, 10, 20, tzinfo=UTC), "Europe/Stockholm")
-            engine = BrainEngine(store, clock=clock)
+            engine = BrainEngine(store, profile=KRISTINA_FIXTURE, clock=clock)
             await engine.start()
             try:
                 res = await engine.ingest_message(
@@ -686,7 +687,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_v110_synaptic_lif_hebbian_sleep_dream_seed_and_prior_plugin(self) -> None:
         """v1.1.0: Не-LLM нейроны/синапсы, тормозной рефлекс безопасности, обучение Хебба, дрейф baseline, DreamSeed и PriorProvider."""
-        self.assertIn("писательница", DEFAULT_KRISTINA_PROFILE.persona_system_prompt)
+        self.assertIn("писательница", KRISTINA_FIXTURE.persona_system_prompt)
 
         class DummyPriorPlugin:
             def compute_prior(self, scope_id: str, metadata: Mapping[str, Any]) -> ColdStartPrior:

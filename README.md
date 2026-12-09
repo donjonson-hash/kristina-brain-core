@@ -36,8 +36,8 @@ import asyncio
 from kristina_brain import (
     AsyncSQLiteStateStore,
     BrainEngine,
-    DEFAULT_KRISTINA_PROFILE,
     FailoverLLMProvider,
+    load_vertical_pack,
     OllamaChatProvider,
 )
 
@@ -47,7 +47,8 @@ async def main() -> None:
         OllamaChatProvider(model="glm-5.3-flash:cloud", think=False),
         OllamaChatProvider(model="qwen3:8b", think=False),
     ])
-    engine = BrainEngine(store, llm=llm, profile=DEFAULT_KRISTINA_PROFILE)
+    # The core has no built-in persona: bring your own PersonaProfile or start from a pack.
+    engine = BrainEngine(store, llm=llm, profile=load_vertical_pack("b2b_csm"))
     await engine.start()
     try:
         res = await engine.ingest_message(

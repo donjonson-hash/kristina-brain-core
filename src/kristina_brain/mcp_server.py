@@ -27,7 +27,7 @@ from .homeostasis import NeurotransmitterPool, NociceptivePulse
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .packs import load_vertical_pack
 from .postgres_store import create_state_store
-from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from .profile import DEFAULT_PROFILE, PersonaProfile
 from .subagent_bus import verify_bus_receipt
 
 MCP_TOOLS_SCHEMA = [
@@ -587,7 +587,7 @@ async def run_stdio_server() -> None:
     elif pack_name:
         profile = load_vertical_pack(pack_name)
     else:
-        profile = DEFAULT_KRISTINA_PROFILE
+        profile = DEFAULT_PROFILE
     store = create_state_store(db_path)
     ollama_model = os.getenv("BRAIN_CORE_OLLAMA_MODEL")
     ollama_host = os.getenv("BRAIN_CORE_OLLAMA_HOST", "http://127.0.0.1:11434")

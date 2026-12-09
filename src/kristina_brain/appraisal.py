@@ -15,7 +15,7 @@ from typing import Any
 
 from .clock import ClockProvider, SystemClock
 from .llm_provider import LLMProvider, LLMProviderError
-from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from .profile import DEFAULT_PROFILE, PersonaProfile
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +131,7 @@ class CognitiveAppraiser:
         self,
         llm: LLMProvider,
         *,
-        profile: PersonaProfile = DEFAULT_KRISTINA_PROFILE,
+        profile: PersonaProfile = DEFAULT_PROFILE,
         clock: ClockProvider | None = None,
     ) -> None:
         self.llm = llm
@@ -146,10 +146,14 @@ class CognitiveAppraiser:
         profile: PersonaProfile | None = None,
     ) -> str:
         p = profile or self.profile
-        local_now = self.clock.now_local(p.timezone)
+        if p.clock == "game":
+            # Персонаж живёт по игровым часам: реальное время сервера ему не принадлежит.
+            time_line = "Персонаж живёт в игровом мире, время суток задаёт игра."
+        else:
+            local_now = self.clock.now_local(p.timezone)
+            time_line = f"Текущее локальное время ({p.locale_city_label}, {p.timezone}): {local_now.isoformat()}."
         parts = [
-            f"Текущее локальное время ({p.locale_city_label}, {p.timezone}): "
-            f"{local_now.isoformat()}. Оцени ТОЛЬКО последнее входящее сообщение пользователя "
+            f"{time_line} Оцени ТОЛЬКО последнее входящее сообщение пользователя "
             "(история дана лишь для контекста). Допустимые значения поля reaction СТРОГО из списка: "
             "curiosity, warmth, concern, frustration, neutral. "
             "Если в сообщении явно указана текущая страна/город собеседника или физическая обстановка вокруг него, "
