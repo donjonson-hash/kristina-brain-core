@@ -145,33 +145,35 @@ class SleepConsolidationWorker:
         dream_seed: DreamSeed | None = None
         if include_modes:
             # 2. Медленный гомеостатический дрейф baseline 12 мод (характер меняется от прожитого!)
-            snap = await self.modes_engine.relax_to_baseline(scope_id, at=now)
-            updated_mode_rows: list[dict[str, Any]] = []
+            # Под локом мод скоупа: реплика между чтением и записью иначе была бы затёрта.
+            async with self.modes_engine.scope_lock(scope_id):
+                snap = await self.modes_engine.relax_unlocked(scope_id, at=now)
+                updated_mode_rows: list[dict[str, Any]] = []
 
-            for name, st in snap.items():
-                dev = st.amplitude - st.baseline
-                if abs(dev) >= 0.015:
-                    drift = max(
-                        -self.MAX_NIGHTLY_BASELINE_DRIFT,
-                        min(self.MAX_NIGHTLY_BASELINE_DRIFT, dev * 0.05),
-                    )
-                    new_base = _clamp(st.baseline + drift, 0.02, 0.92)
-                    actual_b_delta = round(new_base - st.baseline, 5)
-                    if abs(actual_b_delta) >= 1e-5:
-                        baseline_deltas[name] = actual_b_delta
-                        updated_mode_rows.append(
-                            {
-                                "name": name,
-                                "baseline": new_base,
-                                "amplitude": st.amplitude,
-                                "phase": st.phase,
-                                "half_life_hours": st.half_life_hours,
-                                "updated_at": now.isoformat(),
-                            }
+                for name, st in snap.items():
+                    dev = st.amplitude - st.baseline
+                    if abs(dev) >= 0.015:
+                        drift = max(
+                            -self.MAX_NIGHTLY_BASELINE_DRIFT,
+                            min(self.MAX_NIGHTLY_BASELINE_DRIFT, dev * 0.05),
                         )
+                        new_base = _clamp(st.baseline + drift, 0.02, 0.92)
+                        actual_b_delta = round(new_base - st.baseline, 5)
+                        if abs(actual_b_delta) >= 1e-5:
+                            baseline_deltas[name] = actual_b_delta
+                            updated_mode_rows.append(
+                                {
+                                    "name": name,
+                                    "baseline": new_base,
+                                    "amplitude": st.amplitude,
+                                    "phase": st.phase,
+                                    "half_life_hours": st.half_life_hours,
+                                    "updated_at": now.isoformat(),
+                                }
+                            )
 
-            if updated_mode_rows:
-                await self.store.upsert_modes_atomic(scope_id, updated_mode_rows)
+                if updated_mode_rows:
+                    await self.store.upsert_modes_atomic(scope_id, updated_mode_rows)
 
             # 3. REM-фаза: сборка семени сновидения (сплетение доминирующих мод, мира собеседника и черновиков)
             creativity_amp = snap["creativity_357"].amplitude if "creativity_357" in snap else 0.22

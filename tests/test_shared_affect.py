@@ -6,6 +6,7 @@ the proactive schedule, world anchor, dialogue, synapses and learning stay per p
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import uuid
 from datetime import UTC, datetime
@@ -193,3 +194,40 @@ async def test_without_affect_scope_nothing_changes(tmp_path: Path) -> None:
         assert await eng.store.load_fast_state(CORE) is None
     finally:
         await eng.shutdown()
+
+
+
+async def _sequential_vs_concurrent(tmp_path: Path, n: int = 8) -> tuple[BrainEngine, BrainEngine]:
+    for sub in ("seq", "par"):
+        (tmp_path / sub).mkdir()
+    seq_eng, _ = await _engine(tmp_path / "seq")
+    par_eng, _ = await _engine(tmp_path / "par")
+    for i in range(n):
+        await _say(seq_eng, f"person:{i}", "frustration", 0.6)
+    await asyncio.gather(*(_say(par_eng, f"person:{i}", "frustration", 0.6) for i in range(n)))
+    return seq_eng, par_eng
+
+
+@pytest.mark.asyncio
+async def test_concurrent_messages_from_different_people_are_not_lost(tmp_path: Path) -> None:
+    seq_eng, par_eng = await _sequential_vs_concurrent(tmp_path)
+    try:
+        sequential = (await seq_eng.emotions.get_emotional_state(CORE))["state"]
+        concurrent = (await par_eng.emotions.get_emotional_state(CORE))["state"]
+        assert concurrent["irritation"] == pytest.approx(sequential["irritation"], abs=1e-6)
+    finally:
+        await seq_eng.shutdown()
+        await par_eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_mode_events_are_not_lost(tmp_path: Path) -> None:
+    seq_eng, par_eng = await _sequential_vs_concurrent(tmp_path)
+    try:
+        sequential = await seq_eng.store.load_modes(CORE)
+        concurrent = await par_eng.store.load_modes(CORE)
+        for name in ("crisis_957", "withdrawal_147", "social_overload"):
+            assert concurrent[name]["amplitude"] == pytest.approx(sequential[name]["amplitude"], abs=1e-6), name
+    finally:
+        await seq_eng.shutdown()
+        await par_eng.shutdown()
