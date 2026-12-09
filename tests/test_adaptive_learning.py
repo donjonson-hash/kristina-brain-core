@@ -214,6 +214,9 @@ async def test_auto_sleep_learns_from_rewards_and_raises_outreach(tmp_path: Path
         assert sleep["ran"] is True and sleep["outcomes_used"] == 1 and sleep["reward_signal"] > 0.8
         assert sleep["synapses_adjusted"] >= 2
         assert all(sleep["synapse_deltas"][k] > 0 for k in OUTREACH_PATH_SYNAPSES if k in sleep["synapse_deltas"])
+        # The full report rides along, so a client can tell the night's dream without a second sleep.
+        assert sleep["report"]["scope_id"] == scope and "dream_seed" in sleep["report"]
+        assert sleep["report"]["synapse_deltas"] == sleep["synapse_deltas"]
 
         clock.advance(hours=1)
         assert (await eng.heartbeat_tick(scope))["learning"]["auto_sleep"] is None  # interval not elapsed
