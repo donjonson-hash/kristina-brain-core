@@ -38,7 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlencode
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -146,6 +146,33 @@ def encode_tenant_scope(tenant_id: str, client_scope_id: str) -> str:
     if tenant_id == DEFAULT_TENANT_ID:
         return valid_scope
     return f"{TENANT_SCOPE_PREFIX}{tenant_id}${valid_scope}"
+
+
+def _rewrite_character_id(raw_body: bytes, tenant_id: str) -> bytes:
+    """Moves ``character_id`` of a JSON body into the tenant namespace (403 for 't$' spoofing)."""
+    if not raw_body:
+        return raw_body
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise TenantAccessError(422, f"Malformed JSON request body: {exc}") from exc
+    if not isinstance(body, dict) or not body.get("character_id"):
+        return raw_body
+    body["character_id"] = encode_tenant_scope(tenant_id, str(body["character_id"]))
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
+
+
+def _replay_body(raw_body: bytes) -> Callable[[], Any]:
+    sent = False
+
+    async def _receive() -> dict[str, Any]:
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": raw_body, "more_body": False}
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    return _receive
 
 
 def strip_tenant_prefix_obj(obj: Any, tenant_id: str) -> Any:
@@ -957,6 +984,11 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/heartbeat/", True),
     ("POST", "/v1/sleep/", True),
     ("GET", "/v1/learning/", False),
+    # ADR-0003: character ids live in the tenant namespace like scopes; a written
+    # character counts against the plan's max_scopes quota.
+    ("GET", "/v1/characters/", False),
+    ("PUT", "/v1/characters/", True),
+    ("DELETE", "/v1/characters/", True),
     ("GET", "/v1/neuro/", False),
 )
 
@@ -1468,6 +1500,16 @@ class MultiTenantGateMiddleware:
             new_path = prefix + internal_scope
             mutated_scope["path"] = new_path
             mutated_scope["raw_path"] = quote(new_path, safe="/:$_-.").encode("ascii")
+            if method == "POST" and prefix == "/v1/heartbeat/":
+                # character_id in the heartbeat body must point into the tenant namespace too
+                raw_body = await _read_full_body(receive)
+                rewritten = _rewrite_character_id(raw_body, ctx.tenant_id)
+                if rewritten is not raw_body:
+                    original_headers = [
+                        (k, v) for (k, v) in original_headers if k.lower() != b"content-length"
+                    ]
+                    original_headers.append((b"content-length", str(len(rewritten)).encode("ascii")))
+                downstream_receive = _replay_body(rewritten)
 
         elif (method, path) in _JSON_BODY_SCOPE_ROUTES:
             is_write = _JSON_BODY_SCOPE_ROUTES[(method, path)]
@@ -1494,6 +1536,8 @@ class MultiTenantGateMiddleware:
                 is_write=is_write,
             )
             body_obj["scope_id"] = internal_scope
+            if body_obj.get("character_id"):
+                body_obj["character_id"] = encode_tenant_scope(ctx.tenant_id, str(body_obj["character_id"]))
             if path in ("/neuro-studio/api/sandbox-pulse", "/v1/neuro/sandbox-pulse"):
                 if str(body_obj.get("action") or "pulse").lower() == "pulse":
                     await self._sync_subagent_bus_if_safe(internal_scope)
@@ -1516,7 +1560,10 @@ class MultiTenantGateMiddleware:
             downstream_receive = _replay_rewritten
 
         elif (method, path) in _STATELESS_TENANT_ALLOWED:
-            pass
+            if path == "/v1/profile" and method == "GET" and ctx.tenant_id != DEFAULT_TENANT_ID:
+                # A tenant's profile is its default character (ADR-0003), not the global persona.
+                default_id = encode_tenant_scope(ctx.tenant_id, "__default__")
+                mutated_scope["query_string"] = urlencode({"character_id": default_id}).encode("ascii")
         else:
             raise TenantAccessError(403, f"Endpoint '{method} {path}' is not enabled for tenant API keys.")
 

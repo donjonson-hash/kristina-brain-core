@@ -197,6 +197,10 @@ class BrainEngine:
             "effective": profile_to_dict(effective),
         }
 
+    async def effective_character_profile(self, character_id: str) -> PersonaProfile:
+        """Эффективный характер персонажа (без листа — его родитель по каскаду)."""
+        return await self._character_profile(character_id)
+
     async def delete_character(self, character_id: str) -> bool:
         deleted = await self.store.delete_character(character_id)
         self._forget_characters()
