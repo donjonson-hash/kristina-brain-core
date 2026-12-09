@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -65,6 +66,14 @@ REACTION_DELTAS: Mapping[str, Mapping[str, float]] = {
 }
 
 
+def validate_game_hour(hour: float) -> float:
+    """Игровой час: число в [0, 24)."""
+    value = float(hour)
+    if math.isnan(value) or not (0.0 <= value < 24.0):
+        raise ValueError(f"game_hour must be within [0, 24), got {hour}")
+    return value
+
+
 class AsyncEmotionalCore:
     """Асинхронное быстрое эмоциональное ядро для любого scope_id и профиля персоны."""
 
@@ -100,7 +109,9 @@ class AsyncEmotionalCore:
         stored = await self.store.load_fast_state(scope_id)
         local_now = self.clock.now_local(p.timezone)
         utc_now = self.clock.now_utc()
-        is_night = p.is_night_at(local_now.hour)
+        game_clock = stored.get("game_clock") if stored else None
+        local_hour = self._local_hour(p, local_now, utc_now, game_clock)
+        is_night = local_hour is not None and p.is_night_at(int(local_hour) % 24)
 
         if stored and "state" in stored:
             vec = {k: _clamp01(stored["state"].get(k, 0.5)) for k in FAST_STATE_KEYS}
@@ -124,9 +135,43 @@ class AsyncEmotionalCore:
             "for_llm": self._format_for_llm(vec, is_night=is_night, local_now=local_now, profile=p),
             "updated_at": updated_at,
             "is_night": is_night,
+            "clock": p.clock,
+            "local_hour": local_hour,
+            "game_clock": game_clock,
             "timezone": p.timezone,
             "recent_experiences": recent,
         }
+
+    @staticmethod
+    def _local_hour(
+        p: PersonaProfile, local_now: datetime, utc_now: datetime, game_clock: Mapping[str, Any] | None
+    ) -> float | None:
+        """Час суток персонажа: реальный в его timezone или игровой (None — игра час не сообщала)."""
+        if p.clock != "game":
+            return local_now.hour
+        if not game_clock:
+            return None
+        hour = float(game_clock["hour"])
+        if p.game_day_minutes > 0:
+            reported = datetime.fromisoformat(str(game_clock["at"]))
+            elapsed_min = max(0.0, (utc_now - reported).total_seconds() / 60.0)
+            hour += elapsed_min * 24.0 / p.game_day_minutes
+        return round(hour % 24.0, 4)
+
+    async def set_game_hour(self, scope_id: str, hour: float, *, profile: PersonaProfile | None = None) -> None:
+        """Запоминает игровой час scope (для clock="game"); эмоции и их время не трогает."""
+        hour = validate_game_hour(hour)
+        async with self._lock_for(scope_id):
+            current = await self.get_emotional_state(scope_id, profile=profile)
+            await self.store.save_fast_state_atomic(
+                scope_id,
+                {
+                    "state": current["state"],
+                    "updated_at": current["updated_at"],
+                    "recent_experiences": current["recent_experiences"],
+                    "game_clock": {"hour": hour, "at": self.clock.now_utc().isoformat()},
+                },
+            )
 
     def _lock_for(self, scope_id: str) -> asyncio.Lock:
         """Per-scope lock: evolve() is load -> compute -> save; without it concurrent
@@ -178,8 +223,7 @@ class AsyncEmotionalCore:
         vec = dict(current["state"])
         baseline = self._default_baseline_state(p)
         utc_now = self.clock.now_utc()
-        local_now = self.clock.now_local(p.timezone)
-        is_night = p.is_night_at(local_now.hour)
+        is_night = bool(current["is_night"])
 
         prev_dt = datetime.fromisoformat(str(current["updated_at"]))
         if prev_dt.tzinfo is None:
@@ -232,11 +276,13 @@ class AsyncEmotionalCore:
                 )
                 recent = recent[-10:]
 
-        payload = {
+        payload: dict[str, Any] = {
             "state": vec,
             "updated_at": utc_now.isoformat(),
             "recent_experiences": recent,
         }
+        if current.get("game_clock"):
+            payload["game_clock"] = current["game_clock"]
         event_tuple = (
             (event.session_sha256, event.event_id, event.input_sha256, utc_now.isoformat())
             if event is not None

@@ -88,6 +88,11 @@ class PersonaProfile:
     )
     persona_system_prompt: str = "You are a helpful, context-aware autonomous agent."
     custom_modes: Mapping[str, ModeSpec] = field(default_factory=dict)
+    # Часы персонажа (ADR-0003): "wall" — реальное время в timezone; "game" — игровой час,
+    # который сообщает игра (game_hour). game_day_minutes — длина игровых суток в реальных
+    # минутах: между сообщениями час идёт сам; 0 — час стоит до следующего game_hour.
+    clock: str = "wall"
+    game_day_minutes: float = 0.0
 
     def __post_init__(self) -> None:
         ZoneInfo(self.timezone)
@@ -112,6 +117,10 @@ class PersonaProfile:
             raise ValueError("creative_gate_share_boost must be within [0, 0.5]")
         if not (0.2 <= self.gaba_outreach_brake <= 1.0):
             raise ValueError("gaba_outreach_brake must be within [0.2, 1]")
+        if self.clock not in ("wall", "game"):
+            raise ValueError(f"clock must be 'wall' or 'game', got {self.clock!r}")
+        if not (0.0 <= self.game_day_minutes <= 10080.0):
+            raise ValueError("game_day_minutes must be within [0, 10080]")
 
     def is_night_at(self, local_hour: int) -> bool:
         start_h, end_h = self.night_hours
@@ -173,6 +182,8 @@ class PersonaProfile:
             ),
             persona_system_prompt=str(data.get("persona_system_prompt", "")),
             custom_modes=modes,
+            clock=str(data.get("clock", "wall")),
+            game_day_minutes=float(data.get("game_day_minutes", 0.0)),
         )
 
 

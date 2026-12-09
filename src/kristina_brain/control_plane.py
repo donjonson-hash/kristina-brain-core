@@ -273,6 +273,8 @@ class IngestRequest(BaseModel):
     environment_cue: str | None = None
     # ADR-0003: binds the scope to a character (sheet set via PUT /v1/characters/{id}).
     character_id: str | None = Field(default=None, max_length=160)
+    # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
+    game_hour: float | None = None
 
 
 class SleepRequest(BaseModel):
@@ -287,6 +289,8 @@ class HeartbeatRequest(BaseModel):
 
     commit_proactive_send: bool = False
     character_id: str | None = Field(default=None, max_length=160)
+    # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
+    game_hour: float | None = None
 
 
 def webhook_target_is_public(url: str) -> bool:
@@ -443,6 +447,8 @@ def create_control_plane_app(
             "homeostasis_in_decisions": p.homeostasis_in_decisions,
             "gaba_outreach_brake": p.gaba_outreach_brake,
             "traits": p.traits.to_dict(),
+            "clock": p.clock,
+            "game_day_minutes": p.game_day_minutes,
         }
 
     @app.put("/v1/profile", dependencies=[Depends(verify_api_key)])
@@ -548,6 +554,7 @@ def create_control_plane_app(
                 user_input=user_input,
                 explicit_appraisal=explicit,
                 character_id=(body.character_id or "").strip() or None,
+                game_hour=body.game_hour,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -588,6 +595,7 @@ def create_control_plane_app(
                 scope_id,
                 commit_proactive_send=body.commit_proactive_send,
                 character_id=(body.character_id or "").strip() or None,
+                game_hour=body.game_hour,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

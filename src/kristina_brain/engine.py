@@ -33,7 +33,7 @@ from .dialogue import (
     empty_dialogue_state,
     is_repeated_question,
 )
-from .emotions import AsyncEmotionalCore, EmotionalEvent
+from .emotions import AsyncEmotionalCore, EmotionalEvent, validate_game_hour
 from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
@@ -295,6 +295,7 @@ class BrainEngine:
         explicit_appraisal: Appraisal | None = None,
         affect_scope: str | None = None,
         character_id: str | None = None,
+        game_hour: float | None = None,
     ) -> dict[str, Any]:
         """Применяет реплику собеседника.
 
@@ -304,10 +305,14 @@ class BrainEngine:
         Без него всё состояние живёт в ``scope_id``, как раньше.
         """
         utc_now = self.clock.now_utc()
+        if game_hour is not None:
+            game_hour = validate_game_hour(game_hour)
         affect = self._affect_scope(scope_id, affect_scope)
         # character_id belongs to the soul when there is one (one soul, many relationships)
         await self._ensure_binding(affect, character_id)
         profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if game_hour is not None and profile.clock == "game":
+            await self.emotions.set_game_hour(affect, game_hour, profile=profile)
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
         # B.5: ранняя идемпотентность — резерв события ДО gate/LLM/энергии.
@@ -545,13 +550,18 @@ class BrainEngine:
         commit_proactive_send: bool = False,
         affect_scope: str | None = None,
         character_id: str | None = None,
+        game_hour: float | None = None,
     ) -> dict[str, Any]:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
         utc_now = self.clock.now_utc()
+        if game_hour is not None:
+            game_hour = validate_game_hour(game_hour)
         affect = self._affect_scope(scope_id, affect_scope)
         # character_id belongs to the soul when there is one (one soul, many relationships)
         await self._ensure_binding(affect, character_id)
         profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if game_hour is not None and profile.clock == "game":
+            await self.emotions.set_game_hour(affect, game_hour, profile=profile)
         schedule = await self.store.get_proactive_schedule(scope_id)
         anchor = await self.store.get_world_anchor(scope_id)
         dialogue_state = await self.store.get_dialogue_state(scope_id)
