@@ -590,6 +590,59 @@ class BrainEngine:
             "homeostatic_drive": homeostatic_drive,
         }
 
+    async def record_external_proactive(
+        self,
+        scope_id: str,
+        *,
+        intention: str | None = None,
+        affect_scope: str | None = None,
+    ) -> dict[str, Any]:
+        """Records a proactive message the product delivered on its own decision.
+
+        Unlike ``heartbeat_tick(commit_proactive_send=True)`` it does not depend on the
+        engine's own decision: the message already went out. It starts the cooldown,
+        counts toward the daily cap, makes the next reply an outcome for the learning
+        loop and (with adaptive learning) credits the outreach pathway. Used while
+        another brain decides (shadow mode), so the engine's view stays faithful.
+        """
+        utc_now = self.clock.now_utc()
+        affect = self._affect_scope(scope_id, affect_scope)
+        schedule = await self.store.get_proactive_schedule(scope_id)
+        recent = schedule.last_proactive_at is not None and (
+            utc_now - schedule.last_proactive_at < timedelta(hours=24)
+        )
+        record = ProactiveScheduleRecord(
+            scope_id=scope_id,
+            last_user_activity=schedule.last_user_activity,
+            last_proactive_at=utc_now,
+            next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+            proactive_count_24h=(schedule.proactive_count_24h + 1) if recent else 1,
+            recent_intentions=tuple(list(schedule.recent_intentions[-9:]) + [intention or "talk"]),
+        )
+        await self.store.upsert_proactive_schedule(record)
+        if self.profile.adaptive_learning:
+            hours_since_contact = (
+                max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
+                if schedule.last_user_activity
+                else 4.0
+            )
+            fast = await self.emotions.get_emotional_state(affect)
+            vec = fast.get("state", fast)
+            await self.pulse_synapses(
+                scope_id,
+                affect_scope=affect,
+                stimuli={
+                    "sensor_silence_window": min(1.0, 0.5 + hours_since_contact / 24.0),
+                    "sensor_warmth": float(vec.get("happiness", 0.5)),
+                },
+            )
+        return {
+            "scope_id": scope_id,
+            "last_proactive_at": utc_now.isoformat(),
+            "next_opportunity_at": record.next_opportunity_at.isoformat() if record.next_opportunity_at else None,
+            "proactive_count_24h": record.proactive_count_24h,
+        }
+
     # --- Общая душа (affect_scope) -------------------------------------------------
 
     @staticmethod
