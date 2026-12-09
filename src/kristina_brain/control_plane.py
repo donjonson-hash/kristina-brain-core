@@ -334,6 +334,12 @@ class ExperienceRequest(BaseModel):
         return value
 
 
+class ProactiveClaimRequest(BaseModel):
+    """Тело POST /v1/proactive/claim/{scope_id}: слот для сообщения, которое клиент решил отправить сам."""
+
+    intention: str = Field(default="event", min_length=1, max_length=32)
+
+
 class IntentionClaimRequest(BaseModel):
     """Тело POST /v1/intentions/claim/{scope_id}."""
 
@@ -780,6 +786,14 @@ def create_control_plane_app(
             is_proactive=body.is_proactive,
             pause_hours=body.pause_hours,
         )
+
+    @app.post("/v1/proactive/claim/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def proactive_claim_endpoint(
+        scope_id: str, body: ProactiveClaimRequest = Body(default_factory=ProactiveClaimRequest)
+    ) -> dict[str, Any]:
+        """Занимает слот первого сообщения без проверки импульса (ожидание ответа, лимит, кулдаун — да)."""
+        eng: BrainEngine = state_holder["engine"]
+        return await eng.claim_proactive_slot(scope_id, intention=body.intention)
 
     @app.post("/v1/experience/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def experience_endpoint(scope_id: str, body: ExperienceRequest) -> dict[str, Any]:

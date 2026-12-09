@@ -67,6 +67,10 @@ def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) 
     return timedelta(0) <= now - last_fired < window
 
 
+# Причины не беспокоить непрошеным сообщением: тишина, а не слабый импульс (см. _silence_reason).
+SILENCE_REASONS = frozenset({"wants_space", "quiet_hours", "counterparty_quiet_hours", "user_requested_space"})
+
+
 class BrainEngine:
     """Единая точка входа в автономный «мозг» агента (без зависимости от мессенджера)."""
 
@@ -676,6 +680,16 @@ class BrainEngine:
         effective: AutonomousDecision = (
             report.shadow if profile.enable_slow_modes_in_decisions else report.baseline
         )
+        silence = self._silence_reason(
+            profile,
+            dialogue_block=dialogue_block,
+            decision_reason=effective.reason,
+            fast_state=fast_state,
+            counterparty_is_night=bool(dual_clock["counterparty_is_night"]),
+            hours_since_contact=hours_since_contact,
+            projection=projection,
+            now=utc_now,
+        )
         if dialogue_block is not None and effective.action == "message":
             effective = AutonomousDecision(
                 action="none",
@@ -741,6 +755,7 @@ class BrainEngine:
                 else "baseline_fast_only",
             },
             "world_clock": dual_clock,
+            "silence_reason": silence,
             "shadow_comparison": {
                 "decision_changed": report.decision_changed,
                 "max_abs_score_delta": report.max_abs_score_delta,
@@ -1000,6 +1015,67 @@ class BrainEngine:
             "pending_question": updated.get("pending_question"),
             "proactive_since_user": updated.get("proactive_since_user", 0),
         }
+
+    def _silence_reason(
+        self,
+        profile: PersonaProfile,
+        *,
+        dialogue_block: str | None,
+        decision_reason: str | None,
+        fast_state: Mapping[str, Any],
+        counterparty_is_night: bool,
+        hours_since_contact: float,
+        projection: Any,
+        now: datetime,
+    ) -> str:
+        """Почему сейчас нельзя беспокоить непрошеным сообщением, или '' — можно.
+
+        Тишина: собеседник просил паузу, ночь у персонажа или у собеседника, персонажу нужна
+        дистанция. Слабый импульс, кулдаун и суточный лимит тишиной не считаются: они про
+        спонтанную инициативу. Кулдаун и лимит проверяются раньше дистанции и могут её
+        скрыть, поэтому дистанция пересчитывается на чистом контексте, без них.
+        """
+        if dialogue_block == "user_requested_space":
+            return "user_requested_space"
+        if decision_reason in SILENCE_REASONS:
+            return str(decision_reason)
+        if bool(fast_state.get("is_night")):
+            return "quiet_hours"
+        if counterparty_is_night:
+            return "counterparty_quiet_hours"
+        clean: dict[str, Any] = {"hours_since_contact": hours_since_contact}
+        if profile.enable_slow_modes_in_decisions:
+            clean["organism_projection"] = projection
+        desires = self.desire_engine.calculate(fast_state, clean)
+        decision = self._decision(profile).decide(desires, {}, now=now)
+        return "wants_space" if decision.reason == "wants_space" else ""
+
+    async def claim_proactive_slot(self, scope_id: str, *, intention: str = "event") -> dict[str, Any]:
+        """Слот для сообщения, которое клиент решил отправить сам (напоминание о событии собеседника).
+
+        Импульс не проверяется, но общие правила соблюдаются: не писать, пока ждём ответа или
+        собеседник просил паузу, суточный лимит и кулдаун — те же, что у обычных первых сообщений.
+        Тишину (ночь, дистанцию) клиент проверяет по ``silence_reason`` из ``heartbeat_tick``.
+        """
+        utc_now = self.clock.now_utc()
+        profile = await self.profile_for(scope_id)
+        block = dialogue_proactive_block_reason(await self.store.get_dialogue_state(scope_id), utc_now)
+        if block is not None:
+            return {"scope_id": scope_id, "claimed": False, "reason": block}
+        schedule = await self.store.get_proactive_schedule(scope_id)
+        count = schedule.proactive_count_24h
+        if schedule.last_proactive_at and utc_now - schedule.last_proactive_at >= timedelta(hours=24):
+            count = 0
+        if count >= self._decision(profile).max_proactive_per_24h:
+            return {"scope_id": scope_id, "claimed": False, "reason": "daily_limit"}
+        claimed = await self.store.try_claim_proactive_slot(
+            scope_id,
+            claimed_at=utc_now,
+            next_opportunity_at=utc_now + timedelta(seconds=profile.proactive_cooldown_seconds),
+            cutoff_24h=utc_now - timedelta(hours=24),
+            recent_intentions=tuple(list(schedule.recent_intentions[-9:]) + [intention.strip()[:32] or "event"]),
+        )
+        return {"scope_id": scope_id, "claimed": bool(claimed), "reason": "claimed" if claimed else "cooldown"}
 
     async def apply_experience(
         self,

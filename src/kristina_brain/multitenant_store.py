@@ -993,6 +993,7 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     # Dialogue clients (ADR-0005): the agent's own turns, the character's own life, intentions.
     ("POST", "/v1/reply/", True),
     ("POST", "/v1/experience/", True),
+    ("POST", "/v1/proactive/claim/", True),
     ("GET", "/v1/intentions/", False),
     ("POST", "/v1/intentions/claim/", True),
     ("POST", "/v1/intentions/complete/", True),

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.11.1] — 2026-12-10
+- **`heartbeat` отдаёт `silence_reason`:** почему сейчас нельзя беспокоить непрошеным сообщением (`user_requested_space`, `quiet_hours`, `counterparty_quiet_hours`, `wants_space`) или `""`. Кулдаун и суточный лимит тишиной не считаются; дистанция пересчитывается без них, чтобы они её не скрывали. Раньше диалоговый клиент считал это сам внутренностями движка.
+- **`POST /v1/proactive/claim/{scope}`** (`BrainEngine.claim_proactive_slot`): слот для сообщения, которое клиент решил отправить сам (например, напоминание о событии собеседника). Импульс не проверяется; ожидание ответа, просьба о паузе, суточный лимит и кулдаун — как у обычных первых сообщений. Ответ: `claimed` и `reason` (`claimed`, `cooldown`, `daily_limit`, `awaiting_user_turn`, `user_requested_space`).
+
 ## [1.11.0] — 2026-12-10 (API облака для диалоговых клиентов, ADR-0005)
 - **`POST /v1/ingest` принимает полную оценку** от клиента со своей LLM: `topic`, `reflection`, `interest_action` (`keep` | `open` | `resolve` | `ignore`), `source_quote`. Только вместе с `reaction`, иначе 422. `interest_action="open"` с `intensity` ≥ 0.6 планирует намерение по `topic`, как во встроенном движке.
 - **`POST /v1/reply/{scope}`** — ход агента (ответ или проактивное сообщение): `reply_id`, `reply_text`, `is_proactive`, `pause_hours`. Повтор уже заданного вопроса не принимается: `accepted: false, reason: repeated_question`.
