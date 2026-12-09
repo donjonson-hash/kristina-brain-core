@@ -957,6 +957,9 @@ class BrainEngine:
             "synapses_adjusted": report["synapses_adjusted"],
             "synapse_deltas": report["synapse_deltas"],
             "modes_drifted": report["modes_drifted"],
+            # Full consolidation report (dream seed, baseline drift, homeostasis): clients that
+            # tell the night's dream use it instead of running a second sleep of their own.
+            "report": report,
         }
 
     async def get_learning_status(self, scope_id: str) -> dict[str, Any]:
