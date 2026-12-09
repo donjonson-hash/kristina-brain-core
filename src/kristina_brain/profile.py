@@ -50,6 +50,10 @@ class ModeSpec:
             raise ValueError(f"half_life_hours must be > 0, got {self.half_life_hours}")
 
 
+# Языки строк состояния для LLM.
+LANGUAGES: tuple[str, ...] = ("en", "ru")
+
+
 @dataclass(frozen=True)
 class PersonaProfile:
     """Переносимая конфигурация агента для мультитенантного рантайма."""
@@ -93,6 +97,9 @@ class PersonaProfile:
     # минутах: между сообщениями час идёт сам; 0 — час стоит до следующего game_hour.
     clock: str = "wall"
     game_day_minutes: float = 0.0
+    # Язык строк состояния для LLM (for_llm, mood_description, контекст мира собеседника):
+    # "en" по умолчанию; "ru" — для русскоязычных продуктов (Кристина).
+    language: str = "en"
 
     def __post_init__(self) -> None:
         ZoneInfo(self.timezone)
@@ -121,6 +128,8 @@ class PersonaProfile:
             raise ValueError(f"clock must be 'wall' or 'game', got {self.clock!r}")
         if not (0.0 <= self.game_day_minutes <= 10080.0):
             raise ValueError("game_day_minutes must be within [0, 10080]")
+        if self.language not in LANGUAGES:
+            raise ValueError(f"language must be one of {LANGUAGES}, got {self.language!r}")
 
     def is_night_at(self, local_hour: int) -> bool:
         start_h, end_h = self.night_hours
@@ -184,6 +193,7 @@ class PersonaProfile:
             custom_modes=modes,
             clock=str(data.get("clock", "wall")),
             game_day_minutes=float(data.get("game_day_minutes", 0.0)),
+            language=str(data.get("language", "en")),
         )
 
 
