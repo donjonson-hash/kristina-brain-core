@@ -21,6 +21,7 @@ ALLOWED_INTENTION_STATUSES = frozenset(
     {"planning", "planned", "running", "completed", "declined", "failed", "cancelled"}
 )
 ACTIVE_INTENTION_STATUSES = frozenset({"planning", "planned", "running"})
+TERMINAL_INTENTION_STATUSES = frozenset({"completed", "failed", "declined", "cancelled"})
 
 
 @dataclass(frozen=True)
@@ -100,8 +101,11 @@ class DurableIntentionEngine:
         result: dict[str, Any],
         status: str = "completed",
         reason: str | None = None,
+        scope_id: str | None = None,
+        only_active: bool = False,
     ) -> bool:
-        if status not in ("completed", "failed", "declined", "cancelled"):
+        """Закрывает намерение. С ``scope_id`` — только своё; с ``only_active`` — только активное."""
+        if status not in TERMINAL_INTENTION_STATUSES:
             raise ValueError(f"Invalid terminal status: {status}")
         now = self.clock.now_utc()
         return await self.store.finish_intention(
@@ -110,6 +114,8 @@ class DurableIntentionEngine:
             result=result,
             reason=reason,
             updated_at_iso=now.isoformat(),
+            scope_id=scope_id,
+            only_active=only_active,
         )
 
     async def list_for_scope(self, scope_id: str, *, limit: int = 10) -> list[DurableIntention]:

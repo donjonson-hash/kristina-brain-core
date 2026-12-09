@@ -136,6 +136,8 @@ class StateStore(Protocol):
         result: Mapping[str, Any] | None,
         reason: str | None,
         updated_at_iso: str,
+        scope_id: str | None = None,
+        only_active: bool = False,
     ) -> bool: ...
     async def list_intentions(self, scope_id: str, *, limit: int = 10) -> list[DurableIntention]: ...
 
@@ -1191,20 +1193,27 @@ class AsyncSQLiteStateStore:
         result: Mapping[str, Any] | None,
         reason: str | None,
         updated_at_iso: str,
+        scope_id: str | None = None,
+        only_active: bool = False,
     ) -> bool:
         res_str = json.dumps(dict(result), ensure_ascii=False) if result is not None else None
 
         def _op(conn: sqlite3.Connection) -> bool:
             conn.execute("BEGIN IMMEDIATE;")
             try:
-                cur = conn.execute(
-                    """
-                    UPDATE brain_durable_intentions
-                    SET status = ?, result_json = ?, reason = ?, updated_at = ?
-                    WHERE intention_id = ?
-                    """,
-                    (status, res_str, reason, updated_at_iso, intention_id),
+                sql = (
+                    "UPDATE brain_durable_intentions "
+                    "SET status = ?, result_json = ?, reason = ?, updated_at = ? "
+                    "WHERE intention_id = ?"
                 )
+                params: list[Any] = [status, res_str, reason, updated_at_iso, intention_id]
+                # API callers may only finish an active intention of their own scope.
+                if scope_id is not None:
+                    sql += " AND scope_id = ?"
+                    params.append(scope_id)
+                if only_active:
+                    sql += " AND status IN ('planning', 'planned', 'running')"
+                cur = conn.execute(sql, params)
                 conn.execute("COMMIT;")
                 return cur.rowcount == 1
             except Exception:

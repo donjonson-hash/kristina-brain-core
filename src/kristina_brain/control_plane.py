@@ -26,13 +26,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ._version import __version__
-from .appraisal import Appraisal
+from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
 from .engine import BrainEngine
+from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
@@ -277,6 +278,26 @@ class IngestRequest(BaseModel):
     character_id: str | None = Field(default=None, max_length=160)
     # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
+    # Полная оценка от клиента со своей LLM (диалоговые продукты). Только вместе с reaction:
+    # interest_action="open" с intensity >= 0.6 планирует намерение по topic.
+    source_quote: str | None = Field(default=None, max_length=300)
+    topic: str | None = Field(default=None, max_length=120)
+    reflection: str | None = Field(default=None, max_length=300)
+    interest_action: str | None = None
+
+    @field_validator("interest_action")
+    @classmethod
+    def _known_interest_action(cls, value: str | None) -> str | None:
+        if value is not None and value not in ALLOWED_INTEREST_ACTIONS:
+            raise ValueError(f"interest_action must be one of {sorted(ALLOWED_INTEREST_ACTIONS)}, got {value!r}")
+        return value
+
+    @model_validator(mode="after")
+    def _appraisal_needs_reaction(self) -> IngestRequest:
+        extra = (self.source_quote, self.topic, self.reflection, self.interest_action)
+        if self.reaction is None and any(v is not None for v in extra):
+            raise ValueError("source_quote, topic, reflection and interest_action require reaction")
+        return self
 
     @field_validator("reaction")
     @classmethod
@@ -285,6 +306,60 @@ class IngestRequest(BaseModel):
         # что NPC разозлился, а настроение не менялось.
         if value is not None and value not in REACTION_DELTAS:
             raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
+        return value
+
+
+class ReplyRequest(BaseModel):
+    """Тело POST /v1/reply/{scope_id}: ход агента в диалоге (ответ или проактивное сообщение)."""
+
+    reply_id: str = Field(min_length=1, max_length=200)
+    reply_text: str = Field(min_length=1, max_length=8000)
+    is_proactive: bool = False
+    pause_hours: float | None = Field(default=None, gt=0.0, le=168.0)
+
+
+class ExperienceRequest(BaseModel):
+    """Тело POST /v1/experience/{scope_id}: событие собственной жизни персонажа."""
+
+    reaction: str
+    intensity: float = Field(default=0.5, ge=0.0, le=1.0)
+    reflection: str | None = Field(default=None, max_length=300)
+    mode_deltas: dict[str, float] = Field(default_factory=dict, max_length=12)
+
+    @field_validator("reaction")
+    @classmethod
+    def _known_reaction(cls, value: str) -> str:
+        if value not in REACTION_DELTAS:
+            raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
+        return value
+
+
+class IntentionClaimRequest(BaseModel):
+    """Тело POST /v1/intentions/claim/{scope_id}."""
+
+    run_ttl_minutes: int = Field(default=15, ge=1, le=120)
+
+
+class IntentionCompleteRequest(BaseModel):
+    """Тело POST /v1/intentions/complete/{scope_id}."""
+
+    intention_id: str = Field(min_length=1, max_length=64)
+    status: str = "completed"
+    result: dict[str, Any] = Field(default_factory=dict)
+    reason: str | None = Field(default=None, max_length=200)
+
+    @field_validator("status")
+    @classmethod
+    def _terminal(cls, value: str) -> str:
+        if value not in TERMINAL_INTENTION_STATUSES:
+            raise ValueError(f"status must be one of {sorted(TERMINAL_INTENTION_STATUSES)}, got {value!r}")
+        return value
+
+    @field_validator("result")
+    @classmethod
+    def _small(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if len(json.dumps(value, ensure_ascii=False)) > 4000:
+            raise ValueError("result must serialize to at most 4000 characters")
         return value
 
 
@@ -353,7 +428,7 @@ def create_control_plane_app(
 ) -> Any:
     """Создаёт экземпляр FastAPI приложения Cloud Control Plane."""
     try:
-        from fastapi import Body, Depends, FastAPI, Header, HTTPException
+        from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
         from fastapi.responses import HTMLResponse, RedirectResponse, Response
     except ImportError as exc:
         raise RuntimeError("FastAPI is required for Control Plane: pip install 'kristina-brain-core[cloud]'") from exc
@@ -547,10 +622,10 @@ def create_control_plane_app(
             Appraisal(
                 reaction=body.reaction,
                 intensity=body.intensity,
-                source_quote=user_input[:100],
-                interest_action="keep",
-                topic="api_event",
-                reflection="",
+                source_quote=(body.source_quote or "").strip() or user_input[:100],
+                interest_action=body.interest_action or "keep",
+                topic=(body.topic or "").strip() or "api_event",
+                reflection=(body.reflection or "").strip(),
                 detected_location=body.detected_location,
                 detected_timezone=body.detected_timezone,
                 environment_cue=body.environment_cue,
@@ -679,6 +754,76 @@ def create_control_plane_app(
     async def delete_character(character_id: str) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
         return {"deleted": await eng.delete_character(character_id)}
+
+    def _intention_dict(i: Any) -> dict[str, Any]:
+        return {
+            "intention_id": i.intention_id,
+            "kind": i.kind,
+            "topic": i.topic,
+            "status": i.status,
+            "created_at": i.created_at.isoformat(),
+            "due_at": i.due_at.isoformat(),
+            "updated_at": i.updated_at.isoformat(),
+            "plan": i.plan,
+            "result": i.result,
+            "reason": i.reason,
+        }
+
+    @app.post("/v1/reply/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def reply_endpoint(scope_id: str, body: ReplyRequest) -> dict[str, Any]:
+        """Фиксирует ход агента; повтор уже заданного вопроса не принимается (accepted=False)."""
+        eng: BrainEngine = state_holder["engine"]
+        return await eng.record_assistant_reply(
+            scope_id=scope_id,
+            reply_id=body.reply_id.strip(),
+            reply_text=body.reply_text,
+            is_proactive=body.is_proactive,
+            pause_hours=body.pause_hours,
+        )
+
+    @app.post("/v1/experience/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def experience_endpoint(scope_id: str, body: ExperienceRequest) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.apply_experience(
+                scope_id=scope_id,
+                reaction=body.reaction,
+                intensity=body.intensity,
+                reflection=body.reflection,
+                mode_deltas=body.mode_deltas,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/v1/intentions/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def intentions_list_endpoint(scope_id: str, limit: int = Query(default=10, ge=1, le=50)) -> dict[str, Any]:
+        eng: BrainEngine = state_holder["engine"]
+        items = await eng.intentions.list_for_scope(scope_id, limit=limit)
+        return {"scope_id": scope_id, "intentions": [_intention_dict(i) for i in items]}
+
+    @app.post("/v1/intentions/claim/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def intentions_claim_endpoint(
+        scope_id: str, body: IntentionClaimRequest = Body(default_factory=IntentionClaimRequest)
+    ) -> dict[str, Any]:
+        """Берёт ближайшее запланированное намерение в работу; нет такого — intention=null."""
+        eng: BrainEngine = state_holder["engine"]
+        claimed = await eng.intentions.claim_next_planned(scope_id, run_ttl_minutes=body.run_ttl_minutes)
+        return {"scope_id": scope_id, "intention": _intention_dict(claimed) if claimed else None}
+
+    @app.post("/v1/intentions/complete/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def intentions_complete_endpoint(scope_id: str, body: IntentionCompleteRequest) -> dict[str, Any]:
+        """Закрывает активное намерение этого scope; чужое, неизвестное или уже закрытое — 404."""
+        eng: BrainEngine = state_holder["engine"]
+        done = await eng.complete_intention(
+            scope_id=scope_id,
+            intention_id=body.intention_id.strip(),
+            result=body.result,
+            status=body.status,
+            reason=body.reason,
+        )
+        if not done:
+            raise HTTPException(status_code=404, detail="No active intention with this id in this scope")
+        return {"scope_id": scope_id, "intention_id": body.intention_id.strip(), "status": body.status}
 
     @app.post("/v1/sleep/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def sleep_endpoint(

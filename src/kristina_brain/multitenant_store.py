@@ -990,6 +990,12 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("PUT", "/v1/characters/", True),
     ("DELETE", "/v1/characters/", True),
     ("GET", "/v1/neuro/", False),
+    # Dialogue clients (ADR-0005): the agent's own turns, the character's own life, intentions.
+    ("POST", "/v1/reply/", True),
+    ("POST", "/v1/experience/", True),
+    ("GET", "/v1/intentions/", False),
+    ("POST", "/v1/intentions/claim/", True),
+    ("POST", "/v1/intentions/complete/", True),
 )
 
 _JSON_BODY_SCOPE_ROUTES: dict[tuple[str, str], bool] = {
