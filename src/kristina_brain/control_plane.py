@@ -677,6 +677,7 @@ def create_control_plane_app(
             "intentions": [
                 {"intention_id": i.intention_id, "kind": i.kind, "topic": i.topic, "status": i.status} for i in intents
             ],
+            **await eng.fatigue_state(scope_id),
         }
 
     @app.post("/v1/heartbeat/{scope_id:path}", dependencies=[Depends(verify_api_key)])

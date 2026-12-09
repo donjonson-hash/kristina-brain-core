@@ -786,9 +786,12 @@ class ScopeHomeostasisState:
     trivia_seq: int = 0
     last_gate_code: str = "NOMINAL"
     last_commit_sha256: str = ""
+    # Когда последний раз начислялось восстановление (unix-время); None — ещё не начислялось.
+    recovered_at: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "recovered_at": self.recovered_at,
             "energy": self.energy.to_dict(),
             "energy_budget": self.energy_budget.to_dict(),
             "priors": self.priors.to_dict(),
@@ -837,17 +840,49 @@ class ScopeHomeostasisState:
             trivia_seq=int(raw.get("trivia_seq", 0)),
             last_gate_code=str(raw.get("last_gate_code", "NOMINAL")),
             last_commit_sha256=str(raw.get("last_commit_sha256", "")),
+            recovered_at=(float(raw["recovered_at"]) if isinstance(raw.get("recovered_at"), (int, float)) else None),
         )
+
+
+# ADR-0006: восстановление когнитивного ресурса по прошедшему времени.
+DAY_RECOVERY_PER_HOUR = 0.06
+DAY_RECOVERY_CAP = 0.65
+MAX_RECOVERY_HOURS = 12.0
 
 
 class PersistentHomeostasisManager:
     """Потокобезопасный менеджер гомеостаза с персистентностью в SQLite / Postgres."""
 
-    def __init__(self, store: Any = None) -> None:
+    def __init__(self, store: Any = None, *, clock: Any = None) -> None:
         self._store = store
+        self._clock = clock
         self._locks: dict[str, asyncio.Lock] = {}
         self._fallback_mem: dict[str, dict[str, Any]] = {}
         self._active_sleep_scopes: set[str] = set()
+
+    def _now_ts(self) -> float:
+        return float(self._clock.now_utc().timestamp()) if self._clock is not None else time.time()
+
+    def _recover(self, st: ScopeHomeostasisState, nt: NeurotransmitterPool, *, is_quiet: bool) -> None:
+        """Начисляет восстановление за время с прошлого начисления (ADR-0006).
+
+        В тихие часы — ночная ставка (+0.12/ч до 0.78), иначе дневная (+0.06/ч до 0.65).
+        Реплика ночью идёт по дневной ставке: пока персонаж разговаривает, он не отдыхает.
+        Первое начисление только ставит отметку; за раз учитывается не больше 12 часов.
+        """
+        now = self._now_ts()
+        last = st.recovered_at
+        st.recovered_at = now
+        if last is None:
+            return
+        dt_hours = min(MAX_RECOVERY_HOURS, max(0.0, (now - last) / 3600.0))
+        if dt_hours <= 0.0:
+            return
+        if is_quiet:
+            st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=dt_hours)
+        elif st.energy.v_cognitive < DAY_RECOVERY_CAP:
+            st.energy.v_cognitive = min(DAY_RECOVERY_CAP, st.energy.v_cognitive + DAY_RECOVERY_PER_HOUR * dt_hours)
+        st.energy.current_regime(nt)  # снимает торпор, если ресурс вернулся
 
     def _lock_for(self, scope_id: str) -> asyncio.Lock:
         lk = self._locks.get(scope_id)
@@ -892,6 +927,7 @@ class PersistentHomeostasisManager:
             nt = st.nt_override or NeurotransmitterPool.from_mapping(
                 chem_dict or {}
             )
+            self._recover(st, nt, is_quiet=False)
             regime = st.energy.current_regime(nt)
             allow_llm = regime in {
                 CognitiveRegime.FULL_AGENCY,
@@ -899,7 +935,7 @@ class PersistentHomeostasisManager:
             }
             if not allow_llm:
                 st.last_gate_code = f"DEFERRED_{regime.value.upper()}"
-                await self.save_state(scope_id, st)
+            await self.save_state(scope_id, st)
             return allow_llm, regime
 
     async def decision_signals(
@@ -954,6 +990,12 @@ class PersistentHomeostasisManager:
                 ok_c, reg = st.energy.gate_and_consume(
                     OpKind.COGNITIVE_SYNTH, 0.035, nt, entropy
                 )
+                if not ok_c:
+                    # ADR-0006: реплика оценивается и в усталости, и её цена списывается
+                    # всегда, иначе разговор с уставшей больше не утомлял бы её.
+                    st.energy.v_cognitive = max(
+                        0.0, st.energy.v_cognitive - 0.035 * (1.0 + 0.5 * max(0.0, min(1.0, entropy)))
+                    )
                 st.energy.gate_and_consume(
                     OpKind.PLASTICITY_HEBB, 0.015, nt, entropy
                 )
@@ -994,11 +1036,10 @@ class PersistentHomeostasisManager:
         async with self._lock_for(scope_id):
             st = await self.load_state(scope_id)
             nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
-            if is_quiet:
-                st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=0.25)
-                if st.nt_override is not None:
-                    st.nt_override = nt
-                await self.save_state(scope_id, st)
+            self._recover(st, nt, is_quiet=is_quiet)
+            if is_quiet and st.nt_override is not None:
+                st.nt_override = nt
+            await self.save_state(scope_id, st)
             regime = st.energy.current_regime(nt)
             degraded = regime in {
                 CognitiveRegime.BIOROBOT_REFLEX,
@@ -1068,7 +1109,7 @@ class PersistentHomeostasisManager:
             st = await self.load_state(scope_id)
             nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
             if is_quiet and st.nt_override is None:
-                st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=0.05)
+                self._recover(st, nt, is_quiet=True)
                 await self.save_state(scope_id, st)
             degraded = st.energy.current_regime(nt) in {
                 CognitiveRegime.BIOROBOT_REFLEX,

@@ -67,6 +67,40 @@ def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) 
     return timedelta(0) <= now - last_fired < window
 
 
+# ADR-0006: усталость (режим гомеостаза) для клиента — уровень и строка для промпта.
+FATIGUE_LEVELS = {
+    "full_agency": "rested",
+    "economy_focus": "steady",
+    "biorobot_reflex": "tired",
+    "torpor": "exhausted",
+}
+_FATIGUE_TEXT = {
+    "en": {
+        "rested": "Energy: rested.",
+        "steady": "Energy: steady.",
+        "tired": "Energy: tired — keep replies shorter and quieter, no extra initiative.",
+        "exhausted": "Energy: worn out — short, gentle replies, no new topics.",
+    },
+    "ru": {
+        "rested": "Энергия: отдохнувшая.",
+        "steady": "Энергия: ровная.",
+        "tired": "Энергия: устала — отвечай короче и тише, без лишней инициативы.",
+        "exhausted": "Энергия: вымотана — коротко, мягко, без новых тем.",
+    },
+}
+
+
+def fatigue_from_telemetry(telemetry: Mapping[str, Any] | None, language: str = "en") -> dict[str, Any] | None:
+    """Усталость из телеметрии гомеостаза: {"level", "for_llm", "v_cognitive"} или None."""
+    if not isinstance(telemetry, Mapping):
+        return None
+    level = FATIGUE_LEVELS.get(str(telemetry.get("regime") or ""), "steady")
+    rails = telemetry.get("rails")
+    v_cognitive = rails.get("v_cognitive") if isinstance(rails, Mapping) else None
+    texts = _FATIGUE_TEXT.get(language, _FATIGUE_TEXT["en"])
+    return {"level": level, "for_llm": texts[level], "v_cognitive": v_cognitive}
+
+
 # Причины не беспокоить непрошеным сообщением: тишина, а не слабый импульс (см. _silence_reason).
 SILENCE_REASONS = frozenset({"wants_space", "quiet_hours", "counterparty_quiet_hours", "user_requested_space"})
 
@@ -109,7 +143,7 @@ class BrainEngine:
         self.synapses = SynapticGraphEngine(store, clock=self.clock)
         self.sleep_worker = SleepConsolidationWorker(store, self.synapses, self.modes, clock=self.clock)
         self.shadow_telemetry = AsyncShadowTelemetryStore(store)
-        self.homeostasis = PersistentHomeostasisManager(store)
+        self.homeostasis = PersistentHomeostasisManager(store, clock=self.clock)
         self.sleep_worker.homeostasis = self.homeostasis
         self._warned_legacy_appraiser = False
         self._profile_cache: dict[tuple[str, str], PersonaProfile] = {}
@@ -342,18 +376,21 @@ class BrainEngine:
                 "scheduled_intention_id": None,
                 "dominant_modes": [],
                 "homeostasis": None,
+                "fatigue": None,
             }
 
         # B.5.2: бронь события откатывается при любом сбое ниже — иначе
         # легитимный ретрай (например, повтор вебхука) получал бы
         # duplicate=True и терял сообщение (ревью PR #10).
         try:
-            _hm_allow_llm, _ = await self.homeostasis.prepare_ingest_gate(scope_id)
-            _hm_used_llm = False
+            # ADR-0006: усталость не глушит восприятие. Реплика оценивается в любом режиме
+            # (гейт только обновляет восстановление и телеметрию), а каждая оценённая реплика —
+            # своим аппрайзером или оценкой клиента — тратит когнитивный ресурс.
+            await self.homeostasis.prepare_ingest_gate(scope_id)
             appraisal = explicit_appraisal
-            if appraisal is None and self.appraiser is not None and _hm_allow_llm:
+            if appraisal is None and self.appraiser is not None:
                 appraisal = await self._assess(user_input, history, profile)
-                _hm_used_llm = True
+            _hm_used_llm = appraisal is not None
 
             reaction = appraisal.reaction if appraisal else "neutral"
             intensity = appraisal.intensity if appraisal else 0.35
@@ -534,6 +571,7 @@ class BrainEngine:
                     for m in dominant_modes
                 ],
                 "homeostasis": _hm_telemetry,
+                "fatigue": fatigue_from_telemetry(_hm_telemetry, profile.language),
                 "learning_outcome": learning_outcome,
             }
         except BaseException:
@@ -739,6 +777,9 @@ class BrainEngine:
             chem_dict={},
             is_quiet=bool(fast_state.get('is_night', False)),
         )
+        fatigue = fatigue_from_telemetry(_hb_hm, profile.language)
+        if fatigue is not None and fatigue["level"] in ("tired", "exhausted"):
+            for_llm = f"{for_llm} {fatigue['for_llm']}"
         if profile.adaptive_learning and bool(fast_state.get("is_night", False)):
             learning["auto_sleep"] = await self._maybe_auto_sleep(
                 scope_id, utc_now, affect_scope=affect, profile=profile
@@ -766,6 +807,7 @@ class BrainEngine:
             "fast_state_for_llm": for_llm,
             "mood": self._pacing(profile).calculate(fast_state).mood,
             "homeostasis": _hb_hm,
+            "fatigue": fatigue,
             "learning": learning,
             "neural_gates": neural_gates,
             "homeostatic_drive": homeostatic_drive,
@@ -1052,6 +1094,12 @@ class BrainEngine:
         desires = self.desire_engine.calculate(fast_state, clean)
         decision = self._decision(profile).decide(desires, {}, now=now)
         return "wants_space" if decision.reason == "wants_space" else ""
+
+    async def fatigue_state(self, scope_id: str) -> dict[str, Any]:
+        """Гомеостаз scope и усталость для клиента; только чтение (без начисления восстановления)."""
+        profile = await self.profile_for(scope_id)
+        telemetry = await self.homeostasis.get_telemetry(scope_id, chem_dict={})
+        return {"homeostasis": telemetry, "fatigue": fatigue_from_telemetry(telemetry, profile.language)}
 
     async def claim_proactive_slot(self, scope_id: str, *, intention: str = "event") -> dict[str, Any]:
         """Слот для сообщения, которое клиент решил отправить сам (напоминание о событии собеседника).

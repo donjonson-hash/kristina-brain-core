@@ -88,7 +88,7 @@ async def test_sqlite_cold_restart_preserves_rails_habits_and_dedup(
 
 
 @pytest.mark.asyncio
-async def test_burnout_biorobot_gates_llm_in_brain_engine_and_recovers_on_sleep(
+async def test_burnout_makes_her_tired_but_she_still_hears_and_recovers_on_sleep(
     tmp_path: Path,
 ) -> None:
     db_file = tmp_path / "engine_llm_gate.db"
@@ -112,20 +112,24 @@ async def test_burnout_biorobot_gates_llm_in_brain_engine_and_recovers_on_sleep(
     st.energy.v_plasticity = 0.25
     await eng.homeostasis.save_state("tenant:alpha", st)
 
-    # При выгорании BrainEngine аппаратно блокирует вызов LLM (0 новых вызовов!)
+    # ADR-0006: выгорание не глушит восприятие — реплика всё равно оценивается (и тратит
+    # ресурс), а усталость приходит клиенту как уровень и строка для промпта.
     res_burned = await eng.ingest_message(
         scope_id="tenant:alpha",
         event_id="evt_2",
         user_input="Сложный нестандартный запрос на банкет",
     )
-    assert spy_llm.calls == calls_after_fresh
-    assert res_burned["appraisal"] is None
+    assert spy_llm.calls == calls_after_fresh + 1
+    assert res_burned["appraisal"] is not None
     assert res_burned["homeostasis"]["regime"] == "biorobot_reflex"
-    assert res_burned["homeostasis"]["llm_deferred_low_voltage"] is True
+    assert res_burned["homeostasis"]["rails"]["v_cognitive"] < 0.22  # оценка потратила ресурс
     assert res_burned["homeostasis"]["rails"]["v_vital"] == 1.0
+    assert res_burned["fatigue"]["level"] == "tired"
 
     hb = await eng.heartbeat_tick(scope_id="tenant:alpha")
     assert hb["homeostasis"]["llm_deferred_low_voltage"] is True
+    assert hb["fatigue"]["level"] == "tired"
+    assert hb["fast_state_for_llm"].endswith(hb["fatigue"]["for_llm"])
 
     # Сон NREM->REM восстанавливает напряжение и возвращает доступ к LLM
     await eng.run_sleep_consolidation("tenant:alpha", reward_signal=0.80)
@@ -136,6 +140,7 @@ async def test_burnout_biorobot_gates_llm_in_brain_engine_and_recovers_on_sleep(
     )
     assert res_recovered["homeostasis"]["rails"]["v_cognitive"] >= 0.70
     assert res_recovered["homeostasis"]["llm_deferred_low_voltage"] is False
+    assert res_recovered["fatigue"]["level"] in {"rested", "steady"}
     assert spy_llm.calls > calls_after_fresh
 
     await eng.shutdown()
