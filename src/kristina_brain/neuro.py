@@ -361,6 +361,11 @@ class SynapticGraphEngine:
             )
         return neurons, synapses
 
+    async def gate_last_fired(self, scope_id: str = "default") -> dict[str, datetime | None]:
+        """Когда последний раз срабатывал каждый моторный гейт скоупа; только чтение."""
+        neurons, _, _ = await self._load_circuit(scope_id)
+        return {nid: n.last_fired_at for nid, n in neurons.items() if n.kind == "motor_gate"}
+
     async def synapse_weights(self, scope_id: str = "default") -> dict[str, float]:
         """Текущие (возможно, выученные) веса синапсов скоупа; только чтение."""
         _, synapses, _ = await self._load_circuit(scope_id)

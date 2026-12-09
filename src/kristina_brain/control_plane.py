@@ -252,6 +252,10 @@ class ProfilePatchRequest(BaseModel):
     learning_reply_window_hours: float | None = Field(default=None, ge=0.5, le=168.0)
     learning_auto_sleep_interval_hours: float | None = Field(default=None, ge=1.0, le=168.0)
     learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
+    neural_gates_in_decisions: bool | None = None
+    urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
+    creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
+    creative_gate_share_boost: float | None = Field(default=None, ge=0.0, le=0.5)
 
 
 class IngestRequest(BaseModel):
@@ -422,6 +426,10 @@ def create_control_plane_app(
             "learning_reply_window_hours": p.learning_reply_window_hours,
             "learning_auto_sleep_interval_hours": p.learning_auto_sleep_interval_hours,
             "learning_max_outreach_shift": p.learning_max_outreach_shift,
+            "neural_gates_in_decisions": p.neural_gates_in_decisions,
+            "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
+            "creative_gate_window_hours": p.creative_gate_window_hours,
+            "creative_gate_share_boost": p.creative_gate_share_boost,
             "traits": p.traits.to_dict(),
         }
 
@@ -473,6 +481,15 @@ def create_control_plane_app(
                     if patch.learning_max_outreach_shift is not None
                     else p.learning_max_outreach_shift
                 ),
+                **{
+                    name: (getattr(patch, name) if getattr(patch, name) is not None else getattr(p, name))
+                    for name in (
+                        "neural_gates_in_decisions",
+                        "urgent_gate_hold_hours",
+                        "creative_gate_window_hours",
+                        "creative_gate_share_boost",
+                    )
+                },
                 appraisal_system_prompt=p.appraisal_system_prompt,
                 persona_system_prompt=p.persona_system_prompt,
                 custom_modes=p.custom_modes,

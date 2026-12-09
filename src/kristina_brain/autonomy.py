@@ -71,6 +71,9 @@ class DesireEngine:
             ask += proj.ask_bias
             be_alone += proj.be_alone_bias
 
+        # Сработавший гейт творческого воображения (нервная сеть) — тяга поделиться.
+        share += float(ctx.get("creative_gate_share_boost", 0.0))
+
         # Выученная синаптическая тяга к проактивности (learning.py); 1.0 — без изменений.
         outreach_mult = float(ctx.get("learned_outreach_multiplier", 1.0))
         if outreach_mult != 1.0:
@@ -123,13 +126,18 @@ class DecisionEngine:
             if current_now - last_proactive.astimezone(UTC) < self.cooldown:
                 return AutonomousDecision(action="none", intention=None, score=0.0, reason="cooldown")
 
-        # 3. DualClockGate: сначала проверяем ночь агента, затем ночь в часовом поясе собеседника
+        # 3. Кризисный гейт нервной сети: после срабатывания gate_urgent_escalation
+        #    агент не пишет первым, пока не истечёт окно удержания.
+        if bool(ctx.get("urgent_gate_active", False)):
+            return AutonomousDecision(action="none", intention=None, score=0.0, reason="urgent_escalation_hold")
+
+        # 4. DualClockGate: сначала проверяем ночь агента, затем ночь в часовом поясе собеседника
         if bool(ctx.get("is_night", False)):
             return AutonomousDecision(action="none", intention=None, score=0.0, reason="quiet_hours")
         if bool(ctx.get("counterparty_is_night", False)):
             return AutonomousDecision(action="none", intention=None, score=0.0, reason="counterparty_quiet_hours")
 
-        # 4. Потребность в дистанции / покое
+        # 5. Потребность в дистанции / покое
         be_alone = float(desires.get("be_alone", 0.0))
         outreach_candidates = {k: float(desires.get(k, 0.0)) for k in ("talk", "share", "ask")}
         best_intention, best_score = max(outreach_candidates.items(), key=lambda kv: kv[1])

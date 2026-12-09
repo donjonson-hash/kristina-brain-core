@@ -16,6 +16,7 @@ class ResponsePacing:
     delay_seconds: float
     verbosity_hint: str  # "concise" | "balanced" | "expansive"
     sensory_curiosity_high: bool
+    mood: str = "calm"  # "calm" | "curious" | "tired": метка для голоса персоны в продукте
 
 
 class ResponsePacingEngine:
@@ -62,8 +63,16 @@ class ResponsePacingEngine:
         else:
             verbosity = "balanced"
 
+        if is_night or energy < 0.4:
+            mood = "tired"
+        elif curiosity > 0.7 and energy > 0.6:
+            mood = "curious"
+        else:
+            mood = "calm"
+
         return ResponsePacing(
             delay_seconds=delay,
             verbosity_hint=verbosity,
             sensory_curiosity_high=(curiosity >= 0.64 and irritation < 0.45),
+            mood=mood,
         )

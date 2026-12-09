@@ -72,6 +72,12 @@ class PersonaProfile:
     learning_reply_window_hours: float = 12.0
     learning_auto_sleep_interval_hours: float = 20.0
     learning_max_outreach_shift: float = 0.15
+    # Моторные гейты нервной сети в решении (v1.9.0): срабатывание gate_urgent_escalation
+    # держит проактивность, gate_creative_imagination поднимает желание поделиться.
+    neural_gates_in_decisions: bool = False
+    urgent_gate_hold_hours: float = 6.0
+    creative_gate_window_hours: float = 12.0
+    creative_gate_share_boost: float = 0.12
     appraisal_system_prompt: str = (
         "You are an objective cognitive appraisal classifier for an autonomous agent. "
         "Evaluate the incoming user message and return strict JSON."
@@ -94,6 +100,12 @@ class PersonaProfile:
             raise ValueError("learning_auto_sleep_interval_hours must be within [1, 168]")
         if not (0.0 <= self.learning_max_outreach_shift <= 0.5):
             raise ValueError("learning_max_outreach_shift must be within [0, 0.5]")
+        if not (0.0 <= self.urgent_gate_hold_hours <= 72.0):
+            raise ValueError("urgent_gate_hold_hours must be within [0, 72]")
+        if not (0.25 <= self.creative_gate_window_hours <= 72.0):
+            raise ValueError("creative_gate_window_hours must be within [0.25, 72]")
+        if not (0.0 <= self.creative_gate_share_boost <= 0.5):
+            raise ValueError("creative_gate_share_boost must be within [0, 0.5]")
 
     def is_night_at(self, local_hour: int) -> bool:
         start_h, end_h = self.night_hours
@@ -141,6 +153,10 @@ class PersonaProfile:
             learning_reply_window_hours=float(data.get("learning_reply_window_hours", 12.0)),
             learning_auto_sleep_interval_hours=float(data.get("learning_auto_sleep_interval_hours", 20.0)),
             learning_max_outreach_shift=float(data.get("learning_max_outreach_shift", 0.15)),
+            neural_gates_in_decisions=bool(data.get("neural_gates_in_decisions", False)),
+            urgent_gate_hold_hours=float(data.get("urgent_gate_hold_hours", 6.0)),
+            creative_gate_window_hours=float(data.get("creative_gate_window_hours", 12.0)),
+            creative_gate_share_boost=float(data.get("creative_gate_share_boost", 0.12)),
             appraisal_system_prompt=str(
                 data.get(
                     "appraisal_system_prompt",
