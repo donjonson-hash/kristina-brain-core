@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
@@ -105,6 +106,7 @@ class BrainEngine:
         self.shadow_telemetry = AsyncShadowTelemetryStore(store)
         self.homeostasis = PersistentHomeostasisManager(store)
         self.sleep_worker.homeostasis = self.homeostasis
+        self._warned_legacy_appraiser = False
         self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
     def apply_profile(self, profile: PersonaProfile) -> None:
@@ -120,6 +122,53 @@ class BrainEngine:
             seconds=profile.proactive_cooldown_seconds
         )
 
+    async def profile_for(self, scope_id: str, *, affect_scope: str | None = None) -> PersonaProfile:
+        """Характер, с которым ядро обрабатывает ``scope_id`` (ADR-0003).
+
+        Сейчас это профиль движка; реестр персонажей (лист → душа → тенант → движок)
+        подключается здесь, не трогая остальной код.
+        """
+        return self.profile
+
+    def _decision(self, profile: PersonaProfile) -> DecisionEngine:
+        if profile is self.profile:
+            return self.decision_engine
+        return DecisionEngine(
+            threshold=profile.proactive_threshold,
+            cooldown=timedelta(seconds=profile.proactive_cooldown_seconds),
+        )
+
+    def _pacing(self, profile: PersonaProfile) -> ResponsePacingEngine:
+        if profile is self.profile:
+            return self.pacing_engine
+        return ResponsePacingEngine(
+            min_delay_seconds=profile.pacing_min_delay_seconds,
+            max_delay_seconds=profile.pacing_max_delay_seconds,
+        )
+
+    async def _assess(
+        self, user_input: str, history: Sequence[Mapping[str, Any]], profile: PersonaProfile
+    ) -> Appraisal | None:
+        """Оценка реплики с характером scope; совместима с подключёнными оценщиками
+        без параметра ``profile`` (продукты подменяют ``engine.appraiser``)."""
+        appraiser = self.appraiser
+        assert appraiser is not None
+        if profile is self.profile:
+            return await appraiser.assess_event(user_input, history=history)
+        try:
+            params = list(inspect.signature(appraiser.assess_event).parameters.values())
+        except (TypeError, ValueError):
+            params = []
+        if any(p.name == "profile" or p.kind is inspect.Parameter.VAR_KEYWORD for p in params):
+            return await appraiser.assess_event(user_input, history=history, profile=profile)
+        if not self._warned_legacy_appraiser:
+            self._warned_legacy_appraiser = True
+            logger.warning(
+                "Appraiser %s has no 'profile' parameter: characters share the engine's appraisal prompt",
+                type(appraiser).__name__,
+            )
+        return await appraiser.assess_event(user_input, history=history)
+
     async def start(self) -> None:
         await self.store.initialize()
 
@@ -129,13 +178,14 @@ class BrainEngine:
         await self.store.close()
 
     async def get_world_context(self, scope_id: str = "default") -> dict[str, Any]:
+        profile = await self.profile_for(scope_id)
         utc_now = self.clock.now_utc()
         anchor: WorldStateAnchor = await self.store.get_world_anchor(scope_id)
         dual = anchor.format_dual_clock_context(
             utc_now=utc_now,
-            agent_tz=self.profile.timezone,
-            agent_city_label=self.profile.locale_city_label,
-            counterparty_quiet_hours=self.profile.counterparty_night_hours,
+            agent_tz=profile.timezone,
+            agent_city_label=profile.locale_city_label,
+            counterparty_quiet_hours=profile.counterparty_night_hours,
         )
         return {
             "scope_id": scope_id,
@@ -165,6 +215,7 @@ class BrainEngine:
         """
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
         # B.5: ранняя идемпотентность — резерв события ДО gate/LLM/энергии.
@@ -181,7 +232,7 @@ class BrainEngine:
                 "duplicate": True,
                 "mode_event_applied": False,
                 "appraisal": None,
-                "fast_state": await self.emotions.get_emotional_state(affect),
+                "fast_state": await self.emotions.get_emotional_state(affect, profile=profile),
                 "neural_pulse": None,
                 "response_pacing": None,
                 "world_anchor": None,
@@ -199,7 +250,7 @@ class BrainEngine:
             _hm_used_llm = False
             appraisal = explicit_appraisal
             if appraisal is None and self.appraiser is not None and _hm_allow_llm:
-                appraisal = await self.appraiser.assess_event(user_input, history=history)
+                appraisal = await self._assess(user_input, history, profile)
                 _hm_used_llm = True
 
             reaction = appraisal.reaction if appraisal else "neutral"
@@ -224,6 +275,7 @@ class BrainEngine:
                 reflection=reflection,
                 # журнал emotional_message_events уже пополнен ранним резервом
                 event=None,
+                profile=profile,
             )
 
             mode_applied = await self.modes.apply_message_event(
@@ -233,6 +285,7 @@ class BrainEngine:
                 input_sha256=ev.input_sha256,
                 kinds=[reaction],
                 at=utc_now,
+                custom_specs=profile.custom_modes,
             )
 
             # Обновляем якорь физического мира собеседника, если в реплике обнаружены локация/таймзона/детали окружения
@@ -268,7 +321,7 @@ class BrainEngine:
 
             learning_outcome: dict[str, Any] | None = None
             if (
-                self.profile.adaptive_learning
+                profile.adaptive_learning
                 and fast_state.get("event_applied", False)
                 and schedule.last_proactive_at is not None
                 and (
@@ -282,6 +335,7 @@ class BrainEngine:
                     reaction=reaction,
                     intensity=intensity,
                     at=utc_now,
+                    profile=profile,
                 )
 
             if fast_state.get("event_applied", False) and affect != scope_id:
@@ -293,7 +347,7 @@ class BrainEngine:
                         scope_id=scope_id,
                         last_user_activity=utc_now,
                         last_proactive_at=schedule.last_proactive_at,
-                        next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+                        next_opportunity_at=utc_now + timedelta(seconds=profile.proactive_cooldown_seconds),
                         proactive_count_24h=schedule.proactive_count_24h,
                         recent_intentions=schedule.recent_intentions,
                     )
@@ -301,9 +355,9 @@ class BrainEngine:
 
             dual_clock = anchor.format_dual_clock_context(
                 utc_now=utc_now,
-                agent_tz=self.profile.timezone,
-                agent_city_label=self.profile.locale_city_label,
-                counterparty_quiet_hours=self.profile.counterparty_night_hours,
+                agent_tz=profile.timezone,
+                agent_city_label=profile.locale_city_label,
+                counterparty_quiet_hours=profile.counterparty_night_hours,
             )
             recent_intentions_list = await self.intentions.list_for_scope(scope_id, limit=3)
             intention_line = self.intentions.format_prompt_context(recent_intentions_list)
@@ -314,7 +368,7 @@ class BrainEngine:
                 fast_state = dict(fast_state)
                 fast_state["for_llm"] = f"{fast_state['for_llm']} {' '.join(extra_lines)}"
 
-            mode_snap = await self.modes.snapshot(affect)
+            mode_snap = await self.modes.snapshot(affect, custom_specs=profile.custom_modes)
             chem = NeuromodulatorField.from_brain_state(
                 fast_state,
                 mode_snap,
@@ -336,8 +390,8 @@ class BrainEngine:
             )
             chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
             neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
-            pacing = self.pacing_engine.calculate(fast_state, user_input_length=len(user_input))
-            dominant_modes = await self.modes.dominant(affect, limit=3)
+            pacing = self._pacing(profile).calculate(fast_state, user_input_length=len(user_input))
+            dominant_modes = await self.modes.dominant(affect, limit=3, custom_specs=profile.custom_modes)
 
             return {
                 "scope_id": scope_id,
@@ -402,6 +456,7 @@ class BrainEngine:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
         schedule = await self.store.get_proactive_schedule(scope_id)
         anchor = await self.store.get_world_anchor(scope_id)
         dialogue_state = await self.store.get_dialogue_state(scope_id)
@@ -425,13 +480,14 @@ class BrainEngine:
         fast_state = await self.emotions.evolve(
             affect,
             context={"hours_since_contact": affect_hours},
+            profile=profile,
         )
-        projection = await self.modes.project(affect, at=utc_now)
+        projection = await self.modes.project(affect, at=utc_now, custom_specs=profile.custom_modes)
         dual_clock = anchor.format_dual_clock_context(
             utc_now=utc_now,
-            agent_tz=self.profile.timezone,
-            agent_city_label=self.profile.locale_city_label,
-            counterparty_quiet_hours=self.profile.counterparty_night_hours,
+            agent_tz=profile.timezone,
+            agent_city_label=profile.locale_city_label,
+            counterparty_quiet_hours=profile.counterparty_night_hours,
         )
 
         ctx = {
@@ -442,28 +498,28 @@ class BrainEngine:
             "counterparty_is_night": dual_clock["counterparty_is_night"],
         }
 
-        learning: dict[str, Any] = {"enabled": bool(self.profile.adaptive_learning)}
-        if self.profile.adaptive_learning:
-            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, schedule, utc_now)
+        learning: dict[str, Any] = {"enabled": bool(profile.adaptive_learning)}
+        if profile.adaptive_learning:
+            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, schedule, utc_now, profile=profile)
             weights = await self.synapses.synapse_weights(scope_id)
             multiplier = outreach_multiplier(
-                weights, DEFAULT_SYNAPSE_WEIGHTS, self.profile.learning_max_outreach_shift
+                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
             )
             learning["outreach_multiplier"] = multiplier
             ctx["learned_outreach_multiplier"] = multiplier
 
-        neural_gates: dict[str, Any] = {"enabled": bool(self.profile.neural_gates_in_decisions)}
-        if self.profile.neural_gates_in_decisions:
+        neural_gates: dict[str, Any] = {"enabled": bool(profile.neural_gates_in_decisions)}
+        if profile.neural_gates_in_decisions:
             fired = await self.synapses.gate_last_fired(scope_id)
             urgent_at = fired.get(URGENT_GATE)
             creative_at = fired.get(CREATIVE_GATE)
             urgent_hold = _gate_active(
-                urgent_at, utc_now, timedelta(hours=self.profile.urgent_gate_hold_hours)
+                urgent_at, utc_now, timedelta(hours=profile.urgent_gate_hold_hours)
             )
             creative_active = _gate_active(
-                creative_at, utc_now, timedelta(hours=self.profile.creative_gate_window_hours)
+                creative_at, utc_now, timedelta(hours=profile.creative_gate_window_hours)
             )
-            share_boost = self.profile.creative_gate_share_boost if creative_active else 0.0
+            share_boost = profile.creative_gate_share_boost if creative_active else 0.0
             ctx["urgent_gate_active"] = urgent_hold
             ctx["creative_gate_share_boost"] = share_boost
             neural_gates.update(
@@ -474,10 +530,10 @@ class BrainEngine:
                 share_boost=share_boost,
             )
 
-        homeostatic_drive: dict[str, Any] = {"enabled": bool(self.profile.homeostasis_in_decisions)}
-        if self.profile.homeostasis_in_decisions:
+        homeostatic_drive: dict[str, Any] = {"enabled": bool(profile.homeostasis_in_decisions)}
+        if profile.homeostasis_in_decisions:
             hb_chem = NeuromodulatorField.from_brain_state(
-                fast_state, await self.modes.snapshot(affect), is_quiet_hours=bool(fast_state.get("is_night"))
+                fast_state, await self.modes.snapshot(affect, custom_specs=profile.custom_modes), is_quiet_hours=bool(fast_state.get("is_night"))
             )
             signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
             hold_reason: str | None = None
@@ -485,7 +541,7 @@ class BrainEngine:
                 hold_reason = "homeostatic_torpor"
             elif signals["regime"] == CognitiveRegime.BIOROBOT_REFLEX.value:
                 hold_reason = "homeostatic_biorobot"
-            elif signals["gaba"] >= self.profile.gaba_outreach_brake:
+            elif signals["gaba"] >= profile.gaba_outreach_brake:
                 hold_reason = "gaba_brake"
             if hold_reason is not None:
                 ctx["homeostatic_hold_reason"] = hold_reason
@@ -493,7 +549,7 @@ class BrainEngine:
 
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
-            self.decision_engine,
+            self._decision(profile),
             fast_state,
             projection,
             context=ctx,
@@ -510,7 +566,7 @@ class BrainEngine:
         )
 
         effective: AutonomousDecision = (
-            report.shadow if self.profile.enable_slow_modes_in_decisions else report.baseline
+            report.shadow if profile.enable_slow_modes_in_decisions else report.baseline
         )
         if dialogue_block is not None and effective.action == "message":
             effective = AutonomousDecision(
@@ -528,7 +584,7 @@ class BrainEngine:
                 scope_id,
                 claimed_at=utc_now,
                 next_opportunity_at=utc_now
-                + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+                + timedelta(seconds=profile.proactive_cooldown_seconds),
                 cutoff_24h=utc_now - timedelta(hours=24),
                 recent_intentions=new_intentions,
             )
@@ -539,7 +595,7 @@ class BrainEngine:
                     score=0.0,
                     reason="cooldown",
                 )
-            elif self.profile.adaptive_learning:
+            elif profile.adaptive_learning:
                 # Credit assignment: mark the outreach pathway (silence -> rapport ->
                 # outreach gate) as eligible, so the reward for this message lands on it.
                 vec = fast_state.get("state", fast_state)
@@ -561,8 +617,10 @@ class BrainEngine:
             chem_dict={},
             is_quiet=bool(fast_state.get('is_night', False)),
         )
-        if self.profile.adaptive_learning and bool(fast_state.get("is_night", False)):
-            learning["auto_sleep"] = await self._maybe_auto_sleep(scope_id, utc_now, affect_scope=affect)
+        if profile.adaptive_learning and bool(fast_state.get("is_night", False)):
+            learning["auto_sleep"] = await self._maybe_auto_sleep(
+                scope_id, utc_now, affect_scope=affect, profile=profile
+            )
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -571,7 +629,7 @@ class BrainEngine:
                 "score": effective.score,
                 "reason": effective.reason,
                 "policy_mode": "slow_modes_enabled"
-                if self.profile.enable_slow_modes_in_decisions
+                if profile.enable_slow_modes_in_decisions
                 else "baseline_fast_only",
             },
             "world_clock": dual_clock,
@@ -583,7 +641,7 @@ class BrainEngine:
                 "shifted_modes": list(projection.shifted_modes),
             },
             "fast_state_for_llm": for_llm,
-            "mood": self.pacing_engine.calculate(fast_state).mood,
+            "mood": self._pacing(profile).calculate(fast_state).mood,
             "homeostasis": _hb_hm,
             "learning": learning,
             "neural_gates": neural_gates,
@@ -607,6 +665,7 @@ class BrainEngine:
         """
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
         schedule = await self.store.get_proactive_schedule(scope_id)
         recent = schedule.last_proactive_at is not None and (
             utc_now - schedule.last_proactive_at < timedelta(hours=24)
@@ -615,18 +674,18 @@ class BrainEngine:
             scope_id=scope_id,
             last_user_activity=schedule.last_user_activity,
             last_proactive_at=utc_now,
-            next_opportunity_at=utc_now + timedelta(seconds=self.profile.proactive_cooldown_seconds),
+            next_opportunity_at=utc_now + timedelta(seconds=profile.proactive_cooldown_seconds),
             proactive_count_24h=(schedule.proactive_count_24h + 1) if recent else 1,
             recent_intentions=tuple(list(schedule.recent_intentions[-9:]) + [intention or "talk"]),
         )
         await self.store.upsert_proactive_schedule(record)
-        if self.profile.adaptive_learning:
+        if profile.adaptive_learning:
             hours_since_contact = (
                 max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
                 if schedule.last_user_activity
                 else 4.0
             )
-            fast = await self.emotions.get_emotional_state(affect)
+            fast = await self.emotions.get_emotional_state(affect, profile=profile)
             vec = fast.get("state", fast)
             await self.pulse_synapses(
                 scope_id,
@@ -700,12 +759,13 @@ class BrainEngine:
         self,
         scope_id: str,
         *,
+        profile: PersonaProfile,
         proactive_at: datetime,
         reaction: str,
         intensity: float,
         at: datetime,
     ) -> dict[str, Any] | None:
-        window = self.profile.learning_reply_window_hours
+        window = profile.learning_reply_window_hours
         latency_h = max(0.0, (at - proactive_at).total_seconds() / 3600.0)
         if latency_h > window:
             return await self._record_outcome(scope_id, proactive_at, "ignored", IGNORED_REWARD, at)
@@ -713,19 +773,19 @@ class BrainEngine:
         return await self._record_outcome(scope_id, proactive_at, "replied", reward, at)
 
     async def _evaluate_ignored_outcome(
-        self, scope_id: str, schedule: ProactiveScheduleRecord, at: datetime
+        self, scope_id: str, schedule: ProactiveScheduleRecord, at: datetime, *, profile: PersonaProfile
     ) -> dict[str, Any] | None:
         proactive_at = schedule.last_proactive_at
         if proactive_at is None:
             return None
         if schedule.last_user_activity is not None and schedule.last_user_activity > proactive_at:
             return None  # ответ уже был (оценивается в ingest)
-        if (at - proactive_at) < timedelta(hours=self.profile.learning_reply_window_hours):
+        if (at - proactive_at) < timedelta(hours=profile.learning_reply_window_hours):
             return None  # окно ответа ещё открыто
         return await self._record_outcome(scope_id, proactive_at, "ignored", IGNORED_REWARD, at)
 
     async def _maybe_auto_sleep(
-        self, scope_id: str, at: datetime, *, affect_scope: str | None = None
+        self, scope_id: str, at: datetime, *, affect_scope: str | None = None, profile: PersonaProfile
     ) -> dict[str, Any] | None:
         """Сон в тихие часы агента не чаще раза в learning_auto_sleep_interval_hours.
 
@@ -733,7 +793,7 @@ class BrainEngine:
         (в том числе разных воркеров) спит ровно один. Награда — средняя по исходам
         с прошлого сна; при сбое консолидации она возвращается в копилку.
         """
-        interval = timedelta(hours=self.profile.learning_auto_sleep_interval_hours)
+        interval = timedelta(hours=profile.learning_auto_sleep_interval_hours)
         claimed: dict[str, Any] = {}
 
         def claim(st: LearningState) -> bool:
@@ -778,18 +838,19 @@ class BrainEngine:
 
     async def get_learning_status(self, scope_id: str) -> dict[str, Any]:
         """Наблюдаемость петли: копилка наград, последние исходы, текущий множитель."""
+        profile = await self.profile_for(scope_id)
         raw = await self.store.get_learning_state(scope_id)
         state = LearningState.from_dict(raw)
         weights = await self.synapses.synapse_weights(scope_id)
         return {
             "scope_id": scope_id,
-            "enabled": bool(self.profile.adaptive_learning),
+            "enabled": bool(profile.adaptive_learning),
             "pending_reward_mean": state.mean_reward,
             "pending_outcomes": state.reward_count,
             "last_auto_sleep_at": state.last_auto_sleep_at,
             "recent_outcomes": state.recent_outcomes,
             "outreach_multiplier": outreach_multiplier(
-                weights, DEFAULT_SYNAPSE_WEIGHTS, self.profile.learning_max_outreach_shift
+                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
             ),
         }
 
@@ -861,11 +922,12 @@ class BrainEngine:
         metadata: Mapping[str, Any],
     ) -> ColdStartPrior:
         """Применяет внешний плагин PriorProvider (например, для холодного старта гостя отеля)."""
+        profile = await self.profile_for(scope_id)
         if self.prior_provider is None:
             raise RuntimeError("No PriorProvider configured on this BrainEngine")
         now = self.clock.now_utc()
         prior = self.prior_provider.compute_prior(scope_id, metadata)
-        snap = await self.modes.relax_to_baseline(scope_id, at=now)
+        snap = await self.modes.relax_to_baseline(scope_id, at=now, custom_specs=profile.custom_modes)
         updates = []
         for mode_name, offset in prior.initial_mode_offsets.items():
             if mode_name in snap:
@@ -900,8 +962,9 @@ class BrainEngine:
         """Прямой субсимвольный импульс в синаптическую сеть без вызова LLM (<1 мс)."""
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
-        fast = await self.emotions.get_emotional_state(affect)
-        mode_snap = await self.modes.snapshot(affect)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        fast = await self.emotions.get_emotional_state(affect, profile=profile)
+        mode_snap = await self.modes.snapshot(affect, custom_specs=profile.custom_modes)
         world = await self.get_world_context(scope_id)
         chem = NeuromodulatorField.from_brain_state(
             fast,
@@ -930,8 +993,9 @@ class BrainEngine:
         """
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
-        fast = await self.emotions.get_emotional_state(affect)
-        mode_snap = await self.modes.snapshot(affect)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        fast = await self.emotions.get_emotional_state(affect, profile=profile)
+        mode_snap = await self.modes.snapshot(affect, custom_specs=profile.custom_modes)
         chem = NeuromodulatorField.from_brain_state(fast, mode_snap, is_quiet_hours=True)
         rep = await self.sleep_worker.consolidate(
             scope_id,
@@ -939,6 +1003,7 @@ class BrainEngine:
             chem=chem,
             at=utc_now,
             include_modes=affect == scope_id,
+            custom_specs=profile.custom_modes,
         )
         return {
             "scope_id": rep.scope_id,
@@ -972,8 +1037,9 @@ class BrainEngine:
         crisis_code: str | None = None,
     ) -> BusDispatchResult:
         """Маршрутизирует сигнал через кремниевую шину подагентов отделов мозга."""
-        fast = await self.emotions.get_emotional_state(scope_id)
-        mode_snap = await self.modes.snapshot(scope_id)
+        profile = await self.profile_for(scope_id)
+        fast = await self.emotions.get_emotional_state(scope_id, profile=profile)
+        mode_snap = await self.modes.snapshot(scope_id, custom_specs=profile.custom_modes)
         chem = NeuromodulatorField.from_brain_state(
             fast, mode_snap, is_quiet_hours=bool(fast.get("is_night", False))
         )

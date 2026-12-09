@@ -110,11 +110,22 @@ class AsyncOrganismModes:
         self.store = store
         self.clock: ClockProvider = clock or SystemClock("UTC")
         self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._custom_specs: Mapping[str, ModeSpec] | None = custom_specs
+        self.definitions: Mapping[str, ModeDefinition] = self.definitions_for(custom_specs)
+
+    def definitions_for(self, custom_specs: Mapping[str, ModeSpec] | None) -> Mapping[str, ModeDefinition]:
+        """12 мод по умолчанию с поправками характера (``custom_specs`` персонажа)."""
+        if custom_specs is None:
+            return getattr(self, "definitions", None) or self._merge(None)
+        return self._merge(custom_specs)
+
+    @staticmethod
+    def _merge(custom_specs: Mapping[str, ModeSpec] | None) -> Mapping[str, ModeDefinition]:
         merged: dict[str, ModeDefinition] = dict(DEFAULT_MODE_DEFINITIONS)
         if custom_specs:
             for name, spec in custom_specs.items():
                 merged[name] = ModeDefinition(baseline=spec.baseline, half_life_hours=spec.half_life_hours)
-        self.definitions: Mapping[str, ModeDefinition] = merged
+        return merged
 
     def scope_lock(self, scope_id: str) -> asyncio.Lock:
         """Per-scope lock for load -> compute -> upsert of the 12 modes.
@@ -129,15 +140,19 @@ class AsyncOrganismModes:
             self._scope_locks[scope_id] = lock
         return lock
 
-    async def ensure_defaults(self, scope_id: str = "default", at: datetime | None = None) -> int:
+    async def ensure_defaults(
+        self, scope_id: str = "default", at: datetime | None = None, *, custom_specs: Mapping[str, ModeSpec] | None = None
+    ) -> int:
         async with self.scope_lock(scope_id):
-            return await self._ensure_defaults_unlocked(scope_id, at=at)
+            return await self._ensure_defaults_unlocked(scope_id, at=at, custom_specs=custom_specs)
 
-    async def _ensure_defaults_unlocked(self, scope_id: str = "default", at: datetime | None = None) -> int:
+    async def _ensure_defaults_unlocked(
+        self, scope_id: str = "default", at: datetime | None = None, *, custom_specs: Mapping[str, ModeSpec] | None = None
+    ) -> int:
         now = (at or self.clock.now_utc()).astimezone(UTC)
         existing = await self.store.load_modes(scope_id)
         missing = []
-        for name, defn in self.definitions.items():
+        for name, defn in self.definitions_for(custom_specs).items():
             if name not in existing:
                 missing.append(
                     {
@@ -157,17 +172,21 @@ class AsyncOrganismModes:
         self,
         scope_id: str = "default",
         at: datetime | None = None,
+        *,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> dict[str, ModeState]:
         async with self.scope_lock(scope_id):
-            return await self.relax_unlocked(scope_id, at=at)
+            return await self.relax_unlocked(scope_id, at=at, custom_specs=custom_specs)
 
     async def relax_unlocked(
         self,
         scope_id: str = "default",
         at: datetime | None = None,
+        *,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> dict[str, ModeState]:
         """relax_to_baseline() for a caller that already holds scope_lock(scope_id)."""
-        await self._ensure_defaults_unlocked(scope_id, at=at)
+        await self._ensure_defaults_unlocked(scope_id, at=at, custom_specs=custom_specs)
         now = (at or self.clock.now_utc()).astimezone(UTC)
         raw_map = await self.store.load_modes(scope_id)
         updates: list[dict[str, object]] = []
@@ -209,11 +228,11 @@ class AsyncOrganismModes:
             await self.store.upsert_modes_atomic(scope_id, updates)
         return result
 
-    async def snapshot(self, scope_id: str = "default") -> dict[str, ModeState]:
-        return await self.relax_to_baseline(scope_id)
+    async def snapshot(self, scope_id: str = "default", *, custom_specs: Mapping[str, ModeSpec] | None = None) -> dict[str, ModeState]:
+        return await self.relax_to_baseline(scope_id, custom_specs=custom_specs)
 
     async def snapshot_readonly(
-        self, scope_id: str = "default", at: datetime | None = None
+        self, scope_id: str = "default", at: datetime | None = None, *, custom_specs: Mapping[str, ModeSpec] | None = None
     ) -> dict[str, ModeState]:
         """Read-only снимок мод: decay амплитуд считается в памяти.
 
@@ -223,7 +242,7 @@ class AsyncOrganismModes:
         now = (at or self.clock.now_utc()).astimezone(UTC)
         raw_map = await self.store.load_modes(scope_id)
         result: dict[str, ModeState] = {}
-        for name, defn in self.definitions.items():
+        for name, defn in self.definitions_for(custom_specs).items():
             row = raw_map.get(name)
             if row is None:
                 result[name] = ModeState(
@@ -255,8 +274,10 @@ class AsyncOrganismModes:
             )
         return result
 
-    async def dominant(self, scope_id: str = "default", limit: int = 3) -> list[ModeState]:
-        snap = await self.snapshot(scope_id)
+    async def dominant(
+        self, scope_id: str = "default", limit: int = 3, *, custom_specs: Mapping[str, ModeSpec] | None = None
+    ) -> list[ModeState]:
+        snap = await self.snapshot(scope_id, custom_specs=custom_specs)
         ranked = sorted(snap.values(), key=lambda m: abs(m.deviation), reverse=True)
         return ranked[: max(1, limit)]
 
@@ -269,6 +290,7 @@ class AsyncOrganismModes:
         input_sha256: str,
         kinds: Sequence[str],
         at: datetime | None = None,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> bool:
         async with self.scope_lock(scope_id):
             return await self._apply_message_event_unlocked(
@@ -278,6 +300,7 @@ class AsyncOrganismModes:
                 input_sha256=input_sha256,
                 kinds=kinds,
                 at=at,
+                custom_specs=custom_specs,
             )
 
     async def _apply_message_event_unlocked(
@@ -289,9 +312,10 @@ class AsyncOrganismModes:
         input_sha256: str,
         kinds: Sequence[str],
         at: datetime | None,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
     ) -> bool:
         now = (at or self.clock.now_utc()).astimezone(UTC)
-        snap = await self.relax_unlocked(scope_id, at=now)
+        snap = await self.relax_unlocked(scope_id, at=now, custom_specs=custom_specs)
 
         combined_deltas: dict[str, float] = {}
         for kind in kinds:
@@ -323,9 +347,11 @@ class AsyncOrganismModes:
             mode_event=(session_sha256, event_id, payload_hash, deltas_json, now.isoformat()),
         )
 
-    async def project(self, scope_id: str = "default", at: datetime | None = None) -> OrganismProjection:
+    async def project(
+        self, scope_id: str = "default", at: datetime | None = None, *, custom_specs: Mapping[str, ModeSpec] | None = None
+    ) -> OrganismProjection:
         """Строит проекцию отклонений 12 медленных мод на оси проактивного выбора."""
-        snap = await self.relax_to_baseline(scope_id, at=at)
+        snap = await self.relax_to_baseline(scope_id, at=at, custom_specs=custom_specs)
         devs = {name: st.deviation for name, st in snap.items()}
 
         def d(key: str) -> float:

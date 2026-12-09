@@ -80,8 +80,8 @@ class AsyncEmotionalCore:
         self._scope_locks: dict[str, asyncio.Lock] = {}
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
 
-    def _default_baseline_state(self) -> dict[str, float]:
-        t = self.profile.traits
+    def _default_baseline_state(self, profile: PersonaProfile | None = None) -> dict[str, float]:
+        t = (profile or self.profile).traits
         return {
             "energy": _clamp01(0.55 + 0.15 * t.extraversion),
             "happiness": _clamp01(0.50 + 0.12 * t.agreeableness - 0.08 * t.neuroticism),
@@ -92,18 +92,22 @@ class AsyncEmotionalCore:
             "irritation": _clamp01(0.10 + 0.12 * t.neuroticism - 0.06 * t.agreeableness),
         }
 
-    async def get_emotional_state(self, scope_id: str = "default") -> dict[str, Any]:
+    async def get_emotional_state(
+        self, scope_id: str = "default", *, profile: PersonaProfile | None = None
+    ) -> dict[str, Any]:
+        """Состояние scope; ``profile`` — характер этого scope (иначе профиль ядра)."""
+        p = profile or self.profile
         stored = await self.store.load_fast_state(scope_id)
-        local_now = self.clock.now_local(self.profile.timezone)
+        local_now = self.clock.now_local(p.timezone)
         utc_now = self.clock.now_utc()
-        is_night = self.profile.is_night_at(local_now.hour)
+        is_night = p.is_night_at(local_now.hour)
 
         if stored and "state" in stored:
             vec = {k: _clamp01(stored["state"].get(k, 0.5)) for k in FAST_STATE_KEYS}
             updated_at = stored.get("updated_at", utc_now.isoformat())
             recent = list(stored.get("recent_experiences", []))[-10:]
         else:
-            vec = self._default_baseline_state()
+            vec = self._default_baseline_state(p)
             updated_at = utc_now.isoformat()
             recent = []
 
@@ -113,14 +117,14 @@ class AsyncEmotionalCore:
         return {
             "scope_id": scope_id,
             "state": vec,
-            "traits": self.profile.traits.to_dict(),
+            "traits": p.traits.to_dict(),
             "dominant_emotion": dominant_emotion,
             "dominant_value": dominant_value,
             "mood_description": self._describe_mood(vec, is_night=is_night),
-            "for_llm": self._format_for_llm(vec, is_night=is_night, local_now=local_now),
+            "for_llm": self._format_for_llm(vec, is_night=is_night, local_now=local_now, profile=p),
             "updated_at": updated_at,
             "is_night": is_night,
-            "timezone": self.profile.timezone,
+            "timezone": p.timezone,
             "recent_experiences": recent,
         }
 
@@ -143,10 +147,12 @@ class AsyncEmotionalCore:
         intensity: float = 0.5,
         reflection: str | None = None,
         event: EmotionalEvent | None = None,
+        profile: PersonaProfile | None = None,
     ) -> dict[str, Any]:
         async with self._lock_for(scope_id):
             return await self._evolve_unlocked(
-                scope_id, context, reaction=reaction, intensity=intensity, reflection=reflection, event=event
+                scope_id, context, reaction=reaction, intensity=intensity, reflection=reflection, event=event,
+                profile=profile,
             )
 
     async def _evolve_unlocked(
@@ -158,6 +164,7 @@ class AsyncEmotionalCore:
         intensity: float = 0.5,
         reflection: str | None = None,
         event: EmotionalEvent | None = None,
+        profile: PersonaProfile | None = None,
     ) -> dict[str, Any]:
         """
         Эволюционирует 7 быстрых параметров с учётом:
@@ -166,12 +173,13 @@ class AsyncEmotionalCore:
         3) когнитивной оценки входящего стимула (reaction + intensity),
         4) атомарной дедупликации по EmotionalEvent.
         """
-        current = await self.get_emotional_state(scope_id)
+        p = profile or self.profile
+        current = await self.get_emotional_state(scope_id, profile=p)
         vec = dict(current["state"])
-        baseline = self._default_baseline_state()
+        baseline = self._default_baseline_state(p)
         utc_now = self.clock.now_utc()
-        local_now = self.clock.now_local(self.profile.timezone)
-        is_night = self.profile.is_night_at(local_now.hour)
+        local_now = self.clock.now_local(p.timezone)
+        is_night = p.is_night_at(local_now.hour)
 
         prev_dt = datetime.fromisoformat(str(current["updated_at"]))
         if prev_dt.tzinfo is None:
@@ -188,7 +196,7 @@ class AsyncEmotionalCore:
         #    Сдвиги считаются по прошедшему времени, а не за вызов: итог не должен
         #    зависеть от того, как часто клиент вызывает heartbeat.
         hours_since_contact = float((context or {}).get("hours_since_contact", elapsed_hours))
-        extraversion = self.profile.traits.extraversion
+        extraversion = p.traits.extraversion
 
         def _silence_loneliness(gap_hours: float) -> float:
             return min(0.25, max(0.0, gap_hours - 2.0) * 0.02 * extraversion)
@@ -240,16 +248,18 @@ class AsyncEmotionalCore:
             payload,
             event_tuple=event_tuple,
         )
-        result = await self.get_emotional_state(scope_id)
+        result = await self.get_emotional_state(scope_id, profile=p)
         result["event_applied"] = applied
         return result
 
-    async def record_experiment(self, experiment_id: str, outcome: str, *, scope_id: str = "default") -> bool:
+    async def record_experiment(
+        self, experiment_id: str, outcome: str, *, scope_id: str = "default", profile: PersonaProfile | None = None
+    ) -> bool:
         utc_now = self.clock.now_utc().isoformat()
         inserted = await self.store.record_experiment_once(scope_id, experiment_id, outcome, utc_now)
         if inserted:
             delta_reaction = "curiosity" if outcome == "success" else "concern"
-            await self.evolve(scope_id, reaction=delta_reaction, intensity=0.35)
+            await self.evolve(scope_id, reaction=delta_reaction, intensity=0.35, profile=profile)
         return inserted
 
     def _describe_mood(self, vec: Mapping[str, float], *, is_night: bool) -> str:
@@ -265,9 +275,11 @@ class AsyncEmotionalCore:
             return "нехватка общения, желание написать"
         return "ровное, естественное рабочее состояние"
 
-    def _format_for_llm(self, vec: Mapping[str, float], *, is_night: bool, local_now: datetime) -> str:
+    def _format_for_llm(
+        self, vec: Mapping[str, float], *, is_night: bool, local_now: datetime, profile: PersonaProfile | None = None
+    ) -> str:
         return (
-            f"Локальное время ({self.profile.locale_city_label}): {local_now.strftime('%Y-%m-%d %H:%M')} "
+            f"Локальное время ({(profile or self.profile).locale_city_label}): {local_now.strftime('%Y-%m-%d %H:%M')} "
             f"({'ночь' if is_night else 'день'}). "
             f"Состояние: energy={vec['energy']:.2f}, happiness={vec['happiness']:.2f}, "
             f"curiosity={vec['curiosity']:.2f}, anxiety={vec['anxiety']:.2f}, "
