@@ -157,15 +157,27 @@ class AsyncEmotionalCore:
             for k in FAST_STATE_KEYS:
                 vec[k] = _clamp01(vec[k] + (baseline[k] - vec[k]) * relax_factor)
 
-        # 2. Естественная динамика паузы контакта и циркадного ритма
+        # 2. Естественная динамика паузы контакта и циркадного ритма.
+        #    Сдвиги считаются по прошедшему времени, а не за вызов: итог не должен
+        #    зависеть от того, как часто клиент вызывает heartbeat.
         hours_since_contact = float((context or {}).get("hours_since_contact", elapsed_hours))
-        if hours_since_contact > 2.0:
-            loneliness_drift = min(0.25, (hours_since_contact - 2.0) * 0.02 * self.profile.traits.extraversion)
+        extraversion = self.profile.traits.extraversion
+
+        def _silence_loneliness(gap_hours: float) -> float:
+            return min(0.25, max(0.0, gap_hours - 2.0) * 0.02 * extraversion)
+
+        # Только прирост за интервал с прошлого обновления: f(gap) - f(gap - elapsed).
+        loneliness_drift = _silence_loneliness(hours_since_contact) - _silence_loneliness(
+            hours_since_contact - elapsed_hours
+        )
+        if loneliness_drift > 0.0:
             vec["loneliness"] = _clamp01(vec["loneliness"] + loneliness_drift)
 
         if is_night:
-            vec["energy"] = _clamp01(vec["energy"] - 0.06)
-            vec["creativity"] = _clamp01(vec["creativity"] + 0.03)
+            # Скорость за час ночи; один вызов после долгой паузы засчитывает не больше часа.
+            night_hours = min(1.0, elapsed_hours)
+            vec["energy"] = _clamp01(vec["energy"] - 0.06 * night_hours)
+            vec["creativity"] = _clamp01(vec["creativity"] + 0.03 * night_hours)
 
         # 3. Применение входящей когнитивной реакции
         recent = list(current.get("recent_experiences", []))
