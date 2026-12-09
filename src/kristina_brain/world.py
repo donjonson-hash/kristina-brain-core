@@ -120,6 +120,7 @@ class WorldStateAnchor:
         agent_tz: str,
         agent_city_label: str,
         counterparty_quiet_hours: tuple[int, int] = (23, 8),
+        language: str = "en",
     ) -> dict[str, Any]:
         """Формирует сравнение двух часовых поясов для DualClockGate и промпта LLM."""
         agent_local = utc_now.astimezone(ZoneInfo(agent_tz))
@@ -142,13 +143,22 @@ class WorldStateAnchor:
 
         sign = "+" if diff_h >= 0 else ""
         loc_label = self.counterparty_location or self.counterparty_timezone
-        cues_str = f" Окружение собеседника: {'; '.join(self.environment_cues)}." if self.environment_cues else ""
-        prompt_line = (
-            f"Контекст мира собеседника: {loc_label} ({self.counterparty_timezone}), "
-            f"локальное время собеседника {cp_local.strftime('%Y-%m-%d %H:%M')} "
-            f"({'ночь/сон' if cp_is_night else 'день'}, {sign}{diff_h:g}ч от времени в {agent_city_label})."
-            f"{cues_str}"
-        )
+        if language == "en":
+            cues_str = f" Their surroundings: {'; '.join(self.environment_cues)}." if self.environment_cues else ""
+            prompt_line = (
+                f"The other person's world: {loc_label} ({self.counterparty_timezone}), "
+                f"their local time {cp_local.strftime('%Y-%m-%d %H:%M')} "
+                f"({'night/asleep' if cp_is_night else 'day'}, {sign}{diff_h:g}h from {agent_city_label})."
+                f"{cues_str}"
+            )
+        else:
+            cues_str = f" Окружение собеседника: {'; '.join(self.environment_cues)}." if self.environment_cues else ""
+            prompt_line = (
+                f"Контекст мира собеседника: {loc_label} ({self.counterparty_timezone}), "
+                f"локальное время собеседника {cp_local.strftime('%Y-%m-%d %H:%M')} "
+                f"({'ночь/сон' if cp_is_night else 'день'}, {sign}{diff_h:g}ч от времени в {agent_city_label})."
+                f"{cues_str}"
+            )
         return {
             "has_counterparty_clock": True,
             "counterparty_is_night": cp_is_night,

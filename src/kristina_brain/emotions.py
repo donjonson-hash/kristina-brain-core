@@ -66,6 +66,26 @@ REACTION_DELTAS: Mapping[str, Mapping[str, float]] = {
 }
 
 
+_MOOD_TEXT: Mapping[str, Mapping[str, str]] = {
+    "en": {
+        "sleepy": "sleepy, calm night mood",
+        "irritated": "tense and irritated",
+        "warm": "warm, energetic and engaged",
+        "curious": "lively, curious interest",
+        "lonely": "missing company, wants to reach out",
+        "steady": "steady, natural working state",
+    },
+    "ru": {
+        "sleepy": "сонная, спокойная ночная атмосфера",
+        "irritated": "напряжённая, раздражённая",
+        "warm": "тёплая, энергичная и вовлечённая",
+        "curious": "живой исследовательский интерес",
+        "lonely": "нехватка общения, желание написать",
+        "steady": "ровное, естественное рабочее состояние",
+    },
+}
+
+
 def validate_game_hour(hour: float) -> float:
     """Игровой час: число в [0, 24)."""
     value = float(hour)
@@ -131,7 +151,7 @@ class AsyncEmotionalCore:
             "traits": p.traits.to_dict(),
             "dominant_emotion": dominant_emotion,
             "dominant_value": dominant_value,
-            "mood_description": self._describe_mood(vec, is_night=is_night),
+            "mood_description": self._describe_mood(vec, is_night=is_night, language=p.language),
             "for_llm": self._format_for_llm(
                 vec, is_night=is_night, local_now=local_now, profile=p, local_hour=local_hour
             ),
@@ -310,18 +330,21 @@ class AsyncEmotionalCore:
             await self.evolve(scope_id, reaction=delta_reaction, intensity=0.35, profile=profile)
         return inserted
 
-    def _describe_mood(self, vec: Mapping[str, float], *, is_night: bool) -> str:
+    @staticmethod
+    def _describe_mood(vec: Mapping[str, float], *, is_night: bool, language: str = "en") -> str:
         if is_night and vec["energy"] < 0.4:
-            return "сонная, спокойная ночная атмосфера"
-        if vec["irritation"] > 0.6:
-            return "напряжённая, раздражённая"
-        if vec["happiness"] > 0.68 and vec["energy"] > 0.6:
-            return "тёплая, энергичная и вовлечённая"
-        if vec["curiosity"] > 0.65:
-            return "живой исследовательский интерес"
-        if vec["loneliness"] > 0.6:
-            return "нехватка общения, желание написать"
-        return "ровное, естественное рабочее состояние"
+            key = "sleepy"
+        elif vec["irritation"] > 0.6:
+            key = "irritated"
+        elif vec["happiness"] > 0.68 and vec["energy"] > 0.6:
+            key = "warm"
+        elif vec["curiosity"] > 0.65:
+            key = "curious"
+        elif vec["loneliness"] > 0.6:
+            key = "lonely"
+        else:
+            key = "steady"
+        return _MOOD_TEXT[language][key]
 
     def _format_for_llm(
         self,
@@ -343,6 +366,15 @@ class AsyncEmotionalCore:
                 when = f"{minutes // 60:02d}:{minutes % 60:02d} ({'night' if is_night else 'day'})"
             return (
                 f"Game time: {when}. "
+                f"Mood: energy={vec['energy']:.2f}, happiness={vec['happiness']:.2f}, "
+                f"curiosity={vec['curiosity']:.2f}, anxiety={vec['anxiety']:.2f}, "
+                f"loneliness={vec['loneliness']:.2f}, creativity={vec['creativity']:.2f}, "
+                f"irritation={vec['irritation']:.2f}."
+            )
+        if p.language == "en":
+            return (
+                f"Local time ({p.locale_city_label}): {local_now.strftime('%Y-%m-%d %H:%M')} "
+                f"({'night' if is_night else 'day'}). "
                 f"Mood: energy={vec['energy']:.2f}, happiness={vec['happiness']:.2f}, "
                 f"curiosity={vec['curiosity']:.2f}, anxiety={vec['anxiety']:.2f}, "
                 f"loneliness={vec['loneliness']:.2f}, creativity={vec['creativity']:.2f}, "

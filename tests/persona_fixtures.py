@@ -11,6 +11,7 @@ KRISTINA_FIXTURE = PersonaProfile(
     display_name="Кристина",
     timezone="Europe/Stockholm",
     locale_city_label="Стокгольме",
+    language="ru",
     night_hours=(23, 7),
     traits=BigFiveTraits(
         extraversion=0.7,

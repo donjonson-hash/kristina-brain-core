@@ -274,6 +274,7 @@ class BrainEngine:
             utc_now=utc_now,
             agent_tz=profile.timezone,
             agent_city_label=profile.locale_city_label,
+            language=profile.language,
             counterparty_quiet_hours=profile.counterparty_night_hours,
         )
         return {
@@ -454,6 +455,7 @@ class BrainEngine:
                 utc_now=utc_now,
                 agent_tz=profile.timezone,
                 agent_city_label=profile.locale_city_label,
+                language=profile.language,
                 counterparty_quiet_hours=profile.counterparty_night_hours,
             )
             recent_intentions_list = await self.intentions.list_for_scope(scope_id, limit=3)
@@ -592,6 +594,7 @@ class BrainEngine:
             utc_now=utc_now,
             agent_tz=profile.timezone,
             agent_city_label=profile.locale_city_label,
+            language=profile.language,
             counterparty_quiet_hours=profile.counterparty_night_hours,
         )
 
