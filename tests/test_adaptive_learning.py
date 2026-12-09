@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
@@ -27,7 +28,7 @@ from kristina_brain.learning import (
 )
 from kristina_brain.neuro import DEFAULT_SYNAPSE_WEIGHTS
 from kristina_brain.postgres_store import create_state_store
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from kristina_brain.profile import PersonaProfile
 from kristina_brain.state_store import StateStore
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
@@ -37,7 +38,7 @@ NIGHT = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
 def _profile(**overrides: Any) -> PersonaProfile:
     base: dict[str, Any] = {"timezone": "UTC", "proactive_threshold": 0.05, "adaptive_learning": True}
     base.update(overrides)
-    return dataclasses.replace(DEFAULT_KRISTINA_PROFILE, **base)
+    return dataclasses.replace(KRISTINA_FIXTURE, **base)
 
 
 async def _engine(

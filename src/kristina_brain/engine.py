@@ -47,7 +47,7 @@ from .modes import AsyncOrganismModes
 from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
-from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from .profile import DEFAULT_PROFILE, PersonaProfile
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
@@ -75,7 +75,7 @@ class BrainEngine:
         store: StateStore,
         *,
         llm: LLMProvider | None = None,
-        profile: PersonaProfile = DEFAULT_KRISTINA_PROFILE,
+        profile: PersonaProfile = DEFAULT_PROFILE,
         clock: ClockProvider | None = None,
         prior_provider: PriorProvider | None = None,
     ) -> None:

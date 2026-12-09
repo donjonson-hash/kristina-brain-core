@@ -35,7 +35,7 @@ from .engine import BrainEngine
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
-from .profile import DEFAULT_KRISTINA_PROFILE, BigFiveTraits, PersonaProfile
+from .profile import DEFAULT_PROFILE, BigFiveTraits, PersonaProfile
 from .state_store import StateStore
 
 DASHBOARD_HTML = """<!DOCTYPE html>
@@ -334,7 +334,7 @@ def create_control_plane_app(
     *,
     store: StateStore | None = None,
     llm: LLMProvider | None = None,
-    profile: PersonaProfile = DEFAULT_KRISTINA_PROFILE,
+    profile: PersonaProfile = DEFAULT_PROFILE,
     clock: ClockProvider | None = None,
     api_key: str | None = None,
     webhook_secret: str | None = None,
@@ -686,7 +686,7 @@ def main() -> None:
 
     db_target = os.getenv("BRAIN_CORE_DB", "kristina_state.db")
     profile_path = os.getenv("BRAIN_CORE_PROFILE_JSON")
-    profile = PersonaProfile.from_json_file(profile_path) if profile_path else DEFAULT_KRISTINA_PROFILE
+    profile = PersonaProfile.from_json_file(profile_path) if profile_path else DEFAULT_PROFILE
 
     ollama_models = os.getenv("BRAIN_CORE_OLLAMA_MODEL", "")
     ollama_host = os.getenv("BRAIN_CORE_OLLAMA_HOST", "http://127.0.0.1:11434")

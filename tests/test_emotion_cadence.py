@@ -7,9 +7,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE
 
 DAY = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
 NIGHT = datetime(2026, 12, 1, 23, 30, tzinfo=UTC)
@@ -19,7 +19,7 @@ async def _run(tmp_path: Path, start: datetime, step_min: int, hours: float) -> 
     clock = FixedClock(start, "UTC")
     eng = BrainEngine(
         AsyncSQLiteStateStore(tmp_path / f"c{step_min}.db"),
-        profile=dataclasses.replace(DEFAULT_KRISTINA_PROFILE, timezone="UTC"),
+        profile=dataclasses.replace(KRISTINA_FIXTURE, timezone="UTC"),
         clock=clock,
     )
     await eng.start()

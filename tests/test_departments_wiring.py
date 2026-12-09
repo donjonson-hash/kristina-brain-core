@@ -11,13 +11,14 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
 from kristina_brain.autonomy import DecisionEngine, DesireEngine
 from kristina_brain.control_plane import create_control_plane_app
 from kristina_brain.pacing import ResponsePacingEngine
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from kristina_brain.profile import PersonaProfile
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
@@ -25,7 +26,7 @@ NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 def _profile(**overrides: Any) -> PersonaProfile:
     base: dict[str, Any] = {"timezone": "UTC", "proactive_threshold": 0.05}
     base.update(overrides)
-    return dataclasses.replace(DEFAULT_KRISTINA_PROFILE, **base)
+    return dataclasses.replace(KRISTINA_FIXTURE, **base)
 
 
 async def _engine(tmp_path: Path, **profile: Any) -> tuple[BrainEngine, FixedClock]:

@@ -10,15 +10,16 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
 from kristina_brain.characters import compose_profile, profile_to_dict
 from kristina_brain.control_plane import create_control_plane_app
-from kristina_brain.profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
+from kristina_brain.profile import PersonaProfile
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)  # wall clock: midday in UTC
-ENGINE = dataclasses.replace(DEFAULT_KRISTINA_PROFILE, timezone="UTC")
+ENGINE = dataclasses.replace(KRISTINA_FIXTURE, timezone="UTC")
 GUARD = {"clock": "game", "night_hours": [22, 6]}
 
 
