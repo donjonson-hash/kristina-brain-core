@@ -132,7 +132,9 @@ class AsyncEmotionalCore:
             "dominant_emotion": dominant_emotion,
             "dominant_value": dominant_value,
             "mood_description": self._describe_mood(vec, is_night=is_night),
-            "for_llm": self._format_for_llm(vec, is_night=is_night, local_now=local_now, profile=p),
+            "for_llm": self._format_for_llm(
+                vec, is_night=is_night, local_now=local_now, profile=p, local_hour=local_hour
+            ),
             "updated_at": updated_at,
             "is_night": is_night,
             "clock": p.clock,
@@ -322,10 +324,32 @@ class AsyncEmotionalCore:
         return "ровное, естественное рабочее состояние"
 
     def _format_for_llm(
-        self, vec: Mapping[str, float], *, is_night: bool, local_now: datetime, profile: PersonaProfile | None = None
+        self,
+        vec: Mapping[str, float],
+        *,
+        is_night: bool,
+        local_now: datetime,
+        profile: PersonaProfile | None = None,
+        local_hour: float | None = None,
     ) -> str:
+        p = profile or self.profile
+        if p.clock == "game":
+            # Игровые персонажи: время из игры, а не серверное, и по-английски —
+            # пак game_npc и SDK для студий англоязычные.
+            if local_hour is None:
+                when = "not reported yet (treated as day)"
+            else:
+                minutes = int(round(local_hour * 60)) % (24 * 60)
+                when = f"{minutes // 60:02d}:{minutes % 60:02d} ({'night' if is_night else 'day'})"
+            return (
+                f"Game time: {when}. "
+                f"Mood: energy={vec['energy']:.2f}, happiness={vec['happiness']:.2f}, "
+                f"curiosity={vec['curiosity']:.2f}, anxiety={vec['anxiety']:.2f}, "
+                f"loneliness={vec['loneliness']:.2f}, creativity={vec['creativity']:.2f}, "
+                f"irritation={vec['irritation']:.2f}."
+            )
         return (
-            f"Локальное время ({(profile or self.profile).locale_city_label}): {local_now.strftime('%Y-%m-%d %H:%M')} "
+            f"Локальное время ({p.locale_city_label}): {local_now.strftime('%Y-%m-%d %H:%M')} "
             f"({'ночь' if is_night else 'день'}). "
             f"Состояние: energy={vec['energy']:.2f}, happiness={vec['happiness']:.2f}, "
             f"curiosity={vec['curiosity']:.2f}, anxiety={vec['anxiety']:.2f}, "

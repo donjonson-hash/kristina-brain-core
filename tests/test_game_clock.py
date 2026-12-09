@@ -182,3 +182,50 @@ def test_game_hour_over_http(tmp_path: Path) -> None:
         assert c.get("/v1/state/npc:tor", headers=t).json()["fast_state"]["is_night"] is False
         bad = c.post("/v1/heartbeat/npc:tor", headers=t, json={"game_hour": 30})
         assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_for_llm_shows_the_game_hour_for_game_characters(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path)
+    try:
+        await eng.set_character("guard", GUARD)
+        await _ingest(eng, "npc:tor", "e0", character_id="guard")
+        assert (await _state(eng, "npc:tor"))["for_llm"].startswith("Game time: not reported yet")
+
+        await _ingest(eng, "npc:tor", "e1", character_id="guard", game_hour=23.5)
+        line = (await _state(eng, "npc:tor"))["for_llm"]
+        assert line.startswith("Game time: 23:30 (night). Mood: energy=")
+        assert "12:00" not in line  # the wall clock says noon
+
+        await _ingest(eng, "user:1", "e2")  # wall-clock scopes keep the localized line
+        assert (await _state(eng, "user:1"))["for_llm"].startswith("Локальное время")
+    finally:
+        await eng.shutdown()
+
+
+def test_ingest_reaction_moves_the_mood_and_unknown_ones_are_rejected(tmp_path: Path) -> None:
+    for key in ("BRAIN_CONTROL_NO_AUTH", "BRAIN_CONTROL_API_KEY"):
+        os.environ.pop(key, None)
+    app = create_control_plane_app(store=AsyncSQLiteStateStore(tmp_path / "api.db"), api_key="k")
+    h = {"X-API-Key": "k"}
+    with TestClient(app) as c:
+        tenant = c.post("/v1/admin/tenants", headers=h, json={"tenant_id": "acme"}).json()
+        t = {"X-API-Key": tenant["api_key"]}
+
+        def ingest(scope: str, event: str, **extra: Any) -> Any:
+            return c.post("/v1/ingest", headers=t, json={
+                "scope_id": scope, "event_id": event, "user_input": "The player slapped the guard.", **extra})
+
+        def irritation(scope: str) -> float:
+            return c.get(f"/v1/state/{scope}", headers=t).json()["fast_state"]["state"]["irritation"]
+
+        assert ingest("npc:a", "e1").status_code == 200
+        neutral = irritation("npc:a")
+        assert ingest("npc:b", "e1", reaction="frustration", intensity=0.9).status_code == 200
+        assert irritation("npc:b") > neutral + 0.1
+
+        for bad in ({"reaction": "anger"}, {"reaction": ""}, {"reaction": "warmth", "intensity": 1.5},
+                    {"reaction": "warmth", "intensity": -0.1}):
+            r = ingest("npc:c", "e-bad", **bad)
+            assert r.status_code == 422, (bad, r.text)
+        assert c.get("/v1/state/npc:c", headers=t).json()["fast_state"]["recent_experiences"] == []
