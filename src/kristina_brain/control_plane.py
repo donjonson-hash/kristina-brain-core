@@ -26,11 +26,12 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ._version import __version__
 from .appraisal import Appraisal
 from .clock import ClockProvider
+from .emotions import REACTION_DELTAS
 from .engine import BrainEngine
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
@@ -266,8 +267,9 @@ class IngestRequest(BaseModel):
     scope_id: str
     event_id: str
     user_input: str
+    # Явная реакция на событие; без неё событие нейтрально (облако не оценивает текст).
     reaction: str | None = None
-    intensity: float = 0.6
+    intensity: float = Field(default=0.6, ge=0.0, le=1.0)
     detected_location: str | None = None
     detected_timezone: str | None = None
     environment_cue: str | None = None
@@ -275,6 +277,15 @@ class IngestRequest(BaseModel):
     character_id: str | None = Field(default=None, max_length=160)
     # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
+
+    @field_validator("reaction")
+    @classmethod
+    def _known_reaction(cls, value: str | None) -> str | None:
+        # Неизвестная реакция раньше молча превращалась в neutral: клиент думал,
+        # что NPC разозлился, а настроение не менялось.
+        if value is not None and value not in REACTION_DELTAS:
+            raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
+        return value
 
 
 class SleepRequest(BaseModel):
