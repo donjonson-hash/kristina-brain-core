@@ -154,6 +154,13 @@ class StateStore(Protocol):
         self, scope_id: str, graph: Mapping[str, Any], *, expected_rev: int
     ) -> bool: ...
 
+    # --- Персонажи (ADR-0003): листы характера и привязка scope -> персонаж ---
+    async def get_character(self, character_id: str) -> dict[str, Any] | None: ...
+    async def put_character(self, character_id: str, sheet: Mapping[str, Any]) -> int: ...
+    async def delete_character(self, character_id: str) -> bool: ...
+    async def get_scope_character(self, scope_id: str) -> str | None: ...
+    async def bind_scope_character(self, scope_id: str, character_id: str) -> None: ...
+
     # --- Самообучение (learning.py): состояние петли наград с CAS-ревизией ---
     async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None: ...
     async def commit_learning_state(
@@ -406,6 +413,25 @@ class AsyncSQLiteStateStore:
                         scope_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,
                         updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_characters (
+                        character_id TEXT PRIMARY KEY,
+                        sheet_json TEXT NOT NULL,
+                        rev INTEGER NOT NULL DEFAULT 1,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_scope_characters (
+                        scope_id TEXT PRIMARY KEY,
+                        character_id TEXT NOT NULL,
+                        bound_at TEXT NOT NULL
                     )
                     """
                 )
@@ -1329,6 +1355,72 @@ class AsyncSQLiteStateStore:
         # Безусловная запись (rev инкрементируется атомарно; pulse_seq/last_packets
         # сохраняются из предыдущей версии, если не переданы явно).
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
+
+    async def get_character(self, character_id: str) -> dict[str, Any] | None:
+        """Лист характера + "rev" (None, если персонажа нет)."""
+
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT sheet_json, rev FROM brain_characters WHERE character_id = ?", (character_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            data = json.loads(row["sheet_json"])
+            return {"sheet": dict(data) if isinstance(data, Mapping) else {}, "rev": int(row["rev"])}
+
+        return await self._run(_op)
+
+    async def put_character(self, character_id: str, sheet: Mapping[str, Any]) -> int:
+        """Создаёт или заменяет лист; возвращает новую ревизию."""
+        serialized = json.dumps(dict(sheet), ensure_ascii=False, sort_keys=True)
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> int:
+            conn.execute(
+                """
+                INSERT INTO brain_characters (character_id, sheet_json, rev, updated_at) VALUES (?, ?, 1, ?)
+                ON CONFLICT(character_id) DO UPDATE SET
+                    sheet_json = excluded.sheet_json, rev = brain_characters.rev + 1, updated_at = excluded.updated_at
+                """,
+                (character_id, serialized, now_iso),
+            )
+            row = conn.execute("SELECT rev FROM brain_characters WHERE character_id = ?", (character_id,)).fetchone()
+            conn.commit()
+            return int(row["rev"])
+
+        return await self._run(_op)
+
+    async def delete_character(self, character_id: str) -> bool:
+        def _op(conn: sqlite3.Connection) -> bool:
+            cur = conn.execute("DELETE FROM brain_characters WHERE character_id = ?", (character_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+        return await self._run(_op)
+
+    async def get_scope_character(self, scope_id: str) -> str | None:
+        def _op(conn: sqlite3.Connection) -> str | None:
+            row = conn.execute(
+                "SELECT character_id FROM brain_scope_characters WHERE scope_id = ?", (scope_id,)
+            ).fetchone()
+            return str(row["character_id"]) if row else None
+
+        return await self._run(_op)
+
+    async def bind_scope_character(self, scope_id: str, character_id: str) -> None:
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO brain_scope_characters (scope_id, character_id, bound_at) VALUES (?, ?, ?)
+                ON CONFLICT(scope_id) DO UPDATE SET character_id = excluded.character_id, bound_at = excluded.bound_at
+                """,
+                (scope_id, character_id, now_iso),
+            )
+            conn.commit()
+
+        await self._run(_op)
 
     async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None:
         """Состояние петли самообучения + "rev" для CAS (None, если записей нет)."""

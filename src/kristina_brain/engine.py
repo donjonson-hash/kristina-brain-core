@@ -24,6 +24,7 @@ from .autonomy import (
     ShadowDecisionReport,
     evaluate_with_shadow,
 )
+from .characters import compose_profile, is_default_id, profile_to_dict, tenant_default_id, validate_sheet
 from .clock import ClockProvider, SystemClock
 from .dialogue import (
     apply_assistant_turn,
@@ -107,6 +108,8 @@ class BrainEngine:
         self.homeostasis = PersistentHomeostasisManager(store)
         self.sleep_worker.homeostasis = self.homeostasis
         self._warned_legacy_appraiser = False
+        self._profile_cache: dict[tuple[str, str], PersonaProfile] = {}
+        self._character_cache: dict[str, PersonaProfile] = {}
         self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
     def apply_profile(self, profile: PersonaProfile) -> None:
@@ -121,14 +124,96 @@ class BrainEngine:
         self.decision_engine.cooldown = timedelta(
             seconds=profile.proactive_cooldown_seconds
         )
+        # characters inherit from the engine profile: their cached effective profiles are stale now
+        self._forget_characters()
 
     async def profile_for(self, scope_id: str, *, affect_scope: str | None = None) -> PersonaProfile:
         """Характер, с которым ядро обрабатывает ``scope_id`` (ADR-0003).
 
-        Сейчас это профиль движка; реестр персонажей (лист → душа → тенант → движок)
-        подключается здесь, не трогая остальной код.
+        Персонаж scope → персонаж его души (``affect_scope``) → характер тенанта
+        по умолчанию (``__default__`` в пространстве тенанта) → профиль движка.
         """
-        return self.profile
+        key = (scope_id, affect_scope or "")
+        cached = self._profile_cache.get(key)
+        if cached is not None:
+            return cached
+        character_id = await self.store.get_scope_character(scope_id)
+        if character_id is None and affect_scope and affect_scope != scope_id:
+            character_id = await self.store.get_scope_character(affect_scope)
+        if character_id is not None:
+            profile = await self._character_profile(character_id)
+        else:
+            profile = await self._character_profile(tenant_default_id(scope_id))
+        self._remember(self._profile_cache, key, profile)
+        return profile
+
+    async def _character_profile(self, character_id: str) -> PersonaProfile:
+        """Эффективный профиль персонажа (его лист поверх родителя); без листа — родитель."""
+        cached = self._character_cache.get(character_id)
+        if cached is not None:
+            return cached
+        parent = (
+            self.profile
+            if is_default_id(character_id)
+            else await self._character_profile(tenant_default_id(character_id))
+        )
+        record = await self.store.get_character(character_id)
+        profile = parent if record is None else compose_profile(parent, record["sheet"], character_id=character_id)
+        self._remember(self._character_cache, character_id, profile)
+        return profile
+
+    @staticmethod
+    def _remember(cache: dict[Any, PersonaProfile], key: Any, profile: PersonaProfile) -> None:
+        if len(cache) >= 4096:
+            cache.pop(next(iter(cache)))
+        cache[key] = profile
+
+    def _forget_characters(self) -> None:
+        self._profile_cache.clear()
+        self._character_cache.clear()
+
+    async def set_character(self, character_id: str, sheet: Mapping[str, Any]) -> dict[str, Any]:
+        """Создаёт или заменяет лист характера; неверный лист не сохраняется (ValueError)."""
+        cid = character_id.strip()
+        if not cid:
+            raise ValueError("character_id must not be empty")
+        parent = (
+            self.profile if is_default_id(cid) else await self._character_profile(tenant_default_id(cid))
+        )
+        effective = compose_profile(parent, sheet, character_id=cid)
+        rev = await self.store.put_character(cid, validate_sheet(sheet))
+        self._forget_characters()
+        return {"character_id": cid, "rev": rev, "effective": profile_to_dict(effective)}
+
+    async def get_character(self, character_id: str) -> dict[str, Any] | None:
+        record = await self.store.get_character(character_id)
+        if record is None:
+            return None
+        effective = await self._character_profile(character_id)
+        return {
+            "character_id": character_id,
+            "sheet": record["sheet"],
+            "rev": record["rev"],
+            "effective": profile_to_dict(effective),
+        }
+
+    async def delete_character(self, character_id: str) -> bool:
+        deleted = await self.store.delete_character(character_id)
+        self._forget_characters()
+        return deleted
+
+    async def bind_scope(self, scope_id: str, character_id: str) -> None:
+        """Привязывает scope к персонажу; неизвестный персонаж — ValueError."""
+        if await self.store.get_character(character_id) is None:
+            raise ValueError(f"Unknown character {character_id!r}")
+        await self.store.bind_scope_character(scope_id, character_id)
+        self._forget_characters()
+
+    async def _ensure_binding(self, target_scope: str, character_id: str | None) -> None:
+        if character_id is None:
+            return
+        if await self.store.get_scope_character(target_scope) != character_id:
+            await self.bind_scope(target_scope, character_id)
 
     def _decision(self, profile: PersonaProfile) -> DecisionEngine:
         if profile is self.profile:
@@ -205,6 +290,7 @@ class BrainEngine:
         history: Sequence[Mapping[str, Any]] = (),
         explicit_appraisal: Appraisal | None = None,
         affect_scope: str | None = None,
+        character_id: str | None = None,
     ) -> dict[str, Any]:
         """Применяет реплику собеседника.
 
@@ -215,6 +301,8 @@ class BrainEngine:
         """
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
+        # character_id belongs to the soul when there is one (one soul, many relationships)
+        await self._ensure_binding(affect, character_id)
         profile = await self.profile_for(scope_id, affect_scope=affect_scope)
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
 
@@ -452,10 +540,13 @@ class BrainEngine:
         *,
         commit_proactive_send: bool = False,
         affect_scope: str | None = None,
+        character_id: str | None = None,
     ) -> dict[str, Any]:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
         utc_now = self.clock.now_utc()
         affect = self._affect_scope(scope_id, affect_scope)
+        # character_id belongs to the soul when there is one (one soul, many relationships)
+        await self._ensure_binding(affect, character_id)
         profile = await self.profile_for(scope_id, affect_scope=affect_scope)
         schedule = await self.store.get_proactive_schedule(scope_id)
         anchor = await self.store.get_world_anchor(scope_id)
