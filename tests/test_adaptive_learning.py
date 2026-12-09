@@ -321,3 +321,38 @@ def test_profile_api_keeps_learning_settings_on_unrelated_patch(tmp_path: Path) 
         status = client.get("/v1/learning/u:api", headers=h)
         assert status.status_code == 200 and status.json()["outreach_multiplier"] == 1.0
         assert client.get("/v1/learning/u:api").status_code == 401
+
+
+def test_learning_status_through_the_multitenant_gateway(tmp_path: Path) -> None:
+    """Tenant keys reach /v1/learning, scoped to their own namespace (as on brain.drydock.co)."""
+    for key in ("BRAIN_CONTROL_NO_AUTH", "BRAIN_CONTROL_API_KEY"):
+        os.environ.pop(key, None)
+    db = tmp_path / "gw.db"
+
+    async def seed() -> None:
+        store = AsyncSQLiteStateStore(db)
+        await store.initialize()
+        try:
+            st = LearningState(reward_sum=1.5, reward_count=3)
+            assert await store.commit_learning_state("t$acme$u:1", st.to_dict(), expected_rev=0)
+        finally:
+            await store.close()
+
+    asyncio.run(seed())
+    app = create_control_plane_app(store=AsyncSQLiteStateStore(db), api_key="master-key")
+    op = {"X-API-Key": "master-key"}
+    with TestClient(app) as client:
+        acme = client.post("/v1/admin/tenants", headers=op, json={"tenant_id": "acme"}).json()["api_key"]
+        beta = client.post("/v1/admin/tenants", headers=op, json={"tenant_id": "beta"}).json()["api_key"]
+
+        own = client.get("/v1/learning/u:1", headers={"X-API-Key": acme})
+        assert own.status_code == 200, own.text
+        assert own.json()["scope_id"] == "u:1"  # internal t$acme$ prefix is stripped
+        assert own.json()["pending_outcomes"] == 3 and own.json()["pending_reward_mean"] == 0.5
+
+        other = client.get("/v1/learning/u:1", headers={"X-API-Key": beta})
+        assert other.status_code == 200 and other.json()["pending_outcomes"] == 0
+
+        spoof = client.get("/v1/learning/t$acme$u:1", headers={"X-API-Key": beta})
+        assert spoof.status_code == 403
+        assert client.get("/v1/learning/t$acme$u:1").status_code == 403
