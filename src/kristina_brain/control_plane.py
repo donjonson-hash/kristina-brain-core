@@ -248,6 +248,10 @@ class ProfilePatchRequest(BaseModel):
     proactive_threshold: float | None = Field(default=None, gt=0.0, le=1.0)
     proactive_cooldown_seconds: int | None = Field(default=None, ge=0)
     enable_slow_modes_in_decisions: bool | None = None
+    adaptive_learning: bool | None = None
+    learning_reply_window_hours: float | None = Field(default=None, ge=0.5, le=168.0)
+    learning_auto_sleep_interval_hours: float | None = Field(default=None, ge=1.0, le=168.0)
+    learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
 
 
 class IngestRequest(BaseModel):
@@ -414,6 +418,10 @@ def create_control_plane_app(
             "proactive_threshold": p.proactive_threshold,
             "proactive_cooldown_seconds": p.proactive_cooldown_seconds,
             "enable_slow_modes_in_decisions": p.enable_slow_modes_in_decisions,
+            "adaptive_learning": p.adaptive_learning,
+            "learning_reply_window_hours": p.learning_reply_window_hours,
+            "learning_auto_sleep_interval_hours": p.learning_auto_sleep_interval_hours,
+            "learning_max_outreach_shift": p.learning_max_outreach_shift,
             "traits": p.traits.to_dict(),
         }
 
@@ -446,6 +454,24 @@ def create_control_plane_app(
                     patch.enable_slow_modes_in_decisions
                     if patch.enable_slow_modes_in_decisions is not None
                     else p.enable_slow_modes_in_decisions
+                ),
+                adaptive_learning=(
+                    patch.adaptive_learning if patch.adaptive_learning is not None else p.adaptive_learning
+                ),
+                learning_reply_window_hours=(
+                    patch.learning_reply_window_hours
+                    if patch.learning_reply_window_hours is not None
+                    else p.learning_reply_window_hours
+                ),
+                learning_auto_sleep_interval_hours=(
+                    patch.learning_auto_sleep_interval_hours
+                    if patch.learning_auto_sleep_interval_hours is not None
+                    else p.learning_auto_sleep_interval_hours
+                ),
+                learning_max_outreach_shift=(
+                    patch.learning_max_outreach_shift
+                    if patch.learning_max_outreach_shift is not None
+                    else p.learning_max_outreach_shift
                 ),
                 appraisal_system_prompt=p.appraisal_system_prompt,
                 persona_system_prompt=p.persona_system_prompt,
@@ -565,6 +591,12 @@ def create_control_plane_app(
     async def neuro_graph_endpoint(scope_id: str) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
         return await eng.synapses.inspect_graph(scope_id)
+
+    @app.get("/v1/learning/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def learning_status(scope_id: str) -> dict[str, Any]:
+        """Состояние петли самообучения скоупа: награды, исходы, множитель проактивности."""
+        eng: BrainEngine = state_holder["engine"]
+        return await eng.get_learning_status(scope_id)
 
     @app.post("/v1/sleep/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def sleep_endpoint(

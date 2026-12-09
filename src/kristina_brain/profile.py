@@ -66,6 +66,12 @@ class PersonaProfile:
     proactive_threshold: float = 0.62
     proactive_cooldown_seconds: int = 7200
     enable_slow_modes_in_decisions: bool = False  # Флаг активации влияния 12 медленных мод (вместо только shadow)
+    # Замкнутая петля самообучения (learning.py): награда из исходов проактивных
+    # сообщений, автоматический сон в тихие часы, влияние выученных синапсов на решение.
+    adaptive_learning: bool = False
+    learning_reply_window_hours: float = 12.0
+    learning_auto_sleep_interval_hours: float = 20.0
+    learning_max_outreach_shift: float = 0.15
     appraisal_system_prompt: str = (
         "You are an objective cognitive appraisal classifier for an autonomous agent. "
         "Evaluate the incoming user message and return strict JSON."
@@ -82,6 +88,12 @@ class PersonaProfile:
             raise ValueError(f"Invalid proactive_threshold={self.proactive_threshold}")
         if self.proactive_cooldown_seconds < 0:
             raise ValueError("proactive_cooldown_seconds must be >= 0")
+        if not (0.5 <= self.learning_reply_window_hours <= 168.0):
+            raise ValueError("learning_reply_window_hours must be within [0.5, 168]")
+        if not (1.0 <= self.learning_auto_sleep_interval_hours <= 168.0):
+            raise ValueError("learning_auto_sleep_interval_hours must be within [1, 168]")
+        if not (0.0 <= self.learning_max_outreach_shift <= 0.5):
+            raise ValueError("learning_max_outreach_shift must be within [0, 0.5]")
 
     def is_night_at(self, local_hour: int) -> bool:
         start_h, end_h = self.night_hours
@@ -125,6 +137,10 @@ class PersonaProfile:
             proactive_threshold=float(data.get("proactive_threshold", 0.62)),
             proactive_cooldown_seconds=int(data.get("proactive_cooldown_seconds", 7200)),
             enable_slow_modes_in_decisions=bool(data.get("enable_slow_modes_in_decisions", False)),
+            adaptive_learning=bool(data.get("adaptive_learning", False)),
+            learning_reply_window_hours=float(data.get("learning_reply_window_hours", 12.0)),
+            learning_auto_sleep_interval_hours=float(data.get("learning_auto_sleep_interval_hours", 20.0)),
+            learning_max_outreach_shift=float(data.get("learning_max_outreach_shift", 0.15)),
             appraisal_system_prompt=str(
                 data.get(
                     "appraisal_system_prompt",

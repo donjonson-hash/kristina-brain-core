@@ -154,6 +154,12 @@ class StateStore(Protocol):
         self, scope_id: str, graph: Mapping[str, Any], *, expected_rev: int
     ) -> bool: ...
 
+    # --- Самообучение (learning.py): состояние петли наград с CAS-ревизией ---
+    async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None: ...
+    async def commit_learning_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_rev: int
+    ) -> bool: ...
+
     # --- Приватная Shadow-телеметрия решений без PII ---
     async def insert_shadow_telemetry_once(self, row: Mapping[str, Any]) -> bool: ...
     async def list_shadow_telemetry(
@@ -399,6 +405,16 @@ class AsyncSQLiteStateStore:
                     CREATE TABLE IF NOT EXISTS brain_homeostasis_states (
                         scope_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_learning_states (
+                        scope_id TEXT PRIMARY KEY,
+                        state_json TEXT NOT NULL,
+                        rev INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT NOT NULL
                     )
                     """
@@ -1313,6 +1329,61 @@ class AsyncSQLiteStateStore:
         # Безусловная запись (rev инкрементируется атомарно; pulse_seq/last_packets
         # сохраняются из предыдущей версии, если не переданы явно).
         await self.commit_neural_graph(scope_id, graph, expected_rev=-1)
+
+    async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None:
+        """Состояние петли самообучения + "rev" для CAS (None, если записей нет)."""
+
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT state_json, rev FROM brain_learning_states WHERE scope_id = ?",
+                (scope_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            data = json.loads(row["state_json"])
+            out = dict(data) if isinstance(data, Mapping) else {}
+            out["rev"] = int(row["rev"])
+            return out
+
+        return await self._run(_op)
+
+    async def commit_learning_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_rev: int
+    ) -> bool:
+        """CAS-запись: проходит, только если текущий rev == expected_rev (0 — записи нет)."""
+        payload = {k: v for k, v in dict(state).items() if k != "rev"}
+        serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                row = conn.execute(
+                    "SELECT rev FROM brain_learning_states WHERE scope_id = ?", (scope_id,)
+                ).fetchone()
+                cur_rev = int(row["rev"]) if row is not None else 0
+                if cur_rev != int(expected_rev):
+                    conn.execute("ROLLBACK;")
+                    return False
+                conn.execute(
+                    """
+                    INSERT INTO brain_learning_states (scope_id, state_json, rev, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(scope_id) DO UPDATE SET
+                        state_json = excluded.state_json,
+                        rev = excluded.rev,
+                        updated_at = excluded.updated_at
+                    """,
+                    (scope_id, serialized, cur_rev + 1, now_iso),
+                )
+                conn.execute("COMMIT;")
+                return True
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+
+        return await self._run(_op)
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
         def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:

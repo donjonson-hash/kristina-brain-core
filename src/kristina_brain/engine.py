@@ -8,8 +8,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
-from datetime import timedelta
+import logging
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
 from .appraisal import Appraisal, CognitiveAppraiser
@@ -32,9 +33,15 @@ from .dialogue import (
 from .emotions import AsyncEmotionalCore, EmotionalEvent
 from .homeostasis import PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
+from .learning import (
+    IGNORED_REWARD,
+    LearningState,
+    outreach_multiplier,
+    reply_reward,
+)
 from .llm_provider import LLMProvider
 from .modes import AsyncOrganismModes
-from .neuro import NeuromodulatorField, SynapticGraphEngine
+from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_KRISTINA_PROFILE, PersonaProfile
@@ -43,6 +50,8 @@ from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
+
+logger = logging.getLogger(__name__)
 
 
 class BrainEngine:
@@ -234,6 +243,24 @@ class BrainEngine:
                         plan={"source_quote": appraisal.source_quote, "reaction": appraisal.reaction},
                     )
 
+            learning_outcome: dict[str, Any] | None = None
+            if (
+                self.profile.adaptive_learning
+                and fast_state.get("event_applied", False)
+                and schedule.last_proactive_at is not None
+                and (
+                    schedule.last_user_activity is None
+                    or schedule.last_user_activity <= schedule.last_proactive_at
+                )
+            ):
+                learning_outcome = await self._evaluate_reply_outcome(
+                    scope_id,
+                    proactive_at=schedule.last_proactive_at,
+                    reaction=reaction,
+                    intensity=intensity,
+                    at=utc_now,
+                )
+
             if fast_state.get("event_applied", False):
                 await self.store.upsert_proactive_schedule(
                     ProactiveScheduleRecord(
@@ -323,6 +350,7 @@ class BrainEngine:
                     for m in dominant_modes
                 ],
                 "homeostasis": _hm_telemetry,
+                "learning_outcome": learning_outcome,
             }
         except BaseException:
             # BaseException + shield: asyncio.CancelledError во время ожидания
@@ -379,6 +407,16 @@ class BrainEngine:
             "counterparty_is_night": dual_clock["counterparty_is_night"],
         }
 
+        learning: dict[str, Any] = {"enabled": bool(self.profile.adaptive_learning)}
+        if self.profile.adaptive_learning:
+            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, schedule, utc_now)
+            weights = await self.synapses.synapse_weights(scope_id)
+            multiplier = outreach_multiplier(
+                weights, DEFAULT_SYNAPSE_WEIGHTS, self.profile.learning_max_outreach_shift
+            )
+            learning["outreach_multiplier"] = multiplier
+            ctx["learned_outreach_multiplier"] = multiplier
+
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
             self.decision_engine,
@@ -427,6 +465,17 @@ class BrainEngine:
                     score=0.0,
                     reason="cooldown",
                 )
+            elif self.profile.adaptive_learning:
+                # Credit assignment: mark the outreach pathway (silence -> rapport ->
+                # outreach gate) as eligible, so the reward for this message lands on it.
+                vec = fast_state.get("state", fast_state)
+                await self.pulse_synapses(
+                    scope_id,
+                    {
+                        "sensor_silence_window": min(1.0, 0.5 + hours_since_contact / 24.0),
+                        "sensor_warmth": float(vec.get("happiness", 0.5)),
+                    },
+                )
 
         for_llm = fast_state["for_llm"]
         if dual_clock["prompt_line"]:
@@ -437,6 +486,8 @@ class BrainEngine:
             chem_dict={},
             is_quiet=bool(fast_state.get('is_night', False)),
         )
+        if self.profile.adaptive_learning and bool(fast_state.get("is_night", False)):
+            learning["auto_sleep"] = await self._maybe_auto_sleep(scope_id, utc_now)
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -458,6 +509,133 @@ class BrainEngine:
             },
             "fast_state_for_llm": for_llm,
             "homeostasis": _hb_hm,
+            "learning": learning,
+        }
+
+    # --- Замкнутая петля самообучения (learning.py) -------------------------------
+
+    async def _update_learning_state(
+        self, scope_id: str, mutate: Callable[[LearningState], bool]
+    ) -> LearningState | None:
+        """CAS read-modify-write; mutate возвращает False, если менять нечего."""
+        for _ in range(8):
+            raw = await self.store.get_learning_state(scope_id)
+            rev = int(raw.get("rev", 0)) if raw else 0
+            state = LearningState.from_dict(raw)
+            if not mutate(state):
+                return None
+            if await self.store.commit_learning_state(scope_id, state.to_dict(), expected_rev=rev):
+                return state
+        logger.warning("learning state for %s: CAS contention, update skipped", scope_id)
+        return None
+
+    async def _record_outcome(
+        self, scope_id: str, proactive_at: datetime, outcome: str, reward: float, at: datetime
+    ) -> dict[str, Any] | None:
+        def mutate(st: LearningState) -> bool:
+            if st.evaluated_proactive_at is not None and (
+                datetime.fromisoformat(st.evaluated_proactive_at) >= proactive_at
+            ):
+                return False  # этот проактивный контакт уже оценён (ровно один раз)
+            st.record(proactive_at, outcome, reward, at)
+            return True
+
+        state = await self._update_learning_state(scope_id, mutate)
+        if state is None:
+            return None
+        return {"outcome": outcome, "reward": reward, "pending_rewards": state.reward_count}
+
+    async def _evaluate_reply_outcome(
+        self,
+        scope_id: str,
+        *,
+        proactive_at: datetime,
+        reaction: str,
+        intensity: float,
+        at: datetime,
+    ) -> dict[str, Any] | None:
+        window = self.profile.learning_reply_window_hours
+        latency_h = max(0.0, (at - proactive_at).total_seconds() / 3600.0)
+        if latency_h > window:
+            return await self._record_outcome(scope_id, proactive_at, "ignored", IGNORED_REWARD, at)
+        reward = reply_reward(reaction, intensity, latency_h, window)
+        return await self._record_outcome(scope_id, proactive_at, "replied", reward, at)
+
+    async def _evaluate_ignored_outcome(
+        self, scope_id: str, schedule: ProactiveScheduleRecord, at: datetime
+    ) -> dict[str, Any] | None:
+        proactive_at = schedule.last_proactive_at
+        if proactive_at is None:
+            return None
+        if schedule.last_user_activity is not None and schedule.last_user_activity > proactive_at:
+            return None  # ответ уже был (оценивается в ingest)
+        if (at - proactive_at) < timedelta(hours=self.profile.learning_reply_window_hours):
+            return None  # окно ответа ещё открыто
+        return await self._record_outcome(scope_id, proactive_at, "ignored", IGNORED_REWARD, at)
+
+    async def _maybe_auto_sleep(self, scope_id: str, at: datetime) -> dict[str, Any] | None:
+        """Сон в тихие часы агента не чаще раза в learning_auto_sleep_interval_hours.
+
+        Слот сна захватывается CAS-записью, поэтому из параллельных heartbeat'ов
+        (в том числе разных воркеров) спит ровно один. Награда — средняя по исходам
+        с прошлого сна; при сбое консолидации она возвращается в копилку.
+        """
+        interval = timedelta(hours=self.profile.learning_auto_sleep_interval_hours)
+        claimed: dict[str, Any] = {}
+
+        def claim(st: LearningState) -> bool:
+            if st.last_auto_sleep_at is not None and at - datetime.fromisoformat(st.last_auto_sleep_at) < interval:
+                return False
+            claimed.update(
+                previous_sleep_at=st.last_auto_sleep_at,
+                reward=st.mean_reward,
+                reward_sum=st.reward_sum,
+                reward_count=st.reward_count,
+            )
+            st.last_auto_sleep_at = at.isoformat()
+            st.reward_sum = 0.0
+            st.reward_count = 0
+            return True
+
+        if await self._update_learning_state(scope_id, claim) is None:
+            return None
+        try:
+            report = await self.run_sleep_consolidation(scope_id, reward_signal=float(claimed["reward"]))
+        except Exception:
+            logger.exception("auto sleep consolidation failed for %s; rewards restored", scope_id)
+
+            def restore(st: LearningState) -> bool:
+                st.reward_sum += float(claimed["reward_sum"])
+                st.reward_count += int(claimed["reward_count"])
+                st.last_auto_sleep_at = claimed["previous_sleep_at"]
+                return True
+
+            await self._update_learning_state(scope_id, restore)
+            return {"ran": False, "error": "consolidation_failed"}
+        return {
+            "ran": True,
+            "reward_signal": claimed["reward"],
+            "outcomes_used": claimed["reward_count"],
+            "synapses_adjusted": report["synapses_adjusted"],
+            "synapse_deltas": report["synapse_deltas"],
+            "modes_drifted": report["modes_drifted"],
+        }
+
+    async def get_learning_status(self, scope_id: str) -> dict[str, Any]:
+        """Наблюдаемость петли: копилка наград, последние исходы, текущий множитель."""
+        raw = await self.store.get_learning_state(scope_id)
+        state = LearningState.from_dict(raw)
+        weights = await self.synapses.synapse_weights(scope_id)
+        return {
+            "scope_id": scope_id,
+            "enabled": bool(self.profile.adaptive_learning),
+            "pending_reward_mean": state.mean_reward,
+            "pending_outcomes": state.reward_count,
+            "last_auto_sleep_at": state.last_auto_sleep_at,
+            "recent_outcomes": state.recent_outcomes,
+            "outreach_multiplier": outreach_multiplier(
+                weights, DEFAULT_SYNAPSE_WEIGHTS, self.profile.learning_max_outreach_shift
+            ),
         }
 
     async def record_assistant_reply(
