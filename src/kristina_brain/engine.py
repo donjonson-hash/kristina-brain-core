@@ -31,7 +31,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import AsyncEmotionalCore, EmotionalEvent
-from .homeostasis import PersistentHomeostasisManager
+from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
     IGNORED_REWARD,
@@ -450,6 +450,23 @@ class BrainEngine:
                 share_boost=share_boost,
             )
 
+        homeostatic_drive: dict[str, Any] = {"enabled": bool(self.profile.homeostasis_in_decisions)}
+        if self.profile.homeostasis_in_decisions:
+            hb_chem = NeuromodulatorField.from_brain_state(
+                fast_state, await self.modes.snapshot(scope_id), is_quiet_hours=bool(fast_state.get("is_night"))
+            )
+            signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+            hold_reason: str | None = None
+            if signals["regime"] == CognitiveRegime.PROTECTIVE_TORPOR.value:
+                hold_reason = "homeostatic_torpor"
+            elif signals["regime"] == CognitiveRegime.BIOROBOT_REFLEX.value:
+                hold_reason = "homeostatic_biorobot"
+            elif signals["gaba"] >= self.profile.gaba_outreach_brake:
+                hold_reason = "gaba_brake"
+            if hold_reason is not None:
+                ctx["homeostatic_hold_reason"] = hold_reason
+            homeostatic_drive.update(signals, hold_reason=hold_reason)
+
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
             self.decision_engine,
@@ -545,6 +562,7 @@ class BrainEngine:
             "homeostasis": _hb_hm,
             "learning": learning,
             "neural_gates": neural_gates,
+            "homeostatic_drive": homeostatic_drive,
         }
 
     # --- Замкнутая петля самообучения (learning.py) -------------------------------

@@ -9,6 +9,13 @@
 - Новая таблица `brain_learning_states` (SQLite и Postgres, CAS по ревизии; в Postgres — `SELECT … FOR UPDATE`), `GET /v1/learning/{scope_id}`, поля профиля в `GET/PUT /v1/profile` (PUT больше не сбрасывает их при изменении других полей), ключ `learning` в ответе heartbeat и `learning_outcome` в ответе ingest.
 - `GET /v1/learning/{scope_id}` доступен и для тенант-ключей `be_live_` через мультитенантный шлюз: scope переписывается в пространство тенанта, префикс `t$…$` из ответа убирается, чужой namespace — 403.
 
+## [Unreleased] — Проводка отделов мозга в решение
+Каждая связь включается своим флагом профиля (все **выключены** по умолчанию; при выключенных флагах решения не меняются). Флаги и параметры доступны в `GET/PUT /v1/profile`.
+- **Нервная сеть → воля** (`neural_gates_in_decisions`). Срабатывание `gate_urgent_escalation` держит проактивность `urgent_gate_hold_hours` (6 ч), причина решения `urgent_escalation_hold`. Раньше это проверял только клиентский помощник SDK. Срабатывание `gate_creative_imagination` в окне `creative_gate_window_hours` (12 ч) прибавляет `creative_gate_share_boost` (0.12) к желанию поделиться. Heartbeat отдаёт блок `neural_gates`.
+- **Гомеостаз → воля** (`homeostasis_in_decisions`). В защитном оцепенении и в режиме «биоробот» агент не пишет первым (`homeostatic_torpor`, `homeostatic_biorobot`), под ГАМК-тормозом не ниже `gaba_outreach_brake` (0.55, порог арбитра Drydock) — тоже (`gaba_brake`). Сигналы только читаются, heartbeat ничего не сохраняет в гомеостаз. Heartbeat отдаёт блок `homeostatic_drive`.
+- **Настроение для продукта.** `ResponsePacing.mood` (`calm` / `curious` / `tired`) в ответе ingest (`response_pacing.mood`) и heartbeat (`mood`). Тексты голоса персоны остаются в продукте.
+- Шина подагентов в цикл ingest/heartbeat сознательно **не** подключена: её кризисная ветка дублирует ноцицепцию, которую ingest уже вносит через гомеостаз, а ветки привычек и правил нужны B2B-действиям, не диалогу.
+
 ## [1.7.0] — 2026-12-08 (RFC 8785 receipts, safe tenant key rotation)
 
 Схема БД не меняется (колонки `label`/`last_used_ts` в `brain_api_keys` уже есть с 1.6.0), миграций нет.

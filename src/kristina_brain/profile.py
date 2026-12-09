@@ -78,6 +78,10 @@ class PersonaProfile:
     urgent_gate_hold_hours: float = 6.0
     creative_gate_window_hours: float = 12.0
     creative_gate_share_boost: float = 0.12
+    # Гомеостаз в решении (v1.9.0): истощённый агент (оцепенение, «биоробот») и агент
+    # под ГАМК-тормозом не пишет первым.
+    homeostasis_in_decisions: bool = False
+    gaba_outreach_brake: float = 0.55
     appraisal_system_prompt: str = (
         "You are an objective cognitive appraisal classifier for an autonomous agent. "
         "Evaluate the incoming user message and return strict JSON."
@@ -106,6 +110,8 @@ class PersonaProfile:
             raise ValueError("creative_gate_window_hours must be within [0.25, 72]")
         if not (0.0 <= self.creative_gate_share_boost <= 0.5):
             raise ValueError("creative_gate_share_boost must be within [0, 0.5]")
+        if not (0.2 <= self.gaba_outreach_brake <= 1.0):
+            raise ValueError("gaba_outreach_brake must be within [0.2, 1]")
 
     def is_night_at(self, local_hour: int) -> bool:
         start_h, end_h = self.night_hours
@@ -157,6 +163,8 @@ class PersonaProfile:
             urgent_gate_hold_hours=float(data.get("urgent_gate_hold_hours", 6.0)),
             creative_gate_window_hours=float(data.get("creative_gate_window_hours", 12.0)),
             creative_gate_share_boost=float(data.get("creative_gate_share_boost", 0.12)),
+            homeostasis_in_decisions=bool(data.get("homeostasis_in_decisions", False)),
+            gaba_outreach_brake=float(data.get("gaba_outreach_brake", 0.55)),
             appraisal_system_prompt=str(
                 data.get(
                     "appraisal_system_prompt",

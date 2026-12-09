@@ -198,3 +198,97 @@ def test_hold_window_is_measured_from_the_last_fire() -> None:
     assert _gate_active(now - timedelta(hours=5, minutes=59), now, timedelta(hours=6)) is True
     assert _gate_active(now - timedelta(hours=6), now, timedelta(hours=6)) is False
     assert _gate_active(now - timedelta(hours=1), now, timedelta(0)) is False
+
+
+# -- homeostasis in the decision --------------------------------------------------------
+
+
+def test_homeostatic_hold_blocks_outreach() -> None:
+    strong = {"talk": 0.95, "share": 0.2, "ask": 0.2, "be_alone": 0.0}
+    for reason in ("homeostatic_torpor", "homeostatic_biorobot", "gaba_brake"):
+        dec = DecisionEngine(threshold=0.5).decide(strong, {"homeostatic_hold_reason": reason}, now=NOON)
+        assert dec.action == "none" and dec.reason == reason
+
+
+async def _set_homeostasis(eng: BrainEngine, scope: str, *, v_cognitive: float | None = None, gaba: float | None = None) -> None:
+    from kristina_brain.homeostasis import NeurotransmitterPool
+
+    st = await eng.homeostasis.load_state(scope)
+    if v_cognitive is not None:
+        st.energy.v_cognitive = v_cognitive
+    if gaba is not None:
+        st.nt_override = NeurotransmitterPool(da=0.5, ne=0.2, sht=0.6, ox=0.5, gaba=gaba)
+    await eng.homeostasis.save_state(scope, st)
+
+
+@pytest.mark.asyncio
+async def test_flag_off_homeostasis_does_not_touch_the_decision(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path)
+    try:
+        await _set_homeostasis(eng, "u:1", v_cognitive=0.02, gaba=0.9)
+        hb = await eng.heartbeat_tick("u:1")
+        assert hb["effective_decision"]["reason"] not in ("homeostatic_torpor", "homeostatic_biorobot", "gaba_brake")
+        assert hb["homeostatic_drive"] == {"enabled": False}
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_exhausted_agent_does_not_initiate(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path, homeostasis_in_decisions=True)
+    try:
+        await _set_homeostasis(eng, "u:1", v_cognitive=0.02)
+        hb = await eng.heartbeat_tick("u:1", commit_proactive_send=True)
+        assert hb["effective_decision"]["action"] == "none"
+        assert hb["effective_decision"]["reason"] == "homeostatic_torpor"
+        assert hb["homeostatic_drive"]["regime"] == "torpor"
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_gaba_brake_holds_outreach(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path, homeostasis_in_decisions=True, gaba_outreach_brake=0.55)
+    try:
+        await _set_homeostasis(eng, "u:1", gaba=0.7)
+        hb = await eng.heartbeat_tick("u:1")
+        assert hb["effective_decision"]["reason"] == "gaba_brake"
+        assert hb["homeostatic_drive"]["gaba"] == pytest.approx(0.7)
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_rested_agent_decides_as_before(tmp_path: Path) -> None:
+    for sub in ("on", "off"):
+        (tmp_path / sub).mkdir()
+    eng_on, _ = await _engine(tmp_path / "on", homeostasis_in_decisions=True)
+    eng_off, _ = await _engine(tmp_path / "off")
+    try:
+        on = await eng_on.heartbeat_tick("u:1")
+        off = await eng_off.heartbeat_tick("u:1")
+        assert on["homeostatic_drive"]["hold_reason"] is None
+        assert on["effective_decision"] == off["effective_decision"]
+    finally:
+        await eng_on.shutdown()
+        await eng_off.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_does_not_persist_homeostasis_side_effects(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path, homeostasis_in_decisions=True)
+    try:
+        await _set_homeostasis(eng, "u:1", v_cognitive=0.02)
+        before = await eng.homeostasis.load_state("u:1")
+        await eng.heartbeat_tick("u:1")
+        after = await eng.homeostasis.load_state("u:1")
+        assert after.energy.torpor_locked == before.energy.torpor_locked
+    finally:
+        await eng.shutdown()
+
+
+def test_profile_validates_gaba_brake() -> None:
+    for bad in (0.1, 1.5):
+        with pytest.raises(ValueError):
+            _profile(gaba_outreach_brake=bad)
+    assert PersonaProfile.from_dict({"persona_id": "p", "homeostasis_in_decisions": True}).homeostasis_in_decisions

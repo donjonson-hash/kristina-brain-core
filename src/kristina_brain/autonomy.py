@@ -131,6 +131,11 @@ class DecisionEngine:
         if bool(ctx.get("urgent_gate_active", False)):
             return AutonomousDecision(action="none", intention=None, score=0.0, reason="urgent_escalation_hold")
 
+        # 3b. Гомеостаз: истощение или ГАМК-тормоз — агент бережёт себя и не пишет первым.
+        hold_reason = ctx.get("homeostatic_hold_reason")
+        if hold_reason:
+            return AutonomousDecision(action="none", intention=None, score=0.0, reason=str(hold_reason))
+
         # 4. DualClockGate: сначала проверяем ночь агента, затем ночь в часовом поясе собеседника
         if bool(ctx.get("is_night", False)):
             return AutonomousDecision(action="none", intention=None, score=0.0, reason="quiet_hours")

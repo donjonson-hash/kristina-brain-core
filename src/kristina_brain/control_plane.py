@@ -256,6 +256,8 @@ class ProfilePatchRequest(BaseModel):
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
     creative_gate_share_boost: float | None = Field(default=None, ge=0.0, le=0.5)
+    homeostasis_in_decisions: bool | None = None
+    gaba_outreach_brake: float | None = Field(default=None, ge=0.2, le=1.0)
 
 
 class IngestRequest(BaseModel):
@@ -430,6 +432,8 @@ def create_control_plane_app(
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
             "creative_gate_share_boost": p.creative_gate_share_boost,
+            "homeostasis_in_decisions": p.homeostasis_in_decisions,
+            "gaba_outreach_brake": p.gaba_outreach_brake,
             "traits": p.traits.to_dict(),
         }
 
@@ -488,6 +492,8 @@ def create_control_plane_app(
                         "urgent_gate_hold_hours",
                         "creative_gate_window_hours",
                         "creative_gate_share_boost",
+                        "homeostasis_in_decisions",
+                        "gaba_outreach_brake",
                     )
                 },
                 appraisal_system_prompt=p.appraisal_system_prompt,
