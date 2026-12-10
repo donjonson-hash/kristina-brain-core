@@ -117,8 +117,14 @@ class ContextSchema:
         """
         if action not in self.actions:
             raise ValueError(f"unknown action {action!r} for schema {self.name} v{self.version}")
+        return self.validate_features(features)
+
+    def validate_features(self, features: Mapping[str, Any] | None) -> dict[str, str]:
+        """Normalise a feature set for a forecast request (same all-or-none rule)."""
         if not features:
             return {}
+        if not isinstance(features, Mapping):
+            raise ValueError("features must be an object")
         allowed = self.feature_values
         given = {str(k): str(v).lower() if isinstance(v, bool) else str(v) for k, v in features.items()}
         if set(given) != set(allowed):
