@@ -517,7 +517,10 @@ class EpistemicPriorEngine:
             if pain_pulse is not None and pain_pulse.intensity >= 0.50:
                 rec.promoted_to_habit = False
         elif reward_rpe > 0.0:
-            gain = pain_pulse.intensity if pain_pulse is not None else reward_rpe
+            # Множитель роста — сама награда. Раньше при наличии болевого импульса
+            # бралась его интенсивность (зеркальная копия негативной ветки): боль
+            # при ПОЛОЖИТЕЛЬНОМ исходе не должна усиливать доверие (ревизия 2026-12-10).
+            gain = reward_rpe
             rec.alpha += 1.0 + 1.5 * max(0.0, min(1.0, gain))
             rec.confirmations += 1
 

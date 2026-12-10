@@ -35,6 +35,13 @@ MERIT_DELIVERED = "delivered"
 MERIT_OWED = "owed"
 MERIT_UNDETERMINED = "undetermined"
 
+BUNDLE_ENGINE_VERSION = "kristina-1.4.4"
+"""Идентификатор ФОРМАТА бандла, а не версия движка (движок версионируется
+самостоятельно: 1.13.0 и далее). Входит в digest binding цепочки
+runtime_chain — смена значения ломает верификацию ранее выданных квитанций.
+Менять ТОЛЬКО синхронно с новой версией контракта бандла и полной
+перегенерацией golden-фикстур shipit (tests/scan/conformal/)."""
+
 
 def shipit_digest(value: Any) -> str:
     """Побайтовый эквивалент app.scan.evidence.client_runtime_chain.digest из shipit."""
@@ -97,7 +104,7 @@ def build_shipit_runtime_record(
 
 
 def build_shipit_runtime_chain(
-    record: Mapping[str, Any], engine_version: str = "kristina-1.4.4"
+    record: Mapping[str, Any], engine_version: str = BUNDLE_ENGINE_VERSION
 ) -> dict[str, Any]:
     """Точная репликация app.scan.evidence.client_runtime_chain.runtime_chain."""
     binding: dict[str, Any] = {
@@ -279,7 +286,7 @@ def evaluate_bus_merit(result: BusDispatchResult) -> BridgeMeritVerdict:
 def export_shipit_bundle(
     result: BusDispatchResult,
     *,
-    engine_version: str = "kristina-1.4.4",
+    engine_version: str = BUNDLE_ENGINE_VERSION,
     run_id: str | None = None,
 ) -> dict[str, Any]:
     """Собирает полный Zero-PII пакет для импорта из R&D-лаборатории в SaaS shipit."""

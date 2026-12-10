@@ -45,6 +45,23 @@ async def test_drift_is_independent_of_heartbeat_cadence(tmp_path: Path, start: 
 
 
 @pytest.mark.asyncio
+async def test_night_drift_is_capped_at_one_hour_per_call_by_design(tmp_path: Path) -> None:
+    """A single long gap counts at most ONE hour of night — the documented exception.
+
+    The per-call cap keeps idle gaps from crushing the fast state (recovery is
+    relaxation's and sleep's job; without it one call after a 52h idle would
+    book 16h of night and kill the «recovers after the conflict» scenario —
+    measured 2026-12-10). The accepted trade-off is that sparse callers
+    undercount night drift. This pins the contract so changing it stays a
+    deliberate act. See the night-drift comment in emotions.py.
+    """
+    hourly = await _run(tmp_path, NIGHT, 60, 3)   # 3 x 1h gaps -> 3h of night counted
+    sparse = await _run(tmp_path, NIGHT, 180, 3)  # 1 x 3h gap  -> 1h counted (the cap)
+    assert hourly["energy"] < sparse["energy"] - 0.05, (hourly, sparse)
+    assert hourly["creativity"] > sparse["creativity"] + 0.02, (hourly, sparse)
+
+
+@pytest.mark.asyncio
 async def test_night_does_not_drain_energy_to_zero_with_minute_ticks(tmp_path: Path) -> None:
     state = await _run(tmp_path, NIGHT, 1, 3)
     assert state["energy"] > 0.3
