@@ -131,11 +131,17 @@ def simulate(
     seed: int = 7,
     predictors: Mapping[str, PlayerForecaster] | None = None,
     bot: str = "markov_decayed",
+    bot_feature: bool = False,
 ) -> BacktestRun:
     """Play ``decisions`` decisions; every predictor scores the same realised sequence.
 
     The ``bot`` predictor also drives a :class:`CounterPolicy`. An adaptive player sees
-    the bot's counters and shies away from an action that was just countered.
+    the bot's counters and shies away from an action that was just countered. With
+    ``bot_feature`` the predictors also see the bot's last counter as a context feature:
+    a studio always knows what its own bot did, and without it an adaptive player looks
+    like noise the model cannot explain. Off by default: on players who ignore the bot
+    the extra feature splits the data and costs ~0.03-0.04 nats, so studios should send
+    only features that drive the player's choice.
     """
     preds = dict(predictors) if predictors is not None else default_predictors()
     if bot not in preds:
@@ -148,12 +154,15 @@ def simulate(
     last_countered: str | None = None
     for t in range(decisions):
         feats = _features(rng, feats)
-        decision = policy.decide(preds[bot].predict(player.name, feats))
+        model_feats: dict[str, str] = dict(feats)
+        if bot_feature:
+            model_feats["bot_countered"] = last_countered or "none"
+        decision = policy.decide(preds[bot].predict(player.name, model_feats))
         action = player.policy_at(t)(history, feats, rng)
         if player.adaptive and last_countered is not None and action == last_countered and rng.random() < 0.6:
             action = rng.choice([a for a in ACTIONS if a != last_countered])
         for name, model in preds.items():
-            obs = model.observe(player.name, action, feats)
+            obs = model.observe(player.name, action, model_feats)
             tr = traces[name]
             tr.losses.append(obs.log_loss)
             tr.top_probs.append(obs.forecast.top_probability)

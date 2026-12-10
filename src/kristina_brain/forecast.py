@@ -1,31 +1,35 @@
-"""Player action forecast: variable-order Markov model with decaying counts (stage 1).
+"""Player action forecast: variable-order Markov model with decaying counts.
 
 First domain of the event forecast layer (spec: brainengine-internal
-``docs/specs/player-forecast.md``). A bot predicts a player's next *decision* (not
-frame) from the player's recent decisions and a small discrete game context, then
-decides whether to commit to a counter-tactic. Pure Python, deterministic, no I/O.
+``docs/specs/player-forecast.md``, storage and schemas: ADR-0007). A bot predicts a
+player's next *decision* (not frame) from the player's recent decisions and a small
+discrete game context, then decides whether to commit to a counter-tactic. Pure
+Python, deterministic, no I/O; the cloud persists state through
+:meth:`PlayerForecaster.export_player` and friends.
 
 Model
 -----
-* **Variable-order Markov with backoff.** Context levels, from specific to general:
-  ``(features, last 2 decisions) -> (features, last decision) -> (features) -> ()``.
-  Each level is a Dirichlet estimate whose prior is the next shorter level:
-  ``p = (counts + beta * p_parent) / (n + beta)``. The shortest level backs off to the
-  population prior (all players of this model, i.e. of one tenant), which in turn
-  backs off to uniform. A context seen rarely therefore leans on shorter contexts and
-  on other players, which is what keeps a sparse context from producing noise.
+* **Two context chains, variable order.** The *history* chain H reads only the
+  player's recent decisions: ``() -> (last decision) -> (last 2 decisions)``. The
+  *feature* chain F adds the game context the studio sends: ``(features) ->
+  (features, last decision) -> (features, last 2 decisions)``. Each level is a
+  Dirichlet estimate whose prior is the previous level, with a Witten-Bell escape:
+  ``p = (counts + beta * p_parent) / (n + beta)``, ``beta = concentration * distinct``.
+  H starts from the population's overall distribution, F from the population's
+  distribution in these features; both back off to uniform. Keeping H free of features
+  means a schema change that touches features resets only F: the player's sequence
+  habits survive (ADR-0007).
 * **Decaying counts, two timescales.** Every player keeps a *fast* and a *slow*
-  memory. Decay is expressed as a half-life in decisions
-  (``gamma = 0.5 ** (1 / half_life)``) and runs on the player's global decision
-  counter, applied lazily when a context is read or written, so contexts the player
-  has not visited for a while age too. Discounted counts are an adaptive estimator,
-  not exact Bayesian inference for a fixed action distribution; the effective sample
-  size of a memory is capped at ``1 / (1 - gamma)``.
-* **Online mixing over memories and depths.** Every (memory, context depth) pair is an
-  expert; their predictions are mixed with weights updated by each expert's predictive
-  likelihood (Bayesian model averaging, a light form of context-tree weighting) followed
-  by a small fixed share, so the mixture can switch back after the player changes
-  tactics. On a player who acts at random the short contexts win and the forecast stays
+  memory. Decay is a half-life in decisions (``gamma = 0.5 ** (1 / half_life)``) and
+  runs on the player's global decision counter, applied lazily, so contexts the player
+  has not visited for a while age too. Discounted counts are an adaptive estimator, not
+  exact Bayesian inference for a fixed action distribution; the effective sample size
+  of a memory is capped at ``1 / (1 - gamma)``.
+* **Online mixing over memories and depths.** Every (memory, chain level) pair is an
+  expert; predictions are mixed with weights updated by each expert's predictive
+  likelihood (Bayesian model averaging, a light form of context-tree weighting) plus a
+  small fixed share, so the mixture can switch back after the player changes tactics.
+  On a player who acts at random the short contexts win and the forecast stays
   calibrated; on a sharp combo the long context wins.
 
 Decision
@@ -45,12 +49,15 @@ import math
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 IDLE = "idle"
+STATE_FORMAT = "player-forecast/2"
 # A decayed count above this still counts as "seen" for the Witten-Bell escape.
 _SEEN = 0.05
 Features = Mapping[str, str | int | bool] | None
-_ContextKey = tuple[tuple[tuple[str, str], ...], tuple[int, ...]]
+_FeatureKey = tuple[tuple[str, str], ...]
+_ContextKey = tuple[_FeatureKey, tuple[int, ...]]
 
 
 def decay_factor(half_life: float | None) -> float:
@@ -62,7 +69,7 @@ def decay_factor(half_life: float | None) -> float:
     return float(0.5 ** (1.0 / half_life))
 
 
-def _feature_key(features: Features, use_features: bool) -> tuple[tuple[str, str], ...]:
+def _feature_key(features: Features, use_features: bool) -> _FeatureKey:
     if not use_features or not features:
         return ()
     return tuple(sorted((str(k), str(v)) for k, v in features.items()))
@@ -79,6 +86,7 @@ class _Memory:
 
     def __init__(self, n_actions: int, half_life: float | None) -> None:
         self.n_actions = n_actions
+        self.half_life = half_life
         self.gamma = decay_factor(half_life)
         self.cells: dict[_ContextKey, _Cell] = {}
 
@@ -135,9 +143,9 @@ class PlayerForecaster:
     means no decay. The defaults are the fast + slow pair from the spec: a fast memory with
     a 20-decision half-life and a slow one without decay (a decaying slow memory only
     lost data on the simulator). Defaults were chosen on the stage-1 simulator, see
-    :mod:`kristina_brain.forecast_eval`. Baselines for
-    evaluation are the same class: ``order=0, use_features=False, memories=(None,)`` is
-    "frequency of actions", ``memories=(None,)`` is "Markov with smoothing".
+    :mod:`kristina_brain.forecast_eval`. Baselines for evaluation are the same class:
+    ``order=0, use_features=False, memories=(None,)`` is "frequency of actions",
+    ``memories=(None,)`` is "Markov with smoothing".
     """
 
     def __init__(
@@ -170,6 +178,7 @@ class PlayerForecaster:
         self.use_features = use_features
         self.memory_half_lives = tuple(memories)
         self.concentration = concentration
+        self.population_half_life = population_half_life
         self.fixed_share = fixed_share
         self._population = _Memory(len(acts), population_half_life)
         self._population_step = 0
@@ -178,9 +187,13 @@ class PlayerForecaster:
     # -- internals ----------------------------------------------------------------------
 
     @property
+    def _chain_length(self) -> int:
+        return 1 + self.order
+
+    @property
     def _depths(self) -> int:
-        """Context depths that act as experts: general, [features], last 1..order decisions."""
-        return 1 + (1 if self.use_features else 0) + self.order
+        """Expert slots per memory: chain H, then chain F when features are used."""
+        return self._chain_length * (2 if self.use_features else 1)
 
     def _new_player(self) -> _PlayerState:
         k = len(self.memory_half_lives) * self._depths
@@ -191,60 +204,65 @@ class PlayerForecaster:
             log_weights=[-math.log(k)] * k,
         )
 
-    def _levels(self, feats: tuple[tuple[str, str], ...], history: Sequence[int]) -> list[_ContextKey]:
-        """One context key per depth slot, general to specific.
+    def _chain(self, feats: _FeatureKey, history: Sequence[int]) -> list[_ContextKey]:
+        """Keys of one chain (``feats=()`` for H), general to specific, fixed length.
 
-        Slots are fixed (``_depths``) so that each depth keeps its own mixture weight.
-        A slot that is not available yet (no features given, history shorter than the
-        order) repeats the previous key; :meth:`_smooth_chain` skips repeated keys.
+        A level that is not available yet (history shorter than the order) repeats the
+        previous key; :meth:`_smooth_chain` skips repeated keys.
         """
         hist = tuple(history)
-        levels: list[_ContextKey] = [((), ())]
-        if self.use_features:
-            levels.append((feats, ()) if feats else levels[-1])
+        levels: list[_ContextKey] = [(feats, ())]
         for k in range(1, self.order + 1):
             levels.append((feats, hist[-k:]) if k <= len(hist) else levels[-1])
         return levels
 
+    def _chains(self, feats: _FeatureKey, history: Sequence[int]) -> list[list[_ContextKey]]:
+        chains = [self._chain((), history)]
+        if self.use_features:
+            # Without features the F chain coincides with H: same keys, so the update
+            # stores them once and both chains read the same counts.
+            chains.append(self._chain(feats, history))
+        return chains
+
+    def _smooth(self, memory: _Memory, key: _ContextKey, now: int, base: list[float]) -> list[float]:
+        counts = memory.counts(key, now)
+        if counts is None:
+            return base
+        n = sum(counts)
+        # Witten-Bell escape (as in PPM): the more distinct decisions a context has
+        # produced, the more it leans on the previous level. A sharp combo keeps its
+        # edge, a context where the player does anything backs off.
+        distinct = sum(1 for c in counts if c > _SEEN)
+        beta = self.concentration * max(1, distinct)
+        return [(c + beta * q) / (n + beta) for c, q in zip(counts, base, strict=True)]
+
     def _smooth_chain(self, memory: _Memory, levels: list[_ContextKey], now: int, base: list[float]) -> list[list[float]]:
-        """Interpolated estimate after each depth slot (each one is a mixture expert)."""
+        """Interpolated estimate after each level of a chain (each one is an expert)."""
         out: list[list[float]] = []
         p = base
         previous: _ContextKey | None = None
         for key in levels:
             if key != previous:
-                p = self._smooth(memory, [key], now, p)
+                p = self._smooth(memory, key, now, p)
             previous = key
             out.append(p)
         return out
 
-    def _smooth(self, memory: _Memory, levels: list[_ContextKey], now: int, base: list[float]) -> list[float]:
-        p = base
-        for key in levels:
-            counts = memory.counts(key, now)
-            if counts is None:
-                continue
-            n = sum(counts)
-            # Witten-Bell escape (as in PPM): the more distinct decisions a context has
-            # produced, the more it leans on the shorter context. A sharp combo keeps its
-            # edge, a context where the player does anything backs off.
-            distinct = sum(1 for c in counts if c > _SEEN)
-            beta = self.concentration * max(1, distinct)
-            p = [(c + beta * q) / (n + beta) for c, q in zip(counts, p, strict=True)]
-        return p
-
-    def _population_prior(self, feats: tuple[tuple[str, str], ...]) -> list[float]:
+    def _population_priors(self, feats: _FeatureKey) -> tuple[list[float], list[float]]:
+        """Population prior for chain H (overall) and chain F (in these features)."""
         uniform = [1.0 / len(self.actions)] * len(self.actions)
-        levels: list[_ContextKey] = [((), ())] + ([(feats, ())] if feats else [])
-        return self._smooth(self._population, levels, self._population_step, uniform)
+        overall = self._smooth(self._population, ((), ()), self._population_step, uniform)
+        in_features = self._smooth(self._population, (feats, ()), self._population_step, overall) if feats else overall
+        return overall, in_features
 
-    def _expert_probs(self, state: _PlayerState, feats: tuple[tuple[str, str], ...]) -> list[list[float]]:
-        """Experts = memories x context depths (a light form of context-tree weighting)."""
-        base = self._population_prior(feats)
-        levels = self._levels(feats, state.history)
+    def _expert_probs(self, state: _PlayerState, feats: _FeatureKey) -> list[list[float]]:
+        """Experts = memories x chain levels (a light form of context-tree weighting)."""
+        bases = self._population_priors(feats)
+        chains = self._chains(feats, state.history)
         experts: list[list[float]] = []
         for memory in state.memories:
-            experts.extend(self._smooth_chain(memory, levels, state.step, base))
+            for chain, base in zip(chains, bases, strict=False):
+                experts.extend(self._smooth_chain(memory, chain, state.step, base))
         return experts
 
     @staticmethod
@@ -254,7 +272,7 @@ class PlayerForecaster:
         total = sum(raw)
         return [r / total for r in raw]
 
-    def _forecast(self, state: _PlayerState, feats: tuple[tuple[str, str], ...]) -> tuple[Forecast, list[list[float]]]:
+    def _forecast(self, state: _PlayerState, feats: _FeatureKey) -> tuple[Forecast, list[list[float]]]:
         experts = self._expert_probs(state, feats)
         weights = self._weights(state.log_weights)
         mixed = [sum(w * e[i] for w, e in zip(weights, experts, strict=True)) for i in range(len(self.actions))]
@@ -291,7 +309,7 @@ class PlayerForecaster:
         forecast, experts = self._forecast(state, feats)
         p_actual = max(forecast.probabilities[action], 1e-12)
 
-        # Mixture weights: Bayesian update by each memory's likelihood, then fixed share.
+        # Mixture weights: Bayesian update by each expert's likelihood, then fixed share.
         logs = [lw + math.log(max(e[idx], 1e-12)) for lw, e in zip(state.log_weights, experts, strict=True)]
         weights = self._weights(logs)
         k = len(weights)
@@ -299,11 +317,12 @@ class PlayerForecaster:
         state.log_weights = [math.log(w) for w in weights]
 
         state.step += 1
-        for key in dict.fromkeys(self._levels(feats, state.history)):
+        keys = dict.fromkeys(key for chain in self._chains(feats, state.history) for key in chain)
+        for key in keys:
             for memory in state.memories:
                 memory.add(key, idx, state.step)
         self._population_step += 1
-        for key in [((), ())] + ([(feats, ())] if feats else []):
+        for key in dict.fromkeys([((), ()), (feats, ())]):
             self._population.add(key, idx, self._population_step)
         state.history.append(idx)
 
@@ -321,6 +340,100 @@ class PlayerForecaster:
     @property
     def player_count(self) -> int:
         return len(self._players)
+
+    @property
+    def player_ids(self) -> tuple[str, ...]:
+        return tuple(self._players)
+
+    # -- persistence ----------------------------------------------------------------------
+    #
+    # JSON-safe dicts. Contexts and counts are stored by action NAME, not index, so that
+    # a schema migration (kristina_brain.forecast_schema) can rename, add and remove
+    # actions without touching unrelated cells.
+
+    def _export_cells(self, memory: _Memory, now: int, prune_below: float) -> list[dict[str, Any]]:
+        cells: list[dict[str, Any]] = []
+        for (feats, hist), cell in memory.cells.items():
+            factor = memory.gamma ** (now - cell.step)
+            if memory.gamma < 1.0 and sum(cell.counts) * factor < prune_below:
+                continue
+            counts = {self.actions[i]: c for i, c in enumerate(cell.counts) if c > 1e-9}
+            cells.append({"f": [list(kv) for kv in feats], "h": [self.actions[i] for i in hist],
+                          "c": counts, "s": cell.step})
+        return cells
+
+    def _import_cells(self, memory: _Memory, cells: Sequence[Mapping[str, Any]]) -> None:
+        memory.cells = {}
+        for item in cells:
+            feats: _FeatureKey = tuple(sorted((str(k), str(v)) for k, v in item["f"]))
+            hist = tuple(self._index[str(a)] for a in item["h"])
+            counts = [0.0] * len(self.actions)
+            for name, value in dict(item["c"]).items():
+                counts[self._index[str(name)]] = float(value)
+            if any(not math.isfinite(c) or c < 0.0 for c in counts):
+                raise ValueError("counts must be finite and non-negative")
+            memory.cells[(feats, hist)] = _Cell(counts, int(item["s"]))
+
+    def _check_header(self, data: Mapping[str, Any], half_lives: Sequence[float | None]) -> None:
+        if data.get("format") != STATE_FORMAT:
+            raise ValueError(f"unsupported state format {data.get('format')!r}, expected {STATE_FORMAT!r}")
+        if tuple(data.get("actions") or ()) != self.actions:
+            raise ValueError("state was saved for a different action vocabulary; migrate it first")
+        saved = tuple(None if h is None else float(h) for h in data.get("memory_half_lives") or ())
+        if saved != tuple(None if h is None else float(h) for h in half_lives):
+            raise ValueError("state was saved with different memory half-lives")
+
+    def export_player(self, player_id: str, *, prune_below: float = 0.01) -> dict[str, Any] | None:
+        """Player state as a JSON-safe dict, or ``None`` for an unknown player.
+
+        Cells of decaying memories whose total decayed weight fell below ``prune_below``
+        are dropped: they no longer move any forecast noticeably and would only grow the
+        stored state.
+        """
+        state = self._players.get(player_id)
+        if state is None:
+            return None
+        return {
+            "format": STATE_FORMAT,
+            "actions": list(self.actions),
+            "memory_half_lives": list(self.memory_half_lives),
+            "step": state.step,
+            "history": [self.actions[i] for i in state.history],
+            "log_weights": list(state.log_weights),
+            "memories": [{"cells": self._export_cells(m, state.step, prune_below)} for m in state.memories],
+        }
+
+    def import_player(self, player_id: str, data: Mapping[str, Any]) -> None:
+        """Restore a player saved by :meth:`export_player` (same actions and memories)."""
+        self._check_header(data, self.memory_half_lives)
+        state = self._new_player()
+        state.step = int(data["step"])
+        for name in data.get("history") or ():
+            state.history.append(self._index[str(name)])
+        weights = [float(w) for w in data["log_weights"]]
+        if len(weights) != len(state.log_weights) or not all(math.isfinite(w) for w in weights):
+            raise ValueError("log_weights do not match this model's experts")
+        state.log_weights = weights
+        mems = list(data["memories"])
+        if len(mems) != len(state.memories):
+            raise ValueError("memory count mismatch")
+        for memory, saved in zip(state.memories, mems, strict=True):
+            self._import_cells(memory, saved["cells"])
+        self._players[player_id] = state
+
+    def export_population(self) -> dict[str, Any]:
+        return {
+            "format": STATE_FORMAT,
+            "actions": list(self.actions),
+            "memory_half_lives": [self.population_half_life],
+            "step": self._population_step,
+            "cells": self._export_cells(self._population, self._population_step, prune_below=0.0),
+        }
+
+    def import_population(self, data: Mapping[str, Any]) -> None:
+        self._check_header(data, (self.population_half_life,))
+        self._population_step = int(data["step"])
+        self._import_cells(self._population, data["cells"])
 
 
 # -- decision: three zones with adaptive conformal thresholds ---------------------------
@@ -409,3 +522,39 @@ class CounterPolicy:
             return 1.0
         slack = (1.0 + self.learning_rate - self.initial_counter_threshold) / (self.learning_rate * self.decisions)
         return self.alpha_counter + max(0.0, slack)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "alpha_counter": self.alpha_counter,
+            "alpha_mixed": self.alpha_mixed,
+            "learning_rate": self.learning_rate,
+            "initial_counter_threshold": self.initial_counter_threshold,
+            "initial_mixed_threshold": self.initial_mixed_threshold,
+            "max_counter_share": self.max_counter_share,
+            "share_window": self.share_window,
+            "tau_counter": self.tau_counter,
+            "tau_mixed": self.tau_mixed,
+            "decisions": self.decisions,
+            "wrong_counters": self.wrong_counters,
+            "recent_counters": [bool(x) for x in self._recent_counters],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> CounterPolicy:
+        policy = cls(
+            alpha_counter=float(data["alpha_counter"]),
+            alpha_mixed=float(data["alpha_mixed"]),
+            learning_rate=float(data["learning_rate"]),
+            initial_counter_threshold=float(data["initial_counter_threshold"]),
+            initial_mixed_threshold=float(data["initial_mixed_threshold"]),
+            max_counter_share=float(data["max_counter_share"]),
+            share_window=int(data["share_window"]),
+        )
+        tau_c, tau_m = float(data["tau_counter"]), float(data["tau_mixed"])
+        if not (math.isfinite(tau_c) and math.isfinite(tau_m)) or tau_c < 0.0 or tau_m < 0.0:
+            raise ValueError("thresholds must be finite and non-negative")
+        policy.tau_counter, policy.tau_mixed = tau_c, tau_m
+        policy.decisions = int(data["decisions"])
+        policy.wrong_counters = int(data["wrong_counters"])
+        policy._recent_counters.extend(bool(x) for x in data.get("recent_counters") or ())
+        return policy
