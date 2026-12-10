@@ -997,6 +997,13 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("GET", "/v1/intentions/", False),
     ("POST", "/v1/intentions/claim/", True),
     ("POST", "/v1/intentions/complete/", True),
+    # ADR-0007: a forecast schema lives in the tenant namespace like a scope (counts
+    # against max_scopes); every write call is one tick, whatever the batch size.
+    ("PUT", "/v1/forecast/schemas/", True),
+    ("GET", "/v1/forecast/schemas/", False),
+    ("POST", "/v1/forecast/step/", True),
+    ("POST", "/v1/forecast/forget/", True),
+    ("GET", "/v1/forecast/metrics/", False),
 )
 
 _JSON_BODY_SCOPE_ROUTES: dict[tuple[str, str], bool] = {

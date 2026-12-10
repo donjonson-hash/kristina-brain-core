@@ -33,6 +33,7 @@ from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
 from .engine import BrainEngine
+from .forecast_service import ForecastError, ForecastService, ForecastStore
 from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
@@ -761,6 +762,46 @@ def create_control_plane_app(
     async def delete_character(character_id: str) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
         return {"deleted": await eng.delete_character(character_id)}
+
+    # --- Прогноз действий игрока (ADR-0007): схемы, объединённый вызов, удаление, метрики ---
+    def _forecast() -> ForecastService:
+        service = state_holder.get("forecast")
+        if service is None:
+            from .multitenant_store import _resolve_db_path_from_state_holder
+
+            service = ForecastService(ForecastStore(_resolve_db_path_from_state_holder(state_holder)))
+            state_holder["forecast"] = service
+        return service
+
+    async def _forecast_call(fn: Any, *args: Any) -> dict[str, Any]:
+        try:
+            result: dict[str, Any] = await asyncio.to_thread(fn, *args)
+            return result
+        except ForecastError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+    @app.put("/v1/forecast/schemas/{schema_id:path}", dependencies=[Depends(verify_api_key)])
+    async def put_forecast_schema(schema_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Регистрирует схему прогноза или публикует её следующую версию (с переносом)."""
+        return await _forecast_call(_forecast().register_schema, schema_id, body)
+
+    @app.get("/v1/forecast/schemas/{schema_id:path}", dependencies=[Depends(verify_api_key)])
+    async def get_forecast_schema(schema_id: str) -> dict[str, Any]:
+        return await _forecast_call(_forecast().get_schema, schema_id)
+
+    @app.post("/v1/forecast/step/{schema_id:path}", dependencies=[Depends(verify_api_key)])
+    async def forecast_step(schema_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Наблюдения игроков с прошлого вызова, затем прогнозы и зоны решения бота."""
+        return await _forecast_call(_forecast().step, schema_id, body)
+
+    @app.post("/v1/forecast/forget/{schema_id:path}", dependencies=[Depends(verify_api_key)])
+    async def forecast_forget(schema_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Удаляет всё, что хранится об игроках (по запросу студии или игрока)."""
+        return await _forecast_call(_forecast().forget, schema_id, body)
+
+    @app.get("/v1/forecast/metrics/{schema_id:path}", dependencies=[Depends(verify_api_key)])
+    async def forecast_metrics(schema_id: str) -> dict[str, Any]:
+        return await _forecast_call(_forecast().metrics, schema_id)
 
     def _intention_dict(i: Any) -> dict[str, Any]:
         return {
