@@ -76,6 +76,29 @@ class _StubEngine:
         return {"dream_seed": {"vividness": 0.62}}
 
 
+def test_sandbox_pulse_contract_is_fail_closed_for_junk() -> None:
+    """The SandboxPulseRequest contract: junk -> 422 at parse (superseding the
+    old handler-level soft filter), numeric values pass with [0, 1] saturation."""
+    reset_scope_homeostasis("demo:sandbox")
+    app = FastAPI()
+    app.include_router(create_observatory_router({"engine": _StubEngine()}))
+    client = TestClient(app)
+
+    junk = client.post(
+        "/neuro-studio/api/sandbox-pulse",
+        json={"scope_id": "demo:sandbox", "action": "pulse", "stimuli": {"sensor_conflict": 0.5, "junk": "text"}},
+    )
+    assert junk.status_code == 422
+
+    saturated = client.post(
+        "/neuro-studio/api/sandbox-pulse",
+        json={"scope_id": "demo:sandbox", "action": "pulse", "stimuli": {"sensor_conflict": 7.5, "other": -2.0}},
+    )
+    assert saturated.status_code == 200
+    # saturation to [0, 1] happens in the handler
+    assert saturated.json()["pulse"]["stimuli"] == {"sensor_conflict": 1.0, "other": 0.0}
+
+
 def test_neuro_studio_live_and_sandbox_homeostasis_cycle() -> None:
     reset_scope_homeostasis("demo:sandbox")
     app = FastAPI()
