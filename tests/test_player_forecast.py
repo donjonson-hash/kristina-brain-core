@@ -224,3 +224,13 @@ def test_backtest_is_deterministic() -> None:
     a = summarize(simulate(PLAYERS["feint"], decisions=400, seed=3))
     b = summarize(simulate(PLAYERS["feint"], decisions=400, seed=3))
     assert a == b
+
+
+def test_bot_counter_feature_explains_an_adaptive_player() -> None:
+    """A player who reacts to the bot looks like noise unless the bot's own last counter
+    is in the context; with it the forecast is both sharper and better calibrated."""
+    plain = summarize(simulate(PLAYERS["adaptive"], seed=7))
+    informed = summarize(simulate(PLAYERS["adaptive"], seed=7, bot_feature=True))
+    p_row, i_row = plain["predictors"], informed["predictors"]
+    assert isinstance(p_row, dict) and isinstance(i_row, dict)
+    assert i_row["markov_decayed"]["log_loss"] < p_row["markov_decayed"]["log_loss"]
