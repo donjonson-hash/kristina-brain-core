@@ -16,6 +16,23 @@ from kristina_brain.homeostasis import (
 )
 
 
+def test_positive_outcome_is_not_amplified_by_a_pain_pulse() -> None:
+    """A pain pulse on a POSITIVE outcome must not boost trust growth.
+
+    The positive branch used to take the pulse's intensity as the gain
+    multiplier (a mirror copy-paste of the negative branch); Phase B 2026-12-10.
+    """
+    with_pulse = EpistemicPriorEngine()
+    with_pulse.register_prior("x", authority_trust=0.5)
+    without = EpistemicPriorEngine()
+    without.register_prior("x", authority_trust=0.5)
+    pain = NociceptivePulse(source_id="s", causal_hash="h", intensity=0.9)
+    with_pulse.record_outcome("x", reward_rpe=0.8, pain_pulse=pain)
+    without.record_outcome("x", reward_rpe=0.8, pain_pulse=None)
+    assert with_pulse.priors["x"].trust_weight == pytest.approx(without.priors["x"].trust_weight)
+    assert with_pulse.priors["x"].confirmations == without.priors["x"].confirmations == 1
+
+
 def test_burnout_into_honest_biorobot_and_vital_isolation() -> None:
     energy = EnergyHomeostasis(v_cognitive=0.36, v_plasticity=0.24)
     nt = NeurotransmitterPool(da=0.20, ne=0.85, sht=0.25, ox=0.20, gaba=0.45)
