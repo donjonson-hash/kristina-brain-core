@@ -159,6 +159,11 @@ class BusDispatchResult:
     hops: tuple[SubAgentHopTrace, ...]
     bus_receipt_sha256: str
     digest_alg: str = DIGEST_ALG_JCS
+    # Поля истины для экспорта (drydock_bridge): раньше конверт их выдумывал
+    # (gaba_brake_active по severity, signal_strength константами) — расхождение
+    # с реальностью шины. Квитанцию не трогают (не входят в digest).
+    gaba_brake_active: bool = False
+    signal_strength: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,6 +184,8 @@ class BusDispatchResult:
             "hops": [h.to_dict() for h in self.hops],
             "bus_receipt_sha256": self.bus_receipt_sha256,
             "digest_alg": self.digest_alg,
+            "gaba_brake_active": self.gaba_brake_active,
+            "signal_strength": round(self.signal_strength, 4),
         }
 
 
@@ -1074,6 +1081,11 @@ class SubAgentBus:
         else:
             inc_sev = IncidentSeverity.NONE
 
+        # Поля истины для экспорта: тормоз ГАМК — та же формула, что в гейте
+        # арбитра (crisis OR gaba >= 0.55); сила сигнала — входная, не выдуманная.
+        gaba_brake_active = bool(env.crisis_code) or nt.gaba >= 0.55
+        signal_strength = max(0.0, min(1.0, float(env.signal_strength)))
+
         final_receipt = canonical_digest(
             {
                 "chain_tip": rolling_hash,
@@ -1101,4 +1113,6 @@ class SubAgentBus:
             response_text=response_text,
             hops=tuple(hops),
             bus_receipt_sha256=final_receipt,
+            gaba_brake_active=gaba_brake_active,
+            signal_strength=signal_strength,
         )
