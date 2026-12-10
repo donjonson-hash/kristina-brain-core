@@ -141,6 +141,10 @@ class SandboxPulseRequest(BaseModel):
         "nociceptive_shock",
         "sleep_rem_cycle",
     ] = "pulse"
+    # Fail-closed by validation: non-numeric junk is rejected with 422 at parse
+    # time. This intentionally SUPERSEDES the v1.2.2 handler-level soft filter
+    # (unreachable for junk since the model became dict[str, float] in v1.3.0) —
+    # one contract, pinned by tests/test_observatory_homeostasis.py.
     stimuli: dict[str, float] = Field(default_factory=dict)
     reward_signal: float = 0.75
     causal_id: str = Field(default="", max_length=64)
@@ -920,10 +924,12 @@ def create_observatory_router(
                 "snapshot": snap,
             }
 
+        # Значения уже валидированы моделью как числа (мусор — 422 на парсинге,
+        # см. SandboxPulseRequest.stimuli); остаётся только насыщение сенсора
+        # в [0, 1] и усечение ключей.
         clean_stimuli: dict[str, float] = {}
         for k, v in list(payload.stimuli.items())[:16]:
-            if isinstance(v, (int, float)):
-                clean_stimuli[str(k)[:48]] = max(0.0, min(1.0, float(v)))
+            clean_stimuli[str(k)[:48]] = max(0.0, min(1.0, float(v)))
 
         pulse_res = await eng.pulse_synapses(target_scope, clean_stimuli)
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
