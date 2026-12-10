@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from kristina_brain import AsyncSQLiteStateStore
+from kristina_brain import AsyncSQLiteStateStore, FixedClock
 from kristina_brain.control_plane import create_control_plane_app
 
 OP = {"X-API-Key": "master-key"}
+NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 SHY = {"display_name": "Tor", "traits": {"extraversion": 0.1, "neuroticism": 0.9}, "proactive_threshold": 1.0}
 EAGER = {"display_name": "Lia", "traits": {"extraversion": 0.95, "neuroticism": 0.1}, "proactive_threshold": 0.05}
 
@@ -21,7 +23,10 @@ EAGER = {"display_name": "Lia", "traits": {"extraversion": 0.95, "neuroticism": 
 def client(tmp_path: Path):
     for key in ("BRAIN_CONTROL_NO_AUTH", "BRAIN_CONTROL_API_KEY"):
         os.environ.pop(key, None)
-    app = create_control_plane_app(store=AsyncSQLiteStateStore(tmp_path / "api.db"), api_key="master-key")
+    # Pinned to midday: with the wall clock both NPCs answer "quiet_hours" at night and
+    # the test comparing their decisions failed whenever CI ran between 23:00 and 07:00.
+    app = create_control_plane_app(store=AsyncSQLiteStateStore(tmp_path / "api.db"), api_key="master-key",
+                                   clock=FixedClock(NOON, "UTC"))
     with TestClient(app) as c:
         yield c
 
