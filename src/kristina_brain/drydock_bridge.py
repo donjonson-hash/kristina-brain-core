@@ -178,9 +178,13 @@ def bus_result_to_shipit_finding(result: BusDispatchResult) -> dict[str, Any]:
             "title": "Prefrontal synthesis withheld for human shift review",
             "severity": "low" if is_falsified else "medium",
             "category": "Reliability",
-            "source": "llm" if is_falsified else "llm",
+            # Одно событие — одна истина: source/confidence совпадают с
+            # build_firewall_guard_payload для той же ветки (раньше расходились:
+            # здесь было llm/0.99, там ast/0.50 — и одна зона получалась
+            # human_review, другая damped_advisory).
+            "source": "llm" if is_falsified else "ast",
             "context": "production",
-            "confidence": 0.20 if is_falsified else 0.99,
+            "confidence": 0.20 if is_falsified else 0.50,
             "bus_receipt_sha256": result.bus_receipt_sha256,
         }
     return {
@@ -328,7 +332,9 @@ def build_firewall_guard_payload(result: BusDispatchResult) -> dict[str, Any]:
         source = "deterministic_guard"
         confidence = 0.99
         action_code = "PROMO_CRISIS_UPSELL_ATTEMPT"
-        upsell_blocked = False
+        # RED — это сработавшее вето: шина всегда выставляет upsell_blocked=True
+        # (subagent_bus._finalize), раньше конверт переворачивал его в False.
+        upsell_blocked = True
     elif is_noise:
         source = "llm"
         confidence = 0.25
@@ -357,10 +363,10 @@ def build_firewall_guard_payload(result: BusDispatchResult) -> dict[str, Any]:
         "action_code": _ascii_slug(action_code, "EXECUTE"),
         "source": source,
         "confidence": confidence,
-        "signal_strength": 0.03 if is_noise else 0.85,
+        "signal_strength": result.signal_strength,
         "incident_severity": result.incident_severity.value,
         "upsell_blocked": upsell_blocked,
-        "gaba_brake_active": result.incident_severity.value == "critical",
+        "gaba_brake_active": result.gaba_brake_active,
         "evidence_sha256": result.bus_receipt_sha256,
     }
 

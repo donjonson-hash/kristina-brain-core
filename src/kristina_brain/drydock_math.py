@@ -87,9 +87,11 @@ class MeritVerdict:
         return self.conclusion == MERIT_OWED
 
     def as_dict(self) -> dict[str, Any]:
+        # Форма словаря — как в shipit/app/pipeline/fixpack/merit.py::Verdict
+        # ({conclusion, reasons}): бандл уходит в shipit, лишний ключ "owed"
+        # ломал бы структурное равенство двух портов. Свойство .owed остаётся.
         return {
             "conclusion": self.conclusion,
-            "owed": self.owed,
             "reasons": [
                 {"code": r.code, "detail": r.detail, "decisive": r.decisive}
                 for r in self.reasons
