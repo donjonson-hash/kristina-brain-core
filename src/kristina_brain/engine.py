@@ -34,6 +34,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
+from .governor import BrakeSignal, governance_trace
 from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
@@ -377,6 +378,11 @@ class BrainEngine:
                 "dominant_modes": [],
                 "homeostasis": None,
                 "fatigue": None,
+                "governance": governance_trace(
+                    surface="ingest",
+                    decision_reason="duplicate",
+                    brakes=[BrakeSignal("idempotency", True, reason="duplicate")],
+                ),
             }
 
         # B.5.2: бронь события откатывается при любом сбое ниже — иначе
@@ -533,6 +539,21 @@ class BrainEngine:
             pacing = self._pacing(profile).calculate(fast_state, user_input_length=len(user_input))
             dominant_modes = await self.modes.dominant(affect, limit=3, custom_specs=profile.custom_modes)
 
+            _event_applied = bool(fast_state.get("event_applied", False))
+            _gov_brakes = [
+                BrakeSignal("idempotency", fired=False),
+                BrakeSignal(
+                    "event_applied",
+                    fired=not _event_applied,
+                    reason=None if _event_applied else "skipped",
+                ),
+                BrakeSignal("llm_appraisal", fired=_hm_used_llm, value=_hm_used_llm),
+            ]
+            governance = governance_trace(
+                surface="ingest",
+                decision_reason=None if _event_applied else "skipped",
+                brakes=_gov_brakes,
+            )
             return {
                 "scope_id": scope_id,
                 "event_id": event_id,
@@ -573,6 +594,7 @@ class BrainEngine:
                 "homeostasis": _hm_telemetry,
                 "fatigue": fatigue_from_telemetry(_hm_telemetry, profile.language),
                 "learning_outcome": learning_outcome,
+                "governance": governance,
             }
         except BaseException:
             # BaseException + shield: asyncio.CancelledError во время ожидания
@@ -784,6 +806,26 @@ class BrainEngine:
             learning["auto_sleep"] = await self._maybe_auto_sleep(
                 scope_id, utc_now, affect_scope=affect, profile=profile
             )
+        _gov_brakes = [
+            BrakeSignal(
+                "homeostasis",
+                homeostatic_drive.get("hold_reason") is not None,
+                reason=homeostatic_drive.get("hold_reason"),
+            ),
+            BrakeSignal("dialogue_block", dialogue_block is not None, reason=dialogue_block),
+            BrakeSignal(
+                "neural_gate_urgent",
+                bool(neural_gates.get("urgent_hold", False)),
+                value=bool(neural_gates.get("urgent_hold", False)),
+            ),
+            BrakeSignal(
+                "neural_gate_creative",
+                bool(neural_gates.get("creative_active", False)),
+                value=bool(neural_gates.get("creative_active", False)),
+            ),
+            BrakeSignal("decision_hold", effective.action == "none", reason=effective.reason),
+        ]
+        governance = governance_trace(surface="heartbeat", decision_reason=effective.reason, brakes=_gov_brakes)
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -811,6 +853,7 @@ class BrainEngine:
             "learning": learning,
             "neural_gates": neural_gates,
             "homeostatic_drive": homeostatic_drive,
+            "governance": governance,
         }
 
     async def record_external_proactive(
