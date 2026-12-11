@@ -43,6 +43,7 @@ from .governor import (
     GateBrake,
     Governor,
     HomeostasisBrake,
+    Intervention,
     collect_brakes,
     governance_trace,
 )
@@ -798,6 +799,45 @@ class BrainEngine:
                 reason=dialogue_block,
             )
 
+        # Unified brake seam (ADR-0008 step 1): the module verdicts this decision
+        # consulted, aggregated through collect_brakes. Built before the send
+        # commit below because the §11 ladder consumes it (step 2).
+        _gov_verdicts = [
+            HomeostasisBrake(
+                homeostatic_drive.get("hold_reason"), gaba=homeostatic_drive.get("gaba")
+            ).evaluate(),
+            DialogueBrake(dialogue_block).evaluate(),
+            GateBrake(bool(neural_gates.get("urgent_hold", False))).evaluate(),
+            AutonomyBrake(effective.action, effective.reason).evaluate(),
+        ]
+        _gov_summary = collect_brakes(_gov_verdicts)
+        # Лестница §11 за флагом тенанта (ADR-0008 шаг 2): составное решение —
+        # лестница дрейфа × пол тормозов (dominant_level).
+        governor_decision: dict[str, Any] | None = None
+        if profile.governor_in_decisions:
+            gd = (await self._governor_for(affect, profile)).decide(
+                affect, dominant_level=_gov_summary.dominant_level
+            )
+            await self._governor_persist(affect)
+            governor_decision = {
+                "intervention": gd.intervention.value,
+                "axis": gd.axis,
+                "drift": gd.drift,
+                "max_tokens": gd.max_tokens,
+                "allowed_tools": list(gd.allowed_tools),
+                "hint": gd.hint,
+                "receipt_sha256": gd.receipt_sha256,
+            }
+            # Политика PAUSE (§11: агент приостановлен): приостановленный агент
+            # не пишет первым — отправка удерживается до спада дрейфа.
+            if gd.intervention is Intervention.PAUSE and effective.action == "message":
+                effective = AutonomousDecision(
+                    action="none",
+                    intention=None,
+                    score=0.0,
+                    reason="governor_pause",
+                )
+
         if commit_proactive_send and effective.action == "message":
             new_intentions = tuple(list(schedule.recent_intentions[-9:]) + [effective.intention or "talk"])
             # B.5: атомарный слот — ровно один победитель среди параллельных
@@ -865,42 +905,12 @@ class BrainEngine:
             ),
             BrakeSignal("decision_hold", effective.action == "none", reason=effective.reason),
         ]
-        # Unified brake seam (ADR-0008 step 1): the module verdicts this decision
-        # consulted, aggregated through collect_brakes. Reporting only -- the
-        # decision above is untouched (regression-pinned in test_decision_trace).
-        _gov_verdicts = [
-            HomeostasisBrake(
-                homeostatic_drive.get("hold_reason"), gaba=homeostatic_drive.get("gaba")
-            ).evaluate(),
-            DialogueBrake(dialogue_block).evaluate(),
-            GateBrake(bool(neural_gates.get("urgent_hold", False))).evaluate(),
-            AutonomyBrake(effective.action, effective.reason).evaluate(),
-        ]
-        _gov_summary = collect_brakes(_gov_verdicts)
         governance = governance_trace(
             surface="heartbeat",
             decision_reason=effective.reason,
             brakes=_gov_brakes,
             brake_summary=_gov_summary,
         )
-        # Лестница §11 за флагом тенанта (ADR-0008 шаг 2): составное решение —
-        # лестница дрейфа × пол тормозов (dominant_level). Без флага — None;
-        # effective_decision выше это не трогает.
-        governor_decision: dict[str, Any] | None = None
-        if profile.governor_in_decisions:
-            gd = (await self._governor_for(affect, profile)).decide(
-                affect, dominant_level=_gov_summary.dominant_level
-            )
-            await self._governor_persist(affect)
-            governor_decision = {
-                "intervention": gd.intervention.value,
-                "axis": gd.axis,
-                "drift": gd.drift,
-                "max_tokens": gd.max_tokens,
-                "allowed_tools": list(gd.allowed_tools),
-                "hint": gd.hint,
-                "receipt_sha256": gd.receipt_sha256,
-            }
         return {
             "scope_id": scope_id,
             "effective_decision": {

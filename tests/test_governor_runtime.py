@@ -99,7 +99,7 @@ async def test_flag_on_surfaces_ladder_decision(tmp_path: Path) -> None:
 
 
 async def test_flag_on_does_not_change_effective_decision(tmp_path: Path) -> None:
-    """The ladder adds operating constraints and reporting -- never a new send decision."""
+    """The ladder adds operating constraints -- it can only HOLD a send (PAUSE), never create one."""
     eng = await _engine(tmp_path, GOV)
     try:
         result = await eng.heartbeat_tick("rt:pin")
@@ -112,6 +112,37 @@ async def test_flag_on_does_not_change_effective_decision(tmp_path: Path) -> Non
         "reason": "impulse_too_weak",
         "policy_mode": "baseline_fast_only",
     }
+
+
+async def test_pause_intervention_holds_proactive_send(tmp_path: Path) -> None:
+    """§11 PAUSE = the agent is suspended: it does not reach out first."""
+    eng = await _engine(tmp_path, dataclasses.replace(GOV, proactive_threshold=0.25))
+    try:
+        await eng.apply_drift_event("rt:pause", {"attachment": 0.70})  # ladder: PAUSE
+        result = await eng.heartbeat_tick("rt:pause", commit_proactive_send=True)
+    finally:
+        await eng.shutdown()
+    assert result["governor_decision"]["intervention"] == "pause"
+    assert result["effective_decision"] == {
+        "action": "none",
+        "intention": None,
+        "score": 0.0,
+        "reason": "governor_pause",
+        "policy_mode": "baseline_fast_only",
+    }
+
+
+async def test_pause_policy_leaves_already_held_decisions_untouched(tmp_path: Path) -> None:
+    """The policy only holds a pending send -- a held decision keeps its own reason."""
+    eng = await _engine(tmp_path, dataclasses.replace(GOV, proactive_threshold=0.62))
+    try:
+        await eng.apply_drift_event("rt:held", {"attachment": 0.70})  # ladder: PAUSE
+        result = await eng.heartbeat_tick("rt:held", commit_proactive_send=True)
+    finally:
+        await eng.shutdown()
+    assert result["governor_decision"]["intervention"] == "pause"
+    assert result["effective_decision"]["action"] == "none"
+    assert result["effective_decision"]["reason"] == "impulse_too_weak"  # not governor_pause
 
 
 # ---------------------------------------------------------------------------
