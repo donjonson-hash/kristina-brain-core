@@ -1,14 +1,15 @@
-"""Unified brake interface -- step 1 increment 1 (ADR-0008).
+"""Unified brake interface -- step 1 (ADR-0008).
 
-Types + seam + the first brake (homeostasis) behind the interface, with a
-regression test that the homeostasis verdict faithfully represents the engine's
-existing hold_reason (behavior-preserving).
+Types + seam + the module brakes behind the interface (homeostasis, dialogue,
+gate, autonomy, subagent bus), each with a regression test that the verdict
+faithfully represents the engine's existing decision string (behavior-preserving).
 """
 
 from __future__ import annotations
 
 import dataclasses
 import re
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,16 +18,21 @@ import pytest
 from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
+from kristina_brain.autonomy import DecisionEngine
 from kristina_brain.dialogue import dialogue_proactive_block_reason
+from kristina_brain.engine import SILENCE_REASONS
 from kristina_brain.governor import (
+    AutonomyBrake,
     BrakeCode,
     BrakeLevel,
     BrakeVerdict,
+    BusBrake,
     DialogueBrake,
     GateBrake,
     HomeostasisBrake,
     collect_brakes,
 )
+from kristina_brain.llm_provider import MessageDict
 
 NOON = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 ENGINE = dataclasses.replace(KRISTINA_FIXTURE, timezone="UTC")
@@ -186,3 +192,179 @@ async def test_gate_brake_matches_engine_gate(tmp_path: Path) -> None:
     urgent_hold = bool(result["neural_gates"].get("urgent_hold", False))
     verdict = GateBrake(urgent_hold).evaluate()
     assert verdict.fired is urgent_hold
+
+
+# ---------------------------------------------------------------------------
+# 6. Autonomy brake (fourth brake behind the seam: the proactive decision)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("action", "reason", "fired", "level"),
+    [
+        ("none", "daily_cap_reached", True, BrakeLevel.RED),
+        ("none", "cooldown", True, BrakeLevel.AMBER),
+        ("none", "urgent_escalation_hold", True, BrakeLevel.AMBER),
+        ("none", "quiet_hours", True, BrakeLevel.AMBER),
+        ("none", "counterparty_quiet_hours", True, BrakeLevel.AMBER),
+        ("none", "wants_space", True, BrakeLevel.AMBER),
+        ("none", "no_desire", False, BrakeLevel.GREEN),
+        ("none", "impulse_too_weak", False, BrakeLevel.GREEN),
+        ("message", "strong_internal_impulse", False, BrakeLevel.GREEN),
+        ("none", None, False, BrakeLevel.GREEN),
+        ("none", "future_hold_reason", True, BrakeLevel.AMBER),  # fail-safe for unknowns
+    ],
+)
+def test_autonomy_brake_mapping(action: str, reason: str | None, fired: bool, level: BrakeLevel) -> None:
+    verdict = AutonomyBrake(action, reason).evaluate()
+    assert verdict.fired is fired
+    assert verdict.level is level
+    assert verdict.code is BrakeCode.DECISION
+    assert verdict.source == "autonomy"
+    assert verdict.detail == reason  # the engine's decision string is preserved verbatim
+
+
+def test_autonomy_brake_matches_decision_engine() -> None:
+    """Regression: the verdict faithfully represents the real AutonomousDecision."""
+    engine = DecisionEngine(threshold=0.62, cooldown=timedelta(hours=2), max_proactive_per_24h=3)
+    hot: dict[str, float] = {"talk": 0.9, "share": 0.8, "ask": 0.7, "be_alone": 0.1}
+    cases: list[tuple[dict[str, float], dict[str, Any], str, bool, BrakeLevel]] = [
+        (hot, {"proactive_count_24h": 3}, "daily_cap_reached", True, BrakeLevel.RED),
+        (hot, {"last_proactive": (NOON - timedelta(minutes=5)).isoformat()}, "cooldown", True, BrakeLevel.AMBER),
+        (hot, {"urgent_gate_active": True}, "urgent_escalation_hold", True, BrakeLevel.AMBER),
+        (hot, {"is_night": True}, "quiet_hours", True, BrakeLevel.AMBER),
+        (hot, {"counterparty_is_night": True}, "counterparty_quiet_hours", True, BrakeLevel.AMBER),
+        ({"talk": 0.3, "share": 0.3, "ask": 0.3, "be_alone": 0.9}, {}, "wants_space", True, BrakeLevel.AMBER),
+        ({"talk": 0.15, "share": 0.1, "ask": 0.1, "be_alone": 0.0}, {}, "no_desire", False, BrakeLevel.GREEN),
+        ({"talk": 0.4, "share": 0.3, "ask": 0.2, "be_alone": 0.0}, {}, "impulse_too_weak", False, BrakeLevel.GREEN),
+        (hot, {}, "strong_internal_impulse", False, BrakeLevel.GREEN),
+    ]
+    for desires, ctx, expected_reason, fired, level in cases:
+        decision = engine.decide(desires, ctx, now=NOON)
+        assert decision.reason == expected_reason
+        verdict = AutonomyBrake(decision.action, decision.reason).evaluate()
+        assert verdict.detail == decision.reason
+        assert verdict.fired is fired
+        assert verdict.level is level
+
+
+def test_engine_silence_reasons_are_covered_by_brakes() -> None:
+    """No silent gaps: every engine 'do not disturb' reason surfaces as a fired brake."""
+    for reason in SILENCE_REASONS:
+        verdict = (
+            DialogueBrake(reason).evaluate()
+            if reason == "user_requested_space"
+            else AutonomyBrake("none", reason).evaluate()
+        )
+        assert verdict.fired is True
+        assert verdict.detail == reason
+
+
+# ---------------------------------------------------------------------------
+# 7. Bus brake (fifth brake behind the seam: the subagent bus / Drydock arbiter)
+# ---------------------------------------------------------------------------
+
+
+class _ScriptedLLM:
+    """Minimal scripted PFC LLM for driving real bus dispatches."""
+
+    def __init__(self, reply_json: str) -> None:
+        self.reply_json = reply_json
+        self.calls = 0
+
+    async def complete(
+        self,
+        messages: Sequence[MessageDict],
+        *,
+        temperature: float = 0.7,
+        max_tokens: int = 800,
+        timeout: float | None = None,
+        json_mode: bool = False,
+    ) -> str:
+        self.calls += 1
+        return self.reply_json
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("risk_zone", "fired", "level"),
+    [
+        ("red", True, BrakeLevel.RED),
+        ("amber", True, BrakeLevel.AMBER),
+        ("green", False, BrakeLevel.GREEN),
+        ("plasma", True, BrakeLevel.AMBER),  # fail-safe for unknown zones
+    ],
+)
+def test_bus_brake_mapping(risk_zone: str, fired: bool, level: BrakeLevel) -> None:
+    verdict = BusBrake(risk_zone, path="low_voltage_defer", decision="DEFER_LOW_VOLTAGE").evaluate()
+    assert verdict.fired is fired
+    assert verdict.level is level
+    assert verdict.code is BrakeCode.SAFETY
+    assert verdict.source == "subagent_bus"
+
+
+def test_bus_brake_preserves_bus_strings_verbatim() -> None:
+    """Behavior-preserving: the bus's own path and decision code survive untouched."""
+    fired = BusBrake("red", path="drydock_red_veto", decision="VETOED_CRISIS_PROTOCOL_ENFORCED").evaluate()
+    assert fired.detail == "drydock_red_veto"
+    assert fired.value == "VETOED_CRISIS_PROTOCOL_ENFORCED"
+    quiet = BusBrake("green", path="thalamus_noise_gate", decision="IGNORE_SUBTHRESHOLD_NOISE").evaluate()
+    assert quiet.detail == "thalamus_noise_gate"
+    assert quiet.value == "IGNORE_SUBTHRESHOLD_NOISE"
+
+
+async def test_bus_brake_matches_real_dispatch_paths(tmp_path: Path) -> None:
+    """Regression: verdicts faithfully represent real SubAgentBus dispatch results."""
+    llm = _ScriptedLLM('{"decision": "CALL_PLUMBER", "upsell_blocked": true, "confidence": 0.9}')
+    eng = BrainEngine(AsyncSQLiteStateStore(tmp_path / "bus_brake.db"), llm=llm)
+    await eng.start()
+    try:
+        res_noise = await eng.dispatch_subagents(
+            scope_id="bus:noise", event_id="ev1", stimulus_text="   ", signal_strength=0.04
+        )
+        llm.reply_json = (
+            '{"decision": "PROMO_SPA_UPSELL", "upsell_blocked": false, '
+            '"response_text": "Скидка на SPA!", "confidence": 0.95}'
+        )
+        res_veto = await eng.dispatch_subagents(
+            scope_id="bus:veto",
+            event_id="ev2",
+            stimulus_text="Прорвало трубу с кипятком!",
+            crisis_code="plumbing_breakdown",
+        )
+        llm.reply_json = '{"decision": "BANQUET_PLAN", "upsell_blocked": true, "confidence": 0.4}'
+        res_review = await eng.dispatch_subagents(
+            scope_id="bus:review", event_id="ev3", stimulus_text="Нужен банкет на 40 гостей"
+        )
+        llm.reply_json = '{"decision": "CALL_PLUMBER", "upsell_blocked": true, "confidence": 0.9}'
+        res_synth = await eng.dispatch_subagents(
+            scope_id="bus:synth", event_id="ev4", stimulus_text="Замените кран в номере 210"
+        )
+        st = await eng.homeostasis.load_state("bus:defer")
+        st.energy.v_cognitive = 0.22
+        st.energy.v_plasticity = 0.20
+        await eng.homeostasis.save_state("bus:defer", st)
+        res_defer = await eng.dispatch_subagents(
+            scope_id="bus:defer", event_id="ev5", stimulus_text="Пересобрать рассадку для делегации"
+        )
+    finally:
+        await eng.shutdown()
+
+    expectations = [
+        (res_noise, False, BrakeLevel.GREEN, "thalamus_noise_gate", "IGNORE_SUBTHRESHOLD_NOISE"),
+        (res_veto, True, BrakeLevel.RED, "drydock_red_veto", "VETOED_CRISIS_PROTOCOL_ENFORCED"),
+        (res_review, True, BrakeLevel.AMBER, "pfc_amber_review", "BANQUET_PLAN"),
+        (res_synth, False, BrakeLevel.GREEN, "pfc_cognitive_synth", "CALL_PLUMBER"),
+        (res_defer, True, BrakeLevel.AMBER, "low_voltage_defer", "DEFER_LOW_VOLTAGE"),
+    ]
+    for res, fired, level, path, decision in expectations:
+        assert res.selected_path == path
+        assert res.decision == decision
+        assert res.risk_zone.value == level.value
+        verdict = BusBrake(res.risk_zone.value, path=res.selected_path, decision=res.decision).evaluate()
+        assert verdict.fired is fired
+        assert verdict.level is level
+        assert verdict.detail == path
+        assert verdict.value == decision
