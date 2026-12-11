@@ -1,8 +1,9 @@
 """Unified brake interface -- step 1 (ADR-0008).
 
 Types + seam + the module brakes behind the interface (homeostasis, dialogue,
-gate, autonomy, subagent bus), each with a regression test that the verdict
-faithfully represents the engine's existing decision string (behavior-preserving).
+gate, autonomy, subagent bus, forecast), each with a regression test that the
+verdict faithfully represents the engine's existing decision string
+(behavior-preserving).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.autonomy import DecisionEngine
 from kristina_brain.dialogue import dialogue_proactive_block_reason
 from kristina_brain.engine import SILENCE_REASONS
+from kristina_brain.forecast import CounterPolicy, Forecast
 from kristina_brain.governor import (
     AutonomyBrake,
     BrakeCode,
@@ -28,6 +30,7 @@ from kristina_brain.governor import (
     BrakeVerdict,
     BusBrake,
     DialogueBrake,
+    ForecastBrake,
     GateBrake,
     HomeostasisBrake,
     collect_brakes,
@@ -368,3 +371,72 @@ async def test_bus_brake_matches_real_dispatch_paths(tmp_path: Path) -> None:
         assert verdict.level is level
         assert verdict.detail == path
         assert verdict.value == decision
+
+
+# ---------------------------------------------------------------------------
+# 8. Forecast brake (sixth brake behind the seam: forecast.CounterPolicy)
+# ---------------------------------------------------------------------------
+
+
+def _forecast(top_action: str, p: float) -> Forecast:
+    return Forecast(
+        probabilities={top_action: p, "other": round(1.0 - p, 6)},
+        top_action=top_action,
+        top_probability=p,
+        memory_weights=(),
+        depth_weights=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("zone", "capped", "fired", "level"),
+    [
+        ("counter", False, False, BrakeLevel.GREEN),
+        ("mixed", True, True, BrakeLevel.AMBER),
+        ("mixed", False, False, BrakeLevel.GREEN),
+        ("default", False, False, BrakeLevel.GREEN),
+    ],
+)
+def test_forecast_brake_mapping(zone: str, capped: bool, fired: bool, level: BrakeLevel) -> None:
+    verdict = ForecastBrake(zone, capped=capped, top_probability=0.5).evaluate()
+    assert verdict.fired is fired
+    assert verdict.level is level
+    assert verdict.code is BrakeCode.FORECAST
+    assert verdict.source == "forecast"
+    assert verdict.detail == zone  # the module's zone string is preserved verbatim
+    assert verdict.value == 0.5
+
+
+def test_forecast_brake_matches_counter_policy() -> None:
+    """Regression: the verdict faithfully represents the real CounterPolicy Decision."""
+    committed = CounterPolicy(initial_counter_threshold=0.7, initial_mixed_threshold=0.45)
+    capped_policy = CounterPolicy(initial_counter_threshold=0.7, initial_mixed_threshold=0.45, max_counter_share=0.0)
+    cases = [
+        (committed, 0.95, "counter", False),
+        (capped_policy, 0.95, "mixed", True),
+        (committed, 0.50, "mixed", False),
+        (committed, 0.10, "default", False),
+    ]
+    for policy, p, expected_zone, expected_capped in cases:
+        decision = policy.decide(_forecast("LEFT", p))
+        assert (decision.zone, decision.capped) == (expected_zone, expected_capped)
+        verdict = ForecastBrake(
+            decision.zone, capped=decision.capped, top_probability=decision.top_probability
+        ).evaluate()
+        assert verdict.detail == decision.zone
+        assert verdict.value == decision.top_probability
+        assert verdict.fired is decision.capped
+        assert verdict.level is (BrakeLevel.AMBER if decision.capped else BrakeLevel.GREEN)
+
+
+def test_forecast_brake_agrees_with_policy_across_probability_range() -> None:
+    """Sweep: the brake fires exactly on the policy's share-cap flag, at both thresholds."""
+    for max_share in (0.6, 0.0):
+        policy = CounterPolicy(initial_counter_threshold=0.7, initial_mixed_threshold=0.45, max_counter_share=max_share)
+        for p in (0.05, 0.30, 0.44, 0.45, 0.69, 0.70, 0.99):
+            decision = policy.decide(_forecast("LEFT", p))
+            verdict = ForecastBrake(
+                decision.zone, capped=decision.capped, top_probability=decision.top_probability
+            ).evaluate()
+            assert verdict.fired is decision.capped
+            assert verdict.detail == decision.zone

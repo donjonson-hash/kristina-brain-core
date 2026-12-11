@@ -591,3 +591,34 @@ class BusBrake:
             detail=self._path,
             value=self._decision,
         )
+
+
+class ForecastBrake:
+    """Sixth brake behind the seam: the forecast counter policy, normalized.
+
+    Behavior-preserving: ``zone`` is the module's own decision zone (``counter`` /
+    ``mixed`` / ``default``) preserved verbatim in ``detail``, and the forecast's
+    top probability is preserved in ``value``. The module's only constraint is its
+    anti-predictability share cap (``capped``): the forecast justified a counter
+    but the cap forces a hedge -- that fires AMBER (constrained / deferred). A zone
+    chosen on the forecast's own strength (``counter`` commitment, ``mixed`` hedge,
+    ``default`` -- no actionable forecast) is the module's plan, not a constraint,
+    and does not fire -- the same rule as the autonomy brake's weak impulse.
+    """
+
+    source_id: str = "forecast"
+
+    def __init__(self, zone: str, *, capped: bool, top_probability: float | None = None) -> None:
+        self._zone = zone
+        self._capped = bool(capped)
+        self._top_probability = top_probability
+
+    def evaluate(self) -> BrakeVerdict:
+        return BrakeVerdict(
+            self.source_id,
+            self._capped,
+            BrakeCode.FORECAST,
+            BrakeLevel.AMBER if self._capped else BrakeLevel.GREEN,
+            detail=self._zone,
+            value=self._top_probability,
+        )
