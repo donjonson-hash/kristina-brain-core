@@ -471,3 +471,27 @@ class HomeostasisBrake:
         return BrakeVerdict(
             self.source_id, True, BrakeCode.HOMEOSTATIC, level, detail=self._hold_reason, value=self._gaba
         )
+
+
+_DIALOGUE_RED: Final[frozenset[str]] = frozenset({"user_requested_space"})
+
+
+class DialogueBrake:
+    """Second brake behind the seam: the proactive dialogue block, normalized.
+
+    Behavior-preserving: ``block_reason`` is the engine's existing reason string
+    (``user_requested_space`` / ``awaiting_user_turn`` / ``awaiting_answer`` / None),
+    preserved verbatim in ``detail``. ``user_requested_space`` is a hard hold (RED);
+    the awaiting cases defer (AMBER).
+    """
+
+    source_id: str = "dialogue"
+
+    def __init__(self, block_reason: str | None) -> None:
+        self._block_reason = block_reason
+
+    def evaluate(self) -> BrakeVerdict:
+        if self._block_reason is None:
+            return BrakeVerdict(self.source_id, False, BrakeCode.DIALOGUE, BrakeLevel.GREEN)
+        level = BrakeLevel.RED if self._block_reason in _DIALOGUE_RED else BrakeLevel.AMBER
+        return BrakeVerdict(self.source_id, True, BrakeCode.DIALOGUE, level, detail=self._block_reason)
