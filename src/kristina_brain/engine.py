@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import inspect
 import logging
+import math
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -38,7 +39,9 @@ from .governor import (
     AutonomyBrake,
     BrakeSignal,
     DialogueBrake,
+    DriftSchema,
     GateBrake,
+    Governor,
     HomeostasisBrake,
     collect_brakes,
     governance_trace,
@@ -150,6 +153,10 @@ class BrainEngine:
         self.intentions = DurableIntentionEngine(store, clock=self.clock)
         self.prior_provider = prior_provider
         self.synapses = SynapticGraphEngine(store, clock=self.clock)
+        # Лестница регулятора поведения (MATHSPEC §11) — по одному Governor на агента
+        # (affect-скоуп = душа). Состояние in-memory: дрейф/отзывчивость сбрасываются
+        # при рестарте движка (персистентность — отдельным инкрементом).
+        self._governors: dict[str, Governor] = {}
         self.sleep_worker = SleepConsolidationWorker(store, self.synapses, self.modes, clock=self.clock)
         self.shadow_telemetry = AsyncShadowTelemetryStore(store)
         self.homeostasis = PersistentHomeostasisManager(store, clock=self.clock)
@@ -273,6 +280,14 @@ class BrainEngine:
             threshold=profile.proactive_threshold,
             cooldown=timedelta(seconds=profile.proactive_cooldown_seconds),
         )
+
+    def _governor_for(self, affect: str, profile: PersonaProfile) -> Governor:
+        """One Governor per agent (affect scope = the soul); the drift schema is fixed at first use."""
+        gov = self._governors.get(affect)
+        if gov is None:
+            gov = Governor(DriftSchema(name=affect, axes=tuple(profile.governor_axes)))
+            self._governors[affect] = gov
+        return gov
 
     def _pacing(self, profile: PersonaProfile) -> ResponsePacingEngine:
         if profile is self.profile:
@@ -849,12 +864,30 @@ class BrainEngine:
             GateBrake(bool(neural_gates.get("urgent_hold", False))).evaluate(),
             AutonomyBrake(effective.action, effective.reason).evaluate(),
         ]
+        _gov_summary = collect_brakes(_gov_verdicts)
         governance = governance_trace(
             surface="heartbeat",
             decision_reason=effective.reason,
             brakes=_gov_brakes,
-            brake_summary=collect_brakes(_gov_verdicts),
+            brake_summary=_gov_summary,
         )
+        # Лестница §11 за флагом тенанта (ADR-0008 шаг 2): составное решение —
+        # лестница дрейфа × пол тормозов (dominant_level). Без флага — None;
+        # effective_decision выше это не трогает.
+        governor_decision: dict[str, Any] | None = None
+        if profile.governor_in_decisions:
+            gd = self._governor_for(affect, profile).decide(
+                affect, dominant_level=_gov_summary.dominant_level
+            )
+            governor_decision = {
+                "intervention": gd.intervention.value,
+                "axis": gd.axis,
+                "drift": gd.drift,
+                "max_tokens": gd.max_tokens,
+                "allowed_tools": list(gd.allowed_tools),
+                "hint": gd.hint,
+                "receipt_sha256": gd.receipt_sha256,
+            }
         return {
             "scope_id": scope_id,
             "effective_decision": {
@@ -883,6 +916,7 @@ class BrainEngine:
             "neural_gates": neural_gates,
             "homeostatic_drive": homeostatic_drive,
             "governance": governance,
+            "governor_decision": governor_decision,
         }
 
     async def record_external_proactive(
@@ -1132,6 +1166,53 @@ class BrainEngine:
             "pending_question": updated.get("pending_question"),
             "proactive_since_user": updated.get("proactive_since_user", 0),
         }
+
+    async def apply_drift_event(
+        self,
+        scope_id: str,
+        drift_delta: Mapping[str, float],
+        *,
+        affect_scope: str | None = None,
+    ) -> dict[str, Any]:
+        """Явное событие дрейфа поведения агента (MATHSPEC §11: вход — события, не текст).
+
+        Только агенты/NPC. Оси обязаны входить в фиксированную схему профиля, значения —
+        быть конечными (инвариант «без NaN»); накопленное состояние зажимает в [-1, 1]
+        ядро ``Governor``.
+        """
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if not profile.governor_in_decisions:
+            raise RuntimeError("Governor is disabled (profile.governor_in_decisions is False)")
+        if not drift_delta:
+            raise ValueError("drift_delta must not be empty")
+        for axis, delta in drift_delta.items():
+            if axis not in profile.governor_axes:
+                raise ValueError(f"unknown drift axis {axis!r}; schema axes: {list(profile.governor_axes)}")
+            if not math.isfinite(float(delta)):
+                raise ValueError(f"drift delta for {axis!r} must be finite")
+        affect = self._affect_scope(scope_id, affect_scope)
+        self._governor_for(affect, profile).observe(affect, drift_delta=dict(drift_delta))
+        return {"applied": True, "agent": affect}
+
+    async def record_governor_feedback(
+        self, scope_id: str, *, improved: bool, affect_scope: str | None = None
+    ) -> dict[str, Any]:
+        """Отзывчивость агента на прошлое вмешательство: EMA ρ и ACI-калибровка порогов (§11)."""
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if not profile.governor_in_decisions:
+            raise RuntimeError("Governor is disabled (profile.governor_in_decisions is False)")
+        affect = self._affect_scope(scope_id, affect_scope)
+        self._governor_for(affect, profile).feedback(affect, improved=bool(improved))
+        return {"recorded": True, "improved": bool(improved)}
+
+    async def request_governor_guidance(self, scope_id: str, *, affect_scope: str | None = None) -> dict[str, Any]:
+        """Явный запрос подсказки: открывает hint-канал для следующего решения (§11)."""
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if not profile.governor_in_decisions:
+            raise RuntimeError("Governor is disabled (profile.governor_in_decisions is False)")
+        affect = self._affect_scope(scope_id, affect_scope)
+        self._governor_for(affect, profile).request_guidance(affect)
+        return {"requested": True}
 
     def _silence_reason(
         self,
