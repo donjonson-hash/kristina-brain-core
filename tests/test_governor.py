@@ -428,3 +428,32 @@ def test_import_state_rejects_bad_thresholds() -> None:
         gov.import_state(
             {"format": "behavioral-governor/1", "tau_throttle": float("nan"), "tau_pause": 0.88, "agents": {}}
         )
+
+
+# ---------------------------------------------------------------------------
+# 11. Phase-0 golden contract (MATHSPEC §11 / calibration inventory rows 14-16)
+# ---------------------------------------------------------------------------
+
+
+def test_phase0_constants_are_frozen_contract() -> None:
+    """Фаза 0 протокола калибровки: дефолты зафиксированы контрактом.
+
+    Изменение любого числа ниже без прохождения фаз 1–4 = реверс
+    (``docs/specs/brain-parameters-calibration.md`` в brainengine-internal).
+    """
+    # Инвентарь, строка 14: наследование и сброс.
+    assert (ALPHA_MIN, ALPHA_MAX) == (0.30, 0.50)
+    assert DEFAULT_RESIDUAL == 0.125
+    # Инвентарь, строка 15: лестница и бюджеты (MATHSPEC §11).
+    gov = Governor(DriftSchema("golden", ("axis",)))
+    assert gov.t_hint == 0.45
+    assert (gov.full_tokens, gov.throttled_tokens, gov.paused_tokens) == (1024, 320, 128)
+    assert gov._thr_throttle.value == 0.70 and gov._thr_pause.value == 0.88
+    assert gov._thr_throttle.alpha == 0.05 and gov._thr_throttle.learning_rate == 0.02
+    # Инвентарь, строка 16: отзывчивость и масштаб порогов T(x) = x·(0.5 + 0.5·ρ).
+    assert gov.r_min == 0.5
+    assert gov.responsive_scale_min == 0.5
+    assert gov.responsiveness_decay == 0.1
+    # ρ⁰ = 0.5: T(τ_thr) = 0.525, T(τ_pause) = 0.66.
+    assert gov._scaled(gov._thr_throttle.value, 0.5) == 0.525
+    assert gov._scaled(gov._thr_pause.value, 0.5) == 0.66

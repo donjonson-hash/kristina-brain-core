@@ -120,3 +120,66 @@ def test_characters_count_against_the_plan_quota(client: TestClient) -> None:
     assert client.put("/v1/characters/a", headers=small, json=SHY).status_code == 200
     assert client.put("/v1/characters/b", headers=small, json=SHY).status_code == 200
     assert client.put("/v1/characters/c", headers=small, json=SHY).status_code == 429
+
+
+def test_character_line_routes_are_wired_and_validated(client: TestClient) -> None:
+    """Линии персонажей (ADR-0008 шаг 3): маршруты на месте, ошибки — 422, auth обязателен."""
+    r = client.post(
+        "/v1/characters/guard/spawn-instance",
+        headers=OP,
+        json={"source_scope_id": "nope", "target_scope_id": "child", "alpha": 0.4, "threshold": 1.0},
+    )
+    assert r.status_code == 422, r.text
+    assert "no learned state" in r.json()["detail"]
+    r2 = client.post("/v1/characters/guard/reset-traits", headers=OP, json={"threshold": 1.0})
+    assert r2.status_code == 422, r2.text
+    assert client.post("/v1/characters/guard/spawn-instance", json={}).status_code in (401, 403)
+
+
+def test_character_line_math_through_http(client: TestClient) -> None:
+    """Математика линий персонажа проверяется целиком через HTTP (событие → наследование → сброс)."""
+    acme = _tenant(client, "acme")
+    # Профиль тенанта — его лист __default__ (ADR-0003): включаем лестницу и оси дрейфа.
+    r = client.put(
+        "/v1/characters/__default__",
+        headers=acme,
+        json={"governor_in_decisions": True, "governor_axes": ["attachment", "impulsivity"]},
+    )
+    assert r.status_code == 200, r.text
+    assert client.put("/v1/characters/hero", headers=acme, json=SHY).status_code == 200
+
+    # Клиент шлёт явное событие дрейфа (MATHSPEC §11: события, не текст).
+    r = client.post("/v1/governor/drift/parent", headers=acme, json={"drift_delta": {"attachment": 0.6}})
+    assert r.status_code == 200, r.text
+
+    # Наследование: child = α·parent + (1−α)·prior (id тенанта шлюз неймспейсит сам).
+    r = client.post(
+        "/v1/characters/hero/spawn-instance",
+        headers=acme,
+        json={
+            "source_scope_id": "parent",
+            "target_scope_id": "child",
+            "alpha": 0.4,
+            "threshold": 1.0,
+            "prior": {"impulsivity": 0.4},
+        },
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["drift"] == {"attachment": 0.24, "impulsivity": 0.24}
+    assert out["maladaptation_reset"] is False
+    assert out["synapse_weights"]  # выученные веса синапсов унаследованы контуром ребёнка
+
+    # Сброс плохо приспособленных: 0.24 → 0.03 (остаток 0.125) под давлением среды.
+    r = client.post(
+        "/v1/characters/hero/reset-traits",
+        headers=acme,
+        json={"scope_id": "child", "pressure": 1.0, "threshold": 0.1},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["maladaptation_reset"] is True
+    assert r.json()["drift"] == {"attachment": 0.03, "impulsivity": 0.03}
+
+    # Обратная связь и подсказка — та же клиентская поверхность (шаг 2).
+    assert client.post("/v1/governor/feedback/parent", headers=acme, json={"improved": False}).status_code == 200
+    assert client.post("/v1/governor/guidance/parent", headers=acme, json={}).status_code == 200

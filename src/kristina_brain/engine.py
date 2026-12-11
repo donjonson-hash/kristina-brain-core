@@ -46,6 +46,8 @@ from .governor import (
     Intervention,
     collect_brakes,
     governance_trace,
+    inherit_traits,
+    maladaptation_reset,
 )
 from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
@@ -251,6 +253,76 @@ class BrainEngine:
             "rev": record["rev"],
             "effective": profile_to_dict(effective),
         }
+
+    async def inherit_character_line(
+        self,
+        source_scope_id: str,
+        target_scope_id: str,
+        *,
+        alpha: float,
+        threshold: float,
+        prior: Mapping[str, float] | None = None,
+        pressure: float = 0.0,
+        character_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Линия персонажа: новый инстанс наследует выученное поведение предка (MATHSPEC §11).
+
+        Черты дрейфа предка смешиваются с приором среды
+        (``child = α·parent + (1−α)·prior`` — ``inherit_traits``), затем сбрасываются
+        плохо приспособленные (``maladaptation_reset``: ``max|t|·P > θ_r`` →
+        ``t ← residual·t``). ``threshold`` (θ_r) выставляется относительно ``α`` —
+        диапазон после наследования им ограничен (инвентарь калибровки, Фаза 0).
+        Только агенты/NPC.
+        """
+        if source_scope_id == target_scope_id:
+            raise ValueError("source and target must differ")
+        src = await self.store.get_governor_state(source_scope_id)
+        src_agent = (src or {}).get("agents", {}).get(source_scope_id)
+        if not src_agent:
+            raise ValueError(f"source agent {source_scope_id!r} has no learned state to inherit")
+        parent_traits = {str(k): float(v) for k, v in (src_agent.get("drift") or {}).items()}
+        child_traits = inherit_traits(parent_traits, dict(prior or {}), alpha=alpha)
+        child_traits, did_reset = maladaptation_reset(child_traits, pressure, threshold=threshold)
+        if not child_traits:
+            raise ValueError("inheritance produced no traits to store")
+        # Выученные веса синапсов наследуются тем же α (приор среды — свежий шаблон
+        # DEFAULT_SYNAPSE_WEIGHTS); сброс плохо приспособленных относится к чертам
+        # дрейфа выше. Веса сеются при создании контура ребёнка (свежий инстанс).
+        parent_weights = await self.synapses.synapse_weights(source_scope_id)
+        child_weights = inherit_traits(parent_weights, dict(DEFAULT_SYNAPSE_WEIGHTS), alpha=alpha)
+        gov = Governor(DriftSchema(name=target_scope_id, axes=tuple(sorted(child_traits))))
+        gov.observe(target_scope_id, drift_delta=child_traits)
+        self._governors[target_scope_id] = gov
+        await self.store.save_governor_state(target_scope_id, gov.export_state())
+        await self.synapses.ensure_circuit(target_scope_id, initial_synapse_overrides=child_weights)
+        if character_id is not None:
+            await self.bind_scope(target_scope_id, character_id)
+        stored = gov.export_state()["agents"][target_scope_id]["drift"]
+        return {
+            "source": source_scope_id,
+            "target": target_scope_id,
+            "alpha": alpha,
+            "drift": stored,
+            "maladaptation_reset": did_reset,
+            "synapse_weights": await self.synapses.synapse_weights(target_scope_id),
+        }
+
+    async def reset_maladapted_traits(
+        self, scope_id: str, *, pressure: float, threshold: float
+    ) -> dict[str, Any]:
+        """Сброс плохо приспособленных черт агента (``maladaptation_reset``, MATHSPEC §11)."""
+        saved = await self.store.get_governor_state(scope_id)
+        agent = (saved or {}).get("agents", {}).get(scope_id)
+        if saved is None or not agent:
+            raise ValueError(f"agent {scope_id!r} has no learned state")
+        traits = {str(k): float(v) for k, v in (agent.get("drift") or {}).items()}
+        new_traits, did_reset = maladaptation_reset(traits, pressure, threshold=threshold)
+        agent["drift"] = new_traits
+        await self.store.save_governor_state(scope_id, saved)
+        gov = self._governors.get(scope_id)
+        if gov is not None:
+            gov.import_state(saved)
+        return {"scope_id": scope_id, "drift": new_traits, "maladaptation_reset": did_reset}
 
     async def effective_character_profile(self, character_id: str) -> PersonaProfile:
         """Эффективный характер персонажа (без листа — его родитель по каскаду)."""
