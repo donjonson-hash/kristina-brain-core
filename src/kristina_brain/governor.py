@@ -304,8 +304,12 @@ class Governor:
         self._thr_throttle.update(over_eager)
         self._thr_pause.update(over_eager)
 
-    def decide(self, agent_id: str) -> GovernorDecision:
-        """Map the agent's current peak drift to an intervention level and receipt."""
+    def decide(self, agent_id: str, *, dominant_level: BrakeLevel | None = None) -> GovernorDecision:
+        """Map the agent's current peak drift to an intervention level and receipt.
+
+        ``dominant_level`` (unified brake seam, ADR-0008 step 1) floors the ladder
+        through ``compose_intervention``; without it the ladder is unchanged.
+        """
         st = self._agents.setdefault(agent_id, _AgentState())
         peak, axis = max((st.drift.get(ax, 0.0), ax) for ax in self.schema.axes)
         receptive = (st.responsiveness >= self.r_min) or st.invoked
@@ -319,6 +323,8 @@ class Governor:
             intervention = Intervention.THROTTLE
         else:
             intervention = Intervention.PAUSE
+        if dominant_level is not None:
+            intervention = compose_intervention(intervention, dominant_level)
         max_tokens, allowed_tools, hint = self._constraints(intervention, axis)
         receipt = self._receipt(agent_id, intervention, axis, peak, max_tokens, allowed_tools)
         st.invoked = False
@@ -655,3 +661,30 @@ class ForecastBrake:
             detail=self._zone,
             value=self._top_probability,
         )
+
+
+# ---------------------------------------------------------------------------
+# Composition: the brake-zone floor over the §11 ladder (MATHSPEC 11 / 18.2)
+# ---------------------------------------------------------------------------
+
+_INTERVENTION_SEVERITY: Final[dict[str, int]] = {"none": 0, "hint": 1, "throttle": 2, "pause": 3}
+_ZONE_FLOOR: Final[dict[BrakeLevel, Intervention]] = {
+    BrakeLevel.GREEN: Intervention.NONE,
+    BrakeLevel.AMBER: Intervention.THROTTLE,
+    BrakeLevel.RED: Intervention.PAUSE,
+}
+
+
+def compose_intervention(ladder: Intervention, dominant_level: BrakeLevel) -> Intervention:
+    """Compose the §11 ladder output with the brake-zone floor.
+
+    The brake summary's ``dominant_level`` maps to an intervention floor through
+    the reverse §18.2 zone dictionary (GREEN -> NONE, AMBER -> THROTTLE,
+    RED -> PAUSE); the final intervention is the more constraining of the ladder
+    output and that floor (NONE < HINT < THROTTLE < PAUSE). The composition can
+    only escalate -- a green brake never downgrades the ladder.
+    """
+    floor = _ZONE_FLOOR[dominant_level]
+    if _INTERVENTION_SEVERITY[floor.value] > _INTERVENTION_SEVERITY[ladder.value]:
+        return floor
+    return ladder

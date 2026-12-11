@@ -18,11 +18,13 @@ from kristina_brain.governor import (
     ALPHA_MIN,
     DEFAULT_RESIDUAL,
     AdaptiveThreshold,
+    BrakeLevel,
     DriftSchema,
     Governor,
     GovernorDecision,
     Intervention,
     active_state,
+    compose_intervention,
     inherit_traits,
     maladaptation_reset,
     pick_discrete,
@@ -319,3 +321,72 @@ def test_governor_stress_invariants() -> None:
         assert not math.isnan(decision.drift)
         assert len(decision.receipt_sha256) == 64
         assert decision.intervention in Intervention
+
+
+# ---------------------------------------------------------------------------
+# 9. Composition: brake-zone floor over the ladder (MATHSPEC 11 / 18.2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("ladder", "level", "final"),
+    [
+        (Intervention.NONE, BrakeLevel.GREEN, Intervention.NONE),
+        (Intervention.HINT, BrakeLevel.GREEN, Intervention.HINT),
+        (Intervention.THROTTLE, BrakeLevel.GREEN, Intervention.THROTTLE),
+        (Intervention.PAUSE, BrakeLevel.GREEN, Intervention.PAUSE),
+        (Intervention.NONE, BrakeLevel.AMBER, Intervention.THROTTLE),
+        (Intervention.HINT, BrakeLevel.AMBER, Intervention.THROTTLE),
+        (Intervention.THROTTLE, BrakeLevel.AMBER, Intervention.THROTTLE),
+        (Intervention.PAUSE, BrakeLevel.AMBER, Intervention.PAUSE),
+        (Intervention.NONE, BrakeLevel.RED, Intervention.PAUSE),
+        (Intervention.HINT, BrakeLevel.RED, Intervention.PAUSE),
+        (Intervention.THROTTLE, BrakeLevel.RED, Intervention.PAUSE),
+        (Intervention.PAUSE, BrakeLevel.RED, Intervention.PAUSE),
+    ],
+)
+def test_compose_intervention_floor(
+    ladder: Intervention, level: BrakeLevel, final: Intervention
+) -> None:
+    """The zone floor maps GREEN->NONE, AMBER->THROTTLE, RED->PAUSE; max severity wins."""
+    assert compose_intervention(ladder, level) is final
+
+
+def test_decide_without_brakes_is_the_pure_ladder() -> None:
+    """Backward compatibility: no brake input leaves the §11 ladder untouched."""
+    def run() -> tuple[object, ...]:
+        gov = _governor()
+        gov.observe("npc", {"aggression": 0.50})
+        d = gov.decide("npc")
+        return (d.intervention, d.axis, d.drift, d.max_tokens, d.allowed_tools, d.hint, d.receipt_sha256)
+
+    plain = _governor()
+    plain.observe("npc", {"aggression": 0.50})
+    assert plain.decide("npc").intervention is Intervention.HINT
+    assert run() == run()  # deterministic across identical governors
+
+
+def test_decide_applies_amber_brake_floor_to_throttle() -> None:
+    gov = _governor()
+    gov.observe("npc", {"aggression": 0.10})  # ladder alone: NONE
+    decision = gov.decide("npc", dominant_level=BrakeLevel.AMBER)
+    assert decision.intervention is Intervention.THROTTLE
+    assert decision.max_tokens == gov.throttled_tokens
+    assert decision.allowed_tools == gov.restricted_tools
+
+
+def test_decide_applies_red_brake_floor_to_pause() -> None:
+    gov = _governor()
+    gov.observe("npc", {"aggression": 0.10})  # ladder alone: NONE
+    decision = gov.decide("npc", dominant_level=BrakeLevel.RED)
+    assert decision.intervention is Intervention.PAUSE
+    assert decision.max_tokens == gov.paused_tokens
+    assert decision.allowed_tools == ()
+    assert decision.axis == "aggression"  # the drift axis is still reported
+
+
+def test_decide_brake_floor_never_downgrades_the_ladder() -> None:
+    gov = _governor()
+    gov.observe("npc", {"fixation": 0.95})  # ladder alone: PAUSE
+    decision = gov.decide("npc", dominant_level=BrakeLevel.GREEN)
+    assert decision.intervention is Intervention.PAUSE
