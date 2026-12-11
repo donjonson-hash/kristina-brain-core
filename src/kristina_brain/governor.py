@@ -495,3 +495,26 @@ class DialogueBrake:
             return BrakeVerdict(self.source_id, False, BrakeCode.DIALOGUE, BrakeLevel.GREEN)
         level = BrakeLevel.RED if self._block_reason in _DIALOGUE_RED else BrakeLevel.AMBER
         return BrakeVerdict(self.source_id, True, BrakeCode.DIALOGUE, level, detail=self._block_reason)
+
+
+_GATE_HOLD_REASON: Final[str] = "urgent_escalation_hold"
+
+
+class GateBrake:
+    """Third brake behind the seam: the LIF urgent-gate hold, normalized.
+
+    Behavior-preserving: ``urgent_hold`` is the engine's gate-active signal and the
+    verdict carries the engine's decision reason ``urgent_escalation_hold`` verbatim
+    in ``detail``, so wiring it later cannot change a decision. Only the urgent gate
+    holds action -- the creative gate boosts (not a brake).
+    """
+
+    source_id: str = "neuro"
+
+    def __init__(self, urgent_hold: bool) -> None:
+        self._urgent_hold = bool(urgent_hold)
+
+    def evaluate(self) -> BrakeVerdict:
+        if not self._urgent_hold:
+            return BrakeVerdict(self.source_id, False, BrakeCode.GATE, BrakeLevel.GREEN)
+        return BrakeVerdict(self.source_id, True, BrakeCode.GATE, BrakeLevel.AMBER, detail=_GATE_HOLD_REASON)

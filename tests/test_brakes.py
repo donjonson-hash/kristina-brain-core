@@ -23,6 +23,7 @@ from kristina_brain.governor import (
     BrakeLevel,
     BrakeVerdict,
     DialogueBrake,
+    GateBrake,
     HomeostasisBrake,
     collect_brakes,
 )
@@ -156,3 +157,32 @@ def test_dialogue_brake_matches_block_reason_function(state: Any, expected_block
     verdict = DialogueBrake(block).evaluate()
     assert verdict.fired is (block is not None)
     assert verdict.detail == block
+
+
+# ---------------------------------------------------------------------------
+# 5. Gate brake (third brake behind the seam: LIF urgent-gate hold)
+# ---------------------------------------------------------------------------
+
+
+def test_gate_brake_mapping() -> None:
+    active = GateBrake(True).evaluate()
+    assert active.fired is True
+    assert active.level is BrakeLevel.AMBER
+    assert active.code is BrakeCode.GATE
+    assert active.detail == "urgent_escalation_hold"
+    idle = GateBrake(False).evaluate()
+    assert idle.fired is False
+    assert idle.level is BrakeLevel.GREEN
+    assert idle.detail is None
+
+
+async def test_gate_brake_matches_engine_gate(tmp_path: Path) -> None:
+    eng = BrainEngine(AsyncSQLiteStateStore(tmp_path / "gat.db"), profile=ENGINE, clock=FixedClock(NOON, "UTC"))
+    await eng.start()
+    try:
+        result = await eng.heartbeat_tick("gate:hb")
+    finally:
+        await eng.shutdown()
+    urgent_hold = bool(result["neural_gates"].get("urgent_hold", False))
+    verdict = GateBrake(urgent_hold).evaluate()
+    assert verdict.fired is urgent_hold
