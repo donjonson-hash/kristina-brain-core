@@ -86,6 +86,10 @@ class PersonaProfile:
     # под ГАМК-тормозом не пишет первым.
     homeostasis_in_decisions: bool = False
     gaba_outreach_brake: float = 0.55
+    # Лестница регулятора поведения (MATHSPEC §11, ADR-0008 шаг 2): только агенты/NPC.
+    # Флаг тенанта; оси дрейфа задаёт клиент (фиксированный упорядоченный набор).
+    governor_in_decisions: bool = False
+    governor_axes: tuple[str, ...] = ()
     appraisal_system_prompt: str = (
         "You are an objective cognitive appraisal classifier for an autonomous agent. "
         "Evaluate the incoming user message and return strict JSON."
@@ -124,6 +128,12 @@ class PersonaProfile:
             raise ValueError("creative_gate_share_boost must be within [0, 0.5]")
         if not (0.2 <= self.gaba_outreach_brake <= 1.0):
             raise ValueError("gaba_outreach_brake must be within [0.2, 1]")
+        if any(not ax or not isinstance(ax, str) for ax in self.governor_axes):
+            raise ValueError("governor_axes must be non-empty strings")
+        if len(set(self.governor_axes)) != len(self.governor_axes):
+            raise ValueError("governor_axes must be unique")
+        if self.governor_in_decisions and not self.governor_axes:
+            raise ValueError("governor_in_decisions requires non-empty governor_axes")
         if self.clock not in ("wall", "game"):
             raise ValueError(f"clock must be 'wall' or 'game', got {self.clock!r}")
         if not (0.0 <= self.game_day_minutes <= 10080.0):
@@ -183,6 +193,8 @@ class PersonaProfile:
             creative_gate_share_boost=float(data.get("creative_gate_share_boost", 0.12)),
             homeostasis_in_decisions=bool(data.get("homeostasis_in_decisions", False)),
             gaba_outreach_brake=float(data.get("gaba_outreach_brake", 0.55)),
+            governor_in_decisions=bool(data.get("governor_in_decisions", False)),
+            governor_axes=tuple(str(a) for a in data.get("governor_axes", ())),
             appraisal_system_prompt=str(
                 data.get(
                     "appraisal_system_prompt",
