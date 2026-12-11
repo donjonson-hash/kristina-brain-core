@@ -794,6 +794,36 @@ def create_control_plane_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    # --- События регулятора (ADR-0008 шаг 2): явные события дрейфа от клиента ---
+    @app.post("/v1/governor/drift/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def governor_drift_event(scope_id: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        """Явное событие дрейфа поведения (MATHSPEC §11: вход — события, не текст)."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.apply_drift_event(scope_id, dict(body.get("drift_delta") or {}))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/v1/governor/feedback/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def governor_feedback(scope_id: str, body: dict[str, Any] = Body(default={})) -> dict[str, Any]:
+        """Отзывчивость агента на прошлое вмешательство (EMA ρ + ACI-калибровка)."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.record_governor_feedback(scope_id, improved=bool(body.get("improved")))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.post("/v1/governor/guidance/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def governor_guidance(scope_id: str) -> dict[str, Any]:
+        """Явный запрос подсказки: открывает hint-канал для следующего решения (§11)."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.request_governor_guidance(scope_id)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     # --- Прогноз действий игрока (ADR-0007): схемы, объединённый вызов, удаление, метрики ---
     def _forecast() -> ForecastService:
         service = state_holder.get("forecast")

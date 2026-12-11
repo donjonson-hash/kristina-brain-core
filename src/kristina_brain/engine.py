@@ -285,10 +285,16 @@ class BrainEngine:
         child_traits, did_reset = maladaptation_reset(child_traits, pressure, threshold=threshold)
         if not child_traits:
             raise ValueError("inheritance produced no traits to store")
+        # Выученные веса синапсов наследуются тем же α (приор среды — свежий шаблон
+        # DEFAULT_SYNAPSE_WEIGHTS); сброс плохо приспособленных относится к чертам
+        # дрейфа выше. Веса сеются при создании контура ребёнка (свежий инстанс).
+        parent_weights = await self.synapses.synapse_weights(source_scope_id)
+        child_weights = inherit_traits(parent_weights, dict(DEFAULT_SYNAPSE_WEIGHTS), alpha=alpha)
         gov = Governor(DriftSchema(name=target_scope_id, axes=tuple(sorted(child_traits))))
         gov.observe(target_scope_id, drift_delta=child_traits)
         self._governors[target_scope_id] = gov
         await self.store.save_governor_state(target_scope_id, gov.export_state())
+        await self.synapses.ensure_circuit(target_scope_id, initial_synapse_overrides=child_weights)
         if character_id is not None:
             await self.bind_scope(target_scope_id, character_id)
         stored = gov.export_state()["agents"][target_scope_id]["drift"]
@@ -298,6 +304,7 @@ class BrainEngine:
             "alpha": alpha,
             "drift": stored,
             "maladaptation_reset": did_reset,
+            "synapse_weights": await self.synapses.synapse_weights(target_scope_id),
         }
 
     async def reset_maladapted_traits(

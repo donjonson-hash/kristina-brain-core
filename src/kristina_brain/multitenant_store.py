@@ -162,6 +162,30 @@ def _rewrite_character_id(raw_body: bytes, tenant_id: str) -> bytes:
     return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
+_LINE_SCOPE_KEYS: tuple[str, ...] = ("source_scope_id", "target_scope_id", "scope_id")
+
+
+def _rewrite_line_scope_ids(raw_body: bytes, tenant_id: str) -> bytes:
+    """Moves character-line body scope ids (``source_scope_id``/``target_scope_id``/
+    ``scope_id``) into the tenant namespace -- they reference agent state, which must
+    stay isolated per tenant exactly like character ids."""
+    if not raw_body:
+        return raw_body
+    try:
+        body = json.loads(raw_body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise TenantAccessError(422, f"Malformed JSON request body: {exc}") from exc
+    if not isinstance(body, dict):
+        return raw_body
+    touched = False
+    for key in _LINE_SCOPE_KEYS:
+        value = body.get(key)
+        if value:
+            body[key] = encode_tenant_scope(tenant_id, str(value))
+            touched = True
+    return json.dumps(body, ensure_ascii=False).encode("utf-8") if touched else raw_body
+
+
 def _replay_body(raw_body: bytes) -> Callable[[], Any]:
     sent = False
 
@@ -1004,6 +1028,11 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/forecast/step/", True),
     ("POST", "/v1/forecast/forget/", True),
     ("GET", "/v1/forecast/metrics/", False),
+    # ADR-0008: the governor's explicit drift events and character-line instances.
+    ("POST", "/v1/governor/drift/", True),
+    ("POST", "/v1/governor/feedback/", True),
+    ("POST", "/v1/governor/guidance/", True),
+    ("POST", "/v1/characters/", True),
 )
 
 _JSON_BODY_SCOPE_ROUTES: dict[tuple[str, str], bool] = {
@@ -1514,10 +1543,15 @@ class MultiTenantGateMiddleware:
             new_path = prefix + internal_scope
             mutated_scope["path"] = new_path
             mutated_scope["raw_path"] = quote(new_path, safe="/:$_-.").encode("ascii")
-            if method == "POST" and prefix == "/v1/heartbeat/":
-                # character_id in the heartbeat body must point into the tenant namespace too
+            if method == "POST" and prefix in ("/v1/heartbeat/", "/v1/characters/"):
+                # Body ids (heartbeat character_id / character-line scope ids) must
+                # point into the tenant namespace too.
                 raw_body = await _read_full_body(receive)
-                rewritten = _rewrite_character_id(raw_body, ctx.tenant_id)
+                rewritten = (
+                    _rewrite_character_id(raw_body, ctx.tenant_id)
+                    if prefix == "/v1/heartbeat/"
+                    else _rewrite_line_scope_ids(raw_body, ctx.tenant_id)
+                )
                 if rewritten is not raw_body:
                     original_headers = [
                         (k, v) for (k, v) in original_headers if k.lower() != b"content-length"
