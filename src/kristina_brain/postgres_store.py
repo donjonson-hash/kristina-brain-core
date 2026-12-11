@@ -114,6 +114,13 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS brain_governor_states (
+        agent_id TEXT PRIMARY KEY,
+        state_json JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS brain_durable_intentions (
         intention_id TEXT PRIMARY KEY,
         scope_id TEXT NOT NULL,
@@ -632,6 +639,35 @@ class AsyncPostgresStateStore:
                     updated_at = EXCLUDED.updated_at
                 """,
                 scope_id,
+                payload,
+                datetime.now(UTC),
+            )
+
+    async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT state_json FROM brain_governor_states WHERE agent_id = $1",
+                agent_id,
+            )
+            if row is None:
+                return None
+            res: dict[str, Any] = _loads_if_str(row["state_json"], {})
+            return res
+
+    async def save_governor_state(self, agent_id: str, state: Mapping[str, Any]) -> None:
+        pool = await self._ensure_pool()
+        payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
+        async with pool.acquire() as conn, conn.transaction():
+            await conn.execute(
+                """
+                INSERT INTO brain_governor_states(agent_id, state_json, updated_at)
+                VALUES ($1, $2::jsonb, $3)
+                ON CONFLICT (agent_id) DO UPDATE SET
+                    state_json = EXCLUDED.state_json,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                agent_id,
                 payload,
                 datetime.now(UTC),
             )

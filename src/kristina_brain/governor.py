@@ -17,6 +17,7 @@ human users, and it does not read user text. Receipts are RFC 8785 (JCS) digests
 from __future__ import annotations
 
 import hashlib
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -35,6 +36,9 @@ DEFAULT_RESIDUAL: Final[float] = 0.125
 
 # Decimal places kept for state values (matches the engine's rounding convention).
 _ROUND: Final[int] = 4
+
+# Snapshot format for persisting Governor state across restarts.
+GOVERNOR_STATE_FORMAT: Final[str] = "behavioral-governor/1"
 
 
 class Intervention(StrEnum):
@@ -371,6 +375,46 @@ class Governor:
             "allowed_tools": list(allowed_tools),
         }
         return jcs_sha256(payload)
+
+    def export_state(self) -> dict[str, Any]:
+        """Serializable snapshot for persistence (format ``behavioral-governor/1``).
+
+        Carries the per-agent drift/responsiveness state and the adaptive
+        thresholds, so a restarted runtime resumes exactly where it stopped.
+        """
+        return {
+            "format": GOVERNOR_STATE_FORMAT,
+            "tau_throttle": self._thr_throttle.value,
+            "tau_pause": self._thr_pause.value,
+            "agents": {
+                agent_id: {
+                    "drift": dict(st.drift),
+                    "responsiveness": st.responsiveness,
+                    "invoked": st.invoked,
+                    "last_intervention": st.last_intervention.value,
+                }
+                for agent_id, st in self._agents.items()
+            },
+        }
+
+    def import_state(self, data: Mapping[str, Any]) -> None:
+        """Restore a snapshot written by ``export_state``; other formats are rejected."""
+        if data.get("format") != GOVERNOR_STATE_FORMAT:
+            raise ValueError(f"unsupported governor state format: {data.get('format')!r}")
+        tau_throttle = float(data["tau_throttle"])
+        tau_pause = float(data["tau_pause"])
+        if not (math.isfinite(tau_throttle) and math.isfinite(tau_pause)) or tau_throttle < 0.0 or tau_pause < 0.0:
+            raise ValueError("thresholds must be finite and non-negative")
+        self._thr_throttle.value = tau_throttle
+        self._thr_pause.value = tau_pause
+        for agent_id, raw in (data.get("agents") or {}).items():
+            drift = {str(k): _clamp(float(v)) for k, v in (raw.get("drift") or {}).items()}
+            self._agents[str(agent_id)] = _AgentState(
+                drift=drift,
+                responsiveness=round(max(0.0, min(1.0, float(raw.get("responsiveness", 0.5)))), _ROUND),
+                invoked=bool(raw.get("invoked", False)),
+                last_intervention=Intervention(str(raw.get("last_intervention", "none"))),
+            )
 
 
 # ---------------------------------------------------------------------------

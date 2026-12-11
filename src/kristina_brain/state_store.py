@@ -123,6 +123,8 @@ class StateStore(Protocol):
     # --- Эпизодическое состояние диалога и Durable Intentions (v0.6.0) ---
     async def get_dialogue_state(self, scope_id: str) -> dict[str, Any] | None: ...
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None: ...
+    async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None: ...
+    async def save_governor_state(self, agent_id: str, state: Mapping[str, Any]) -> None: ...
     async def create_intention_if_free(self, intention: DurableIntention) -> bool: ...
     async def expire_overdue_intentions(self, scope_id: str, now_iso: str) -> int: ...
     async def claim_planned_intention(
@@ -352,6 +354,17 @@ class AsyncSQLiteStateStore:
                     """
                     CREATE TABLE IF NOT EXISTS brain_dialogue_states (
                         scope_id TEXT PRIMARY KEY,
+                        state_json TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+
+                # Состояние регулятора поведения (Governor — ADR-0008 шаг 2, MATHSPEC §11)
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_governor_states (
+                        agent_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     )
@@ -1062,6 +1075,41 @@ class AsyncSQLiteStateStore:
                         updated_at = excluded.updated_at
                     """,
                     (scope_id, payload, now_iso),
+                )
+                conn.execute("COMMIT;")
+            except Exception:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK;")
+                raise
+
+        await self._run(_op)
+
+    async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None:
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT state_json FROM brain_governor_states WHERE agent_id = ?",
+                (agent_id,),
+            ).fetchone()
+            return json.loads(row["state_json"]) if row else None
+
+        return await self._run(_op)
+
+    async def save_governor_state(self, agent_id: str, state: Mapping[str, Any]) -> None:
+        payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
+        now_iso = datetime.now(UTC).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute("BEGIN IMMEDIATE;")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO brain_governor_states(agent_id, state_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(agent_id) DO UPDATE SET
+                        state_json = excluded.state_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (agent_id, payload, now_iso),
                 )
                 conn.execute("COMMIT;")
             except Exception:

@@ -281,13 +281,25 @@ class BrainEngine:
             cooldown=timedelta(seconds=profile.proactive_cooldown_seconds),
         )
 
-    def _governor_for(self, affect: str, profile: PersonaProfile) -> Governor:
-        """One Governor per agent (affect scope = the soul); the drift schema is fixed at first use."""
+    async def _governor_for(self, affect: str, profile: PersonaProfile) -> Governor:
+        """One Governor per agent (affect scope = the soul); the drift schema is fixed at first use.
+
+        The persisted snapshot (``brain_governor_states``) is loaded on first access
+        and saved after every mutation, so drift and responsiveness survive restarts.
+        """
         gov = self._governors.get(affect)
         if gov is None:
             gov = Governor(DriftSchema(name=affect, axes=tuple(profile.governor_axes)))
+            saved = await self.store.get_governor_state(affect)
+            if saved is not None:
+                gov.import_state(saved)
             self._governors[affect] = gov
         return gov
+
+    async def _governor_persist(self, affect: str) -> None:
+        gov = self._governors.get(affect)
+        if gov is not None:
+            await self.store.save_governor_state(affect, gov.export_state())
 
     def _pacing(self, profile: PersonaProfile) -> ResponsePacingEngine:
         if profile is self.profile:
@@ -876,9 +888,10 @@ class BrainEngine:
         # effective_decision выше это не трогает.
         governor_decision: dict[str, Any] | None = None
         if profile.governor_in_decisions:
-            gd = self._governor_for(affect, profile).decide(
+            gd = (await self._governor_for(affect, profile)).decide(
                 affect, dominant_level=_gov_summary.dominant_level
             )
+            await self._governor_persist(affect)
             governor_decision = {
                 "intervention": gd.intervention.value,
                 "axis": gd.axis,
@@ -1191,7 +1204,9 @@ class BrainEngine:
             if not math.isfinite(float(delta)):
                 raise ValueError(f"drift delta for {axis!r} must be finite")
         affect = self._affect_scope(scope_id, affect_scope)
-        self._governor_for(affect, profile).observe(affect, drift_delta=dict(drift_delta))
+        gov = await self._governor_for(affect, profile)
+        gov.observe(affect, drift_delta=dict(drift_delta))
+        await self._governor_persist(affect)
         return {"applied": True, "agent": affect}
 
     async def record_governor_feedback(
@@ -1202,7 +1217,9 @@ class BrainEngine:
         if not profile.governor_in_decisions:
             raise RuntimeError("Governor is disabled (profile.governor_in_decisions is False)")
         affect = self._affect_scope(scope_id, affect_scope)
-        self._governor_for(affect, profile).feedback(affect, improved=bool(improved))
+        gov = await self._governor_for(affect, profile)
+        gov.feedback(affect, improved=bool(improved))
+        await self._governor_persist(affect)
         return {"recorded": True, "improved": bool(improved)}
 
     async def request_governor_guidance(self, scope_id: str, *, affect_scope: str | None = None) -> dict[str, Any]:
@@ -1211,7 +1228,9 @@ class BrainEngine:
         if not profile.governor_in_decisions:
             raise RuntimeError("Governor is disabled (profile.governor_in_decisions is False)")
         affect = self._affect_scope(scope_id, affect_scope)
-        self._governor_for(affect, profile).request_guidance(affect)
+        gov = await self._governor_for(affect, profile)
+        gov.request_guidance(affect)
+        await self._governor_persist(affect)
         return {"requested": True}
 
     def _silence_reason(
