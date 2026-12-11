@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +17,12 @@ import pytest
 from persona_fixtures import KRISTINA_FIXTURE
 
 from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
+from kristina_brain.dialogue import dialogue_proactive_block_reason
 from kristina_brain.governor import (
     BrakeCode,
     BrakeLevel,
     BrakeVerdict,
+    DialogueBrake,
     HomeostasisBrake,
     collect_brakes,
 )
@@ -111,3 +113,46 @@ async def test_homeostasis_brake_matches_engine_behavior(tmp_path: Path) -> None
     verdict = HomeostasisBrake(hold_reason).evaluate()
     assert verdict.fired is (hold_reason is not None)
     assert verdict.detail == hold_reason
+
+
+# ---------------------------------------------------------------------------
+# 4. Dialogue brake (second brake behind the seam)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("block_reason", "fired", "level"),
+    [
+        ("user_requested_space", True, BrakeLevel.RED),
+        ("awaiting_user_turn", True, BrakeLevel.AMBER),
+        ("awaiting_answer", True, BrakeLevel.AMBER),
+        (None, False, BrakeLevel.GREEN),
+    ],
+)
+def test_dialogue_brake_mapping(block_reason: str | None, fired: bool, level: BrakeLevel) -> None:
+    verdict = DialogueBrake(block_reason).evaluate()
+    assert verdict.fired is fired
+    assert verdict.level is level
+    assert verdict.code is BrakeCode.DIALOGUE
+    assert verdict.detail == block_reason
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_block"),
+    [
+        ({"pause_until": (NOON + timedelta(hours=1)).isoformat()}, "user_requested_space"),
+        ({"proactive_since_user": 1}, "awaiting_user_turn"),
+        (
+            {"pending_question": {"status": "open", "asked_at": NOON.isoformat()}, "last_user_at": None},
+            "awaiting_answer",
+        ),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_dialogue_brake_matches_block_reason_function(state: Any, expected_block: str | None) -> None:
+    block = dialogue_proactive_block_reason(state, NOON)
+    assert block == expected_block
+    verdict = DialogueBrake(block).evaluate()
+    assert verdict.fired is (block is not None)
+    assert verdict.detail == block
