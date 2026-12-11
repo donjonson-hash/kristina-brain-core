@@ -185,3 +185,28 @@ async def test_feedback_non_receptive_escalates_and_guidance_reopens(tmp_path: P
         assert (await eng.heartbeat_tick("rt:fb"))["governor_decision"]["intervention"] == "hint"
     finally:
         await eng.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# 7. Persistence: drift and responsiveness survive an engine restart
+# ---------------------------------------------------------------------------
+
+
+async def test_governor_state_survives_engine_restart(tmp_path: Path) -> None:
+    db = tmp_path / "restart.db"
+    eng = BrainEngine(AsyncSQLiteStateStore(db), profile=GOV, clock=FixedClock(NOON, "UTC"))
+    await eng.start()
+    await eng.apply_drift_event("rt:persist", {"attachment": 0.50})
+    await eng.record_governor_feedback("rt:persist", improved=False)  # ρ 0.5 → 0.45 (non-receptive)
+    assert (await eng.heartbeat_tick("rt:persist"))["governor_decision"]["intervention"] == "throttle"
+    await eng.shutdown()
+
+    # A fresh engine on the same store resumes exactly where the old one stopped.
+    eng2 = BrainEngine(AsyncSQLiteStateStore(db), profile=GOV, clock=FixedClock(NOON, "UTC"))
+    await eng2.start()
+    try:
+        gd = (await eng2.heartbeat_tick("rt:persist"))["governor_decision"]
+    finally:
+        await eng2.shutdown()
+    assert gd["drift"] == 0.5  # the drift survived the restart
+    assert gd["intervention"] == "throttle"  # and so did non-receptivity (hint needs ρ ≥ r_min)

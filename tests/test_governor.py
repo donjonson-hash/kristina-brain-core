@@ -390,3 +390,41 @@ def test_decide_brake_floor_never_downgrades_the_ladder() -> None:
     gov.observe("npc", {"fixation": 0.95})  # ladder alone: PAUSE
     decision = gov.decide("npc", dominant_level=BrakeLevel.GREEN)
     assert decision.intervention is Intervention.PAUSE
+
+
+# ---------------------------------------------------------------------------
+# 10. State export/import (persistence across restarts)
+# ---------------------------------------------------------------------------
+
+
+def test_export_import_state_round_trip() -> None:
+    gov = _governor(responsiveness_decay=1.0)
+    gov.observe("npc", {"aggression": 0.70})
+    gov.feedback("npc", improved=False)  # ρ -> 0.0
+    snapshot = gov.export_state()
+    assert snapshot["format"] == "behavioral-governor/1"
+
+    restored = _governor(responsiveness_decay=1.0)
+    restored.import_state(snapshot)
+    a = gov.decide("npc")
+    b = restored.decide("npc")
+    assert (b.intervention, b.axis, b.drift, b.receipt_sha256) == (
+        a.intervention,
+        a.axis,
+        a.drift,
+        a.receipt_sha256,
+    )
+
+
+def test_import_state_rejects_unknown_format() -> None:
+    gov = _governor()
+    with pytest.raises(ValueError, match="unsupported governor state format"):
+        gov.import_state({"format": "other/9"})
+
+
+def test_import_state_rejects_bad_thresholds() -> None:
+    gov = _governor()
+    with pytest.raises(ValueError, match="thresholds"):
+        gov.import_state(
+            {"format": "behavioral-governor/1", "tau_throttle": float("nan"), "tau_pause": 0.88, "agents": {}}
+        )
