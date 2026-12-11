@@ -17,10 +17,10 @@ human users, and it does not read user text. Receipts are RFC 8785 (JCS) digests
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Final, TypeVar
+from typing import Any, Final, TypeVar
 
 from .jcs import jcs_sha256
 
@@ -176,6 +176,48 @@ def active_state(traits: Mapping[str, float], drift_delta: Mapping[str, float]) 
     """``A = clamp(traits + drift_delta, -1, +1)`` over the union of both axes."""
     keys = set(traits) | set(drift_delta)
     return {ax: _clamp(traits.get(ax, 0.0) + drift_delta.get(ax, 0.0)) for ax in sorted(keys)}
+
+
+@dataclass(frozen=True)
+class BrakeSignal:
+    """One observed brake/gate in a decision path.
+
+    ``value`` must be RFC 8785-serializable (float, bool, or None).
+    """
+
+    source: str
+    fired: bool
+    reason: str | None = None
+    value: Any = None
+
+
+def governance_trace(
+    *,
+    surface: str,
+    decision_reason: str | None,
+    brakes: Sequence[BrakeSignal],
+) -> dict[str, Any]:
+    """Aggregate scattered brake/gate signals into one explainable block + receipt.
+
+    Purely observational: it reports what fired and why and stamps a deterministic
+    RFC 8785 receipt over the whole trace. It never changes behavior.
+    """
+    entries = [
+        {"source": b.source, "fired": b.fired, "reason": b.reason, "value": b.value} for b in brakes
+    ]
+    fired = [e for e in entries if e["fired"]]
+    payload = {
+        "surface": surface,
+        "decision_reason": decision_reason,
+        "brakes": entries,
+    }
+    return {
+        "surface": surface,
+        "decision_reason": decision_reason,
+        "fired": fired,
+        "brakes": entries,
+        "receipt_sha256": jcs_sha256(payload),
+    }
 
 
 @dataclass
