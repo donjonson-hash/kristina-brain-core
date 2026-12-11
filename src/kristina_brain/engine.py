@@ -34,7 +34,15 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
-from .governor import BrakeSignal, governance_trace
+from .governor import (
+    AutonomyBrake,
+    BrakeSignal,
+    DialogueBrake,
+    GateBrake,
+    HomeostasisBrake,
+    collect_brakes,
+    governance_trace,
+)
 from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
 from .intentions import DurableIntentionEngine
 from .learning import (
@@ -382,6 +390,9 @@ class BrainEngine:
                     surface="ingest",
                     decision_reason="duplicate",
                     brakes=[BrakeSignal("idempotency", True, reason="duplicate")],
+                    # No module brake constrains event application (ADR-0006):
+                    # idempotency above is store mechanics, reported in the trace.
+                    brake_summary=collect_brakes([]),
                 ),
             }
 
@@ -553,6 +564,8 @@ class BrainEngine:
                 surface="ingest",
                 decision_reason=None if _event_applied else "skipped",
                 brakes=_gov_brakes,
+                # No module brake constrains event application (ADR-0006).
+                brake_summary=collect_brakes([]),
             )
             return {
                 "scope_id": scope_id,
@@ -825,7 +838,23 @@ class BrainEngine:
             ),
             BrakeSignal("decision_hold", effective.action == "none", reason=effective.reason),
         ]
-        governance = governance_trace(surface="heartbeat", decision_reason=effective.reason, brakes=_gov_brakes)
+        # Unified brake seam (ADR-0008 step 1): the module verdicts this decision
+        # consulted, aggregated through collect_brakes. Reporting only -- the
+        # decision above is untouched (regression-pinned in test_decision_trace).
+        _gov_verdicts = [
+            HomeostasisBrake(
+                homeostatic_drive.get("hold_reason"), gaba=homeostatic_drive.get("gaba")
+            ).evaluate(),
+            DialogueBrake(dialogue_block).evaluate(),
+            GateBrake(bool(neural_gates.get("urgent_hold", False))).evaluate(),
+            AutonomyBrake(effective.action, effective.reason).evaluate(),
+        ]
+        governance = governance_trace(
+            surface="heartbeat",
+            decision_reason=effective.reason,
+            brakes=_gov_brakes,
+            brake_summary=collect_brakes(_gov_verdicts),
+        )
         return {
             "scope_id": scope_id,
             "effective_decision": {

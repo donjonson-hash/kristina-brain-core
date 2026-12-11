@@ -196,11 +196,14 @@ def governance_trace(
     surface: str,
     decision_reason: str | None,
     brakes: Sequence[BrakeSignal],
+    brake_summary: BrakeSummary | None = None,
 ) -> dict[str, Any]:
     """Aggregate scattered brake/gate signals into one explainable block + receipt.
 
     Purely observational: it reports what fired and why and stamps a deterministic
-    RFC 8785 receipt over the whole trace. It never changes behavior.
+    RFC 8785 receipt over the whole trace. It never changes behavior. ``brake_summary``
+    is the unified module-brake verdict (``collect_brakes``); it carries its own
+    receipt and is not part of the trace receipt, so step-0 receipts are unchanged.
     """
     entries = [
         {"source": b.source, "fired": b.fired, "reason": b.reason, "value": b.value} for b in brakes
@@ -217,6 +220,7 @@ def governance_trace(
         "fired": fired,
         "brakes": entries,
         "receipt_sha256": jcs_sha256(payload),
+        "brake_summary": brake_summary.as_dict() if brake_summary is not None else None,
     }
 
 
@@ -421,6 +425,35 @@ class BrakeSummary:
     active: tuple[BrakeVerdict, ...]
     dominant_level: BrakeLevel
     receipt_sha256: str
+
+    def as_dict(self) -> dict[str, Any]:
+        """JSON-ready form for engine decision surfaces (audit + composition input)."""
+        return {
+            "verdicts": [
+                {
+                    "source": v.source,
+                    "fired": v.fired,
+                    "code": v.code.value,
+                    "level": v.level.value,
+                    "detail": v.detail,
+                    "value": v.value,
+                }
+                for v in self.verdicts
+            ],
+            "active": [
+                {
+                    "source": v.source,
+                    "fired": v.fired,
+                    "code": v.code.value,
+                    "level": v.level.value,
+                    "detail": v.detail,
+                    "value": v.value,
+                }
+                for v in self.active
+            ],
+            "dominant_level": self.dominant_level.value,
+            "receipt_sha256": self.receipt_sha256,
+        }
 
 
 def collect_brakes(verdicts: Sequence[BrakeVerdict]) -> BrakeSummary:
