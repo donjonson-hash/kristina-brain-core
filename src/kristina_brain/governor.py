@@ -518,3 +518,76 @@ class GateBrake:
         if not self._urgent_hold:
             return BrakeVerdict(self.source_id, False, BrakeCode.GATE, BrakeLevel.GREEN)
         return BrakeVerdict(self.source_id, True, BrakeCode.GATE, BrakeLevel.AMBER, detail=_GATE_HOLD_REASON)
+
+
+# Reasons the autonomy module reports when there is no actionable impulse to
+# constrain (the module holds nothing back -- there is simply nothing to hold).
+_AUTONOMY_NO_CONSTRAINTS: Final[frozenset[str]] = frozenset({"no_desire", "impulse_too_weak"})
+_AUTONOMY_RED: Final[frozenset[str]] = frozenset({"daily_cap_reached"})
+
+
+class AutonomyBrake:
+    """Fourth brake behind the seam: the proactive autonomy decision, normalized.
+
+    Behavior-preserving: ``reason`` is the engine's existing ``AutonomousDecision``
+    reason (``daily_cap_reached`` / ``cooldown`` / ``urgent_escalation_hold`` /
+    ``quiet_hours`` / ``counterparty_quiet_hours`` / ``wants_space`` / ...),
+    preserved verbatim in ``detail``, so wiring this later cannot change a
+    decision. The gates that hold outreach fire: the hard daily cap is RED
+    (halted); cooldown, crisis hold, quiet hours and self-chosen distance are
+    AMBER (constrained / deferred). A weak or absent impulse (``no_desire`` /
+    ``impulse_too_weak``) is not a constraint -- there is no action to constrain --
+    and an approved send (``action == "message"``) does not fire. An unknown
+    hold reason fires AMBER (fail-safe), mirroring the other brakes.
+    """
+
+    source_id: str = "autonomy"
+
+    def __init__(self, action: str, reason: str | None) -> None:
+        self._action = action
+        self._reason = reason
+
+    def evaluate(self) -> BrakeVerdict:
+        if self._action != "none" or self._reason is None or self._reason in _AUTONOMY_NO_CONSTRAINTS:
+            return BrakeVerdict(self.source_id, False, BrakeCode.DECISION, BrakeLevel.GREEN, detail=self._reason)
+        level = BrakeLevel.RED if self._reason in _AUTONOMY_RED else BrakeLevel.AMBER
+        return BrakeVerdict(self.source_id, True, BrakeCode.DECISION, level, detail=self._reason)
+
+
+_BUS_ZONE_LEVEL: Final[dict[str, BrakeLevel]] = {
+    "red": BrakeLevel.RED,
+    "amber": BrakeLevel.AMBER,
+    "green": BrakeLevel.GREEN,
+}
+
+
+class BusBrake:
+    """Fifth brake behind the seam: the subagent bus verdict (Drydock arbiter), normalized.
+
+    Behavior-preserving: ``selected_path`` is the bus's own decision path
+    (``person_energy_throttle`` / ``epistemic_prior_veto`` / ``low_voltage_defer`` /
+    ``drydock_red_veto`` / ``pfc_amber_review`` / ...) preserved verbatim in
+    ``detail``, and the bus's decision code is preserved verbatim in ``value``.
+    The level is the bus's own conformal zone (MATHSPEC 18.2): green = autonomous
+    execution permitted = no constraint (noise gate / approved output), amber =
+    constrained/deferred, red = hardware veto. An unknown zone fires AMBER
+    (fail-safe), mirroring the other brakes.
+    """
+
+    source_id: str = "subagent_bus"
+
+    def __init__(self, risk_zone: str, *, path: str, decision: str) -> None:
+        self._risk_zone = risk_zone
+        self._path = path
+        self._decision = decision
+
+    def evaluate(self) -> BrakeVerdict:
+        level = _BUS_ZONE_LEVEL.get(self._risk_zone, BrakeLevel.AMBER)
+        return BrakeVerdict(
+            self.source_id,
+            level is not BrakeLevel.GREEN,
+            BrakeCode.SAFETY,
+            level,
+            detail=self._path,
+            value=self._decision,
+        )
