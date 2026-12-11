@@ -763,6 +763,37 @@ def create_control_plane_app(
         eng: BrainEngine = state_holder["engine"]
         return {"deleted": await eng.delete_character(character_id)}
 
+    # --- Линии персонажей (ADR-0008 шаг 3): наследование выученного состояния ---
+    @app.post("/v1/characters/{character_id:path}/spawn-instance", dependencies=[Depends(verify_api_key)])
+    async def spawn_character_instance(character_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Новый инстанс персонажа наследует выученное поведение предка (MATHSPEC §11)."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.inherit_character_line(
+                str(body["source_scope_id"]),
+                str(body["target_scope_id"]),
+                alpha=float(body["alpha"]),
+                threshold=float(body["threshold"]),
+                prior=body.get("prior"),
+                pressure=float(body.get("pressure", 0.0)),
+                character_id=character_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/v1/characters/{character_id:path}/reset-traits", dependencies=[Depends(verify_api_key)])
+    async def reset_character_traits(character_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """Сброс плохо приспособленных черт инстанса (maladaptation_reset, MATHSPEC §11)."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.reset_maladapted_traits(
+                str(body.get("scope_id", character_id)),
+                pressure=float(body.get("pressure", 0.0)),
+                threshold=float(body["threshold"]),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     # --- Прогноз действий игрока (ADR-0007): схемы, объединённый вызов, удаление, метрики ---
     def _forecast() -> ForecastService:
         service = state_holder.get("forecast")

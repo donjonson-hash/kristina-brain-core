@@ -120,3 +120,17 @@ def test_characters_count_against_the_plan_quota(client: TestClient) -> None:
     assert client.put("/v1/characters/a", headers=small, json=SHY).status_code == 200
     assert client.put("/v1/characters/b", headers=small, json=SHY).status_code == 200
     assert client.put("/v1/characters/c", headers=small, json=SHY).status_code == 429
+
+
+def test_character_line_routes_are_wired_and_validated(client: TestClient) -> None:
+    """Линии персонажей (ADR-0008 шаг 3): маршруты на месте, ошибки — 422, auth обязателен."""
+    r = client.post(
+        "/v1/characters/guard/spawn-instance",
+        headers=OP,
+        json={"source_scope_id": "nope", "target_scope_id": "child", "alpha": 0.4, "threshold": 1.0},
+    )
+    assert r.status_code == 422, r.text
+    assert "no learned state" in r.json()["detail"]
+    r2 = client.post("/v1/characters/guard/reset-traits", headers=OP, json={"threshold": 1.0})
+    assert r2.status_code == 422, r2.text
+    assert client.post("/v1/characters/guard/spawn-instance", json={}).status_code in (401, 403)
