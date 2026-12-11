@@ -20,7 +20,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Final, TypeVar
+from typing import Any, Final, Protocol, TypeVar
 
 from .jcs import jcs_sha256
 
@@ -361,3 +361,113 @@ class Governor:
             "allowed_tools": list(allowed_tools),
         }
         return jcs_sha256(payload)
+
+
+# ---------------------------------------------------------------------------
+# Unified brake interface (step 1, ADR-0008): shared vocabulary + seam
+# ---------------------------------------------------------------------------
+
+_LEVEL_SEVERITY: Final[dict[str, int]] = {"green": 0, "amber": 1, "red": 2}
+
+
+class BrakeLevel(StrEnum):
+    """Normalized brake severity -- the zone vocabulary (MATHSPEC 18.2)."""
+
+    GREEN = "green"  # no constraint
+    AMBER = "amber"  # constrained / deferred
+    RED = "red"  # halted
+
+    @property
+    def severity(self) -> int:
+        return _LEVEL_SEVERITY[self.value]
+
+
+class BrakeCode(StrEnum):
+    """Shared reason vocabulary; the module-specific nuance stays in ``detail``."""
+
+    HOMEOSTATIC = "homeostatic"
+    DIALOGUE = "dialogue"
+    GATE = "gate"
+    DECISION = "decision"
+    SAFETY = "safety"
+    FORECAST = "forecast"
+
+
+@dataclass(frozen=True)
+class BrakeVerdict:
+    """One module's brake decision, normalized (behavior-preserving re-presentation)."""
+
+    source: str
+    fired: bool
+    code: BrakeCode
+    level: BrakeLevel
+    detail: str | None = None
+    value: Any = None
+
+
+class BrakeSource(Protocol):
+    """A brake behind the unified seam: built with its input, yields one verdict."""
+
+    source_id: str
+
+    def evaluate(self) -> BrakeVerdict: ...
+
+
+@dataclass(frozen=True)
+class BrakeSummary:
+    """Aggregated brake state across sources."""
+
+    verdicts: tuple[BrakeVerdict, ...]
+    active: tuple[BrakeVerdict, ...]
+    dominant_level: BrakeLevel
+    receipt_sha256: str
+
+
+def collect_brakes(verdicts: Sequence[BrakeVerdict]) -> BrakeSummary:
+    """Aggregate brake verdicts: fired subset, most-constraining level, RFC 8785 receipt."""
+    ordered = tuple(verdicts)
+    active = tuple(v for v in ordered if v.fired)
+    dominant = max(active, key=lambda v: v.level.severity).level if active else BrakeLevel.GREEN
+    payload = [
+        {
+            "source": v.source,
+            "fired": v.fired,
+            "code": v.code.value,
+            "level": v.level.value,
+            "detail": v.detail,
+            "value": v.value,
+        }
+        for v in ordered
+    ]
+    return BrakeSummary(
+        verdicts=ordered,
+        active=active,
+        dominant_level=dominant,
+        receipt_sha256=jcs_sha256(payload),
+    )
+
+
+_HOMEOSTATIC_RED: Final[frozenset[str]] = frozenset({"homeostatic_torpor", "homeostatic_biorobot"})
+
+
+class HomeostasisBrake:
+    """First brake behind the seam: the homeostasis hold, normalized.
+
+    Behavior-preserving: ``hold_reason`` is the engine's existing decision string
+    (``homeostatic_torpor`` / ``homeostatic_biorobot`` / ``gaba_brake`` / None) and is
+    preserved verbatim in ``detail``, so wiring this later cannot change a decision.
+    """
+
+    source_id: str = "homeostasis"
+
+    def __init__(self, hold_reason: str | None, *, gaba: float | None = None) -> None:
+        self._hold_reason = hold_reason
+        self._gaba = gaba
+
+    def evaluate(self) -> BrakeVerdict:
+        if self._hold_reason is None:
+            return BrakeVerdict(self.source_id, False, BrakeCode.HOMEOSTATIC, BrakeLevel.GREEN, value=self._gaba)
+        level = BrakeLevel.RED if self._hold_reason in _HOMEOSTATIC_RED else BrakeLevel.AMBER
+        return BrakeVerdict(
+            self.source_id, True, BrakeCode.HOMEOSTATIC, level, detail=self._hold_reason, value=self._gaba
+        )
