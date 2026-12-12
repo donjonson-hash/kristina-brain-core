@@ -51,18 +51,19 @@ class ExpectationMemory:
             raise ValueError("scope_id must be non-empty")
         return _snapshot(await self.store.get_expectation_state(scope_id) or {})
 
-    async def _update(
+    async def transact(
         self,
         scope_id: str,
         mutate: Callable[[dict[str, Any], Mapping[str, Any]], bool],
         *,
         clear: bool = False,
     ) -> dict[str, Any]:
+        """Commit observations and derived goals together, including when writers race a reset."""
         if not isinstance(scope_id, str) or not scope_id.strip():
             raise ValueError("scope_id must be non-empty")
         for _ in range(8):
             raw = await self.store.get_expectation_state(scope_id) or {}
-            state = _snapshot(raw)
+            state = {**raw, **_snapshot(raw)}
             dialogue = {} if clear else await self.store.get_dialogue_state(scope_id) or {}
             if not mutate(state, dialogue):
                 return {**state, "applied": False}
@@ -73,11 +74,23 @@ class ExpectationMemory:
                 expected_rev=int(raw.get("rev", 0)),
                 expected_dialogue_revision=None if clear else int(dialogue["revision"]),
             ):
-                return {**_snapshot(payload), "applied": True}
+                return {**payload, "applied": True}
         raise ExpectationConflict("concurrent changes, read the current expectations and retry")
 
+    async def _update(
+        self,
+        scope_id: str,
+        mutate: Callable[[dict[str, Any], Mapping[str, Any]], bool],
+        *,
+        clear: bool = False,
+    ) -> dict[str, Any]:
+        state = await self.transact(scope_id, mutate, clear=clear)
+        return {**_snapshot(state), "applied": state["applied"]}
+
     async def clear(self, scope_id: str) -> dict[str, Any]:
-        return await self._update(scope_id, lambda state, _: any(state.values()), clear=True)
+        return await self._update(
+            scope_id, lambda state, _: any(_snapshot(state).values()) or bool(state.get("goals")), clear=True
+        )
 
     async def open(
         self,

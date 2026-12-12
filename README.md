@@ -89,7 +89,7 @@ probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
 | `open_expectation` | `POST /v1/expectations/open/{scope_id}` | Stores the forecast made before the outcome |
 | `resolve_expectation` | `POST /v1/expectations/resolve/{scope_id}` | Records one later observation against that expectation |
 | `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
-| `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears those three collections for this relationship |
+| `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears those three collections and any derived goals for this relationship |
 
 Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
 
@@ -98,6 +98,14 @@ Each write counts as one tenant tick. Use the Python keyword arguments as JSON f
 - A Beta(1,1) prior gives `(positive + 1) / (positive + negative + 2)`. At opening, optional `prediction` in [0, 1] overrides the forecast for this episode only. Signed prediction error is the binary observation minus the stored forecast. Estimates have no time decay.
 - A scope holds up to 32 open expectations, one per key, and 128 keys across open expectations and learned counts. The last 64 closed records retain identifiers and numeric evidence only. Counts survive history eviction. A replay of a retained identical operation has `applied=False`. Conflicting, stale or out-of-order evidence returns 409. Invalid input returns 422.
 - SQLite and PostgreSQL create `brain_expectation_states` during initialization. Each update checks the dialogue and expectation revisions together. Clearing preserves the revision to prevent a delayed write from restoring old evidence. Custom stores need `commit_dialogue_state`, `get_expectation_state` and `commit_expectation_state` for this feature.
+
+## Goals from experience (1.15.0+)
+
+The host describes the current situation, costs and allowed actions. The core uses confirmed outcomes to decide whether to act, which metric to improve and how far to go before the deadline. It can wait, revise a goal or stop when someone else has already achieved it.
+
+Use `consider_goals` for simulation without execution. A separate `claim_goal` rechecks the scene and can issue one command. The host applies it, reports execution with `record_goal_step` and observes the result on a later tick. No message, LLM request or game action is dispatched by the core.
+
+[Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure.
 
 ## MCP server configuration
 

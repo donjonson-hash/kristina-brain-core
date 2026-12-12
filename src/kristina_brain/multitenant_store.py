@@ -1013,6 +1013,10 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/expectations/resolve/", True),
     ("GET", "/v1/expectations/", False),
     ("DELETE", "/v1/expectations/", True),
+    ("POST", "/v1/goals/consider/", True),
+    ("POST", "/v1/goals/claim/", True),
+    ("POST", "/v1/goals/step/", True),
+    ("GET", "/v1/goals/", False),
     # ADR-0003: character ids live in the tenant namespace like scopes; a written
     # character counts against the plan's max_scopes quota.
     ("GET", "/v1/characters/", False),
@@ -1676,8 +1680,8 @@ class MultiTenantGateMiddleware:
                             if st_t == 200 and hyd_t:
                                 decoded = hyd_t
                     cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
-                    # In a belief map even "slow_modes" is a client-defined key.
-                    if not path.startswith("/v1/expectations/"):
+                    # Client-defined keys in evidence and goals can also be named "slow_modes".
+                    if not path.startswith(("/v1/expectations/", "/v1/goals/")):
                         cleaned = enrich_b2b_telemetry_obj(cleaned)
                     if path == "/v1/profile" and isinstance(cleaned, dict) and not ctx.is_operator:
                         cleaned["tenant"] = {

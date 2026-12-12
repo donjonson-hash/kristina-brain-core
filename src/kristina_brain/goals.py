@@ -1,0 +1,344 @@
+"""Experience-based initiative. Only the host observes the world and applies effects.
+
+A metric is an ordered, bounded quantity. Its nth key measures how often level n
+was needed. The host describes legal one-unit actions, never a target or a script.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass
+from typing import Any
+
+from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
+
+Row = dict[str, Any]
+_MAX_LEVELS = 16
+_MAX_METRICS = 8
+_MAX_METHODS = 8
+_MAX_TICK = 2**53 - 1
+_HISTORY = 32
+
+
+def _integer(value: Any, name: str, maximum: int = _MAX_TICK) -> int:
+    if type(value) is not int or not 0 <= value <= maximum:
+        raise ValueError(f"{name} must be an integer in [0, {maximum}]")
+    return value
+
+
+def _value(value: Any, name: str) -> float:
+    if type(value) not in (int, float) or not 0 <= value <= 1_000_000:
+        raise ValueError(f"{name} must be a finite number in [0, 1000000]")
+    return float(value)
+
+
+def _digest(*parts: object) -> str:
+    data = json.dumps(parts, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class _Opportunity:
+    metric: str
+    level: int
+    keys: tuple[str, ...]
+    value: float
+    deadline: int
+    methods: tuple[tuple[float, str, int], ...]
+
+
+def _world(items: list[Row]) -> dict[str, _Opportunity]:
+    if not isinstance(items, list) or len(items) > _MAX_METRICS:
+        raise ValueError("opportunities must be a list of at most 8 metrics")
+    world: dict[str, _Opportunity] = {}
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"metric", "level", "keys", "value", "deadline", "actions"}:
+            raise ValueError("expected metric, level, keys, value, deadline and actions only")
+        metric, keys, actions = item["metric"], item["keys"], item["actions"]
+        _validate_ids(metric=metric)
+        if metric in world:
+            raise ValueError("duplicate metric")
+        if not isinstance(keys, list) or not 1 <= len(keys) <= _MAX_LEVELS:
+            raise ValueError("keys must contain 1 to 16 observation keys in level order")
+        for key in keys:
+            _validate_ids(key=key)
+        if len(set(keys)) != len(keys):
+            raise ValueError("a key cannot justify multiple levels of the same metric")
+        if not isinstance(actions, list) or len(actions) > _MAX_METHODS:
+            raise ValueError("actions must be a list of at most 8 methods")
+        methods: list[tuple[float, str, int]] = []
+        for action in actions:
+            if not isinstance(action, dict) or set(action) != {"name", "cost", "limit"}:
+                raise ValueError("expected name, cost and limit for each action")
+            name = action["name"]
+            _validate_ids(name=name)
+            if any(name == other for _, other, _ in methods):
+                raise ValueError("duplicate method for this metric")
+            methods.append((_value(action["cost"], "cost"), name, _integer(action["limit"], "limit")))
+        world[metric] = _Opportunity(
+            metric,
+            _integer(item["level"], "level", len(keys)),
+            tuple(keys),
+            _value(item["value"], "value"),
+            _integer(item["deadline"], "deadline"),
+            tuple(sorted(methods)),
+        )
+    return world
+
+
+def _candidate(item: _Opportunity, tick: int, memory: Row) -> Row | None:
+    # All methods add one unit in one simulation step. Spend the cheapest available
+    # unit first. Re-evaluate after every receipt instead of reserving a whole plan.
+    available = ((cost, name) for cost, name, limit in item.methods for _ in range(min(limit, _MAX_LEVELS)))
+    sources: set[str] = set()
+    steps: list[str] = []
+    score = 0.0
+    for i, (cost, name) in enumerate(available, start=item.level):
+        if i >= len(item.keys) or tick + len(steps) >= item.deadline:
+            break
+        key = item.keys[i]
+        belief = memory["beliefs"].get(key)
+        if not belief:
+            break
+        gain = item.value * belief["probability"] - cost
+        if gain <= 0:  # On a tie, prefer doing nothing.
+            break
+        evidence = [e for e in memory["history"] if e["key"] == key and e["outcome"] != "withdrawn"]
+        if not any(e["outcome"] == "occurred" for e in evidence):
+            break  # An unsupported estimate cannot initiate work.
+        sources.update(e["outcome_event_id"] for e in evidence)
+        steps.append(name)
+        score += gain
+    if not steps:
+        return None
+    return {
+        "origin": "initiative",
+        "metric": item.metric,
+        "target": item.level + len(steps),
+        "deadline": item.deadline,
+        "score": score,
+        "first_step": steps[0],
+        "evidence": sorted(sources),
+        "keys": list(item.keys),
+    }
+
+
+def _choose(world: dict[str, _Opportunity], tick: int, memory: Row, active: Row | None) -> Row | None:
+    choices = (option for item in world.values() if (option := _candidate(item, tick, memory)))
+    # Retain an equally useful current goal. Input order and JSON key order do not matter.
+    current = active["metric"] if active else None
+    return min(choices, key=lambda g: (-g["score"], g["metric"] != current, g["metric"]), default=None)
+
+
+def _decide(
+    memory: Row,
+    active: Row | None,
+    world: dict[str, _Opportunity],
+    tick: int,
+    event_id: str,
+    claim: str | None,
+    effect_command_id: str | None,
+    token: str,
+) -> tuple[Row | None, str, str]:
+    if claim is not None and (not active or active["goal_id"] != claim):
+        raise ExpectationConflict("goal is no longer active")
+    if effect_command_id is not None and (
+        not active or active["phase"] != "observing" or active["command"]["command_id"] != effect_command_id
+    ):
+        raise ExpectationConflict("the observed effect must refer to the last executed command")
+    if active:
+        phase = active["phase"]
+        if phase == "claimed":
+            raise ExpectationConflict("record the outstanding command before considering another step")
+        if phase == "observing" and claim is not None:
+            raise ExpectationConflict("observe the previous step's outcome before requesting another")
+        if phase == "observing" and tick <= active["command"]["tick"]:
+            raise ExpectationConflict("a step requires at least one simulation tick")
+        item = world.get(active["metric"])
+        if not item or list(item.keys) != active["keys"] or item.deadline != active["deadline"]:
+            return None, "cancelled", "context_changed"
+        if tick > item.deadline:
+            return None, "expired", "deadline_passed"
+        if item.level >= active["target"]:
+            own = effect_command_id is not None and active["command"]["before"] + 1 == active["target"]
+            return None, "fulfilled" if own else "satisfied", "observed_target"
+        if tick == item.deadline:
+            return None, "expired", "no_time_left"
+        if phase == "observing" and item.level <= active["command"]["before"]:
+            if not item.value or (any(limit for _, _, limit in item.methods) and not _candidate(item, tick, memory)):
+                return None, "cancelled", "no_supported_gain"
+            return active, "waiting", "effect_unconfirmed"
+
+    choice = _choose(world, tick, memory, active)
+    if not choice:
+        if not active:
+            return None, "waiting", "no_supported_gain"
+        if not any(limit for _, _, limit in world[active["metric"]].methods):
+            return {**active, "phase": "paused", "first_step": None, "command": None}, "paused", "no_method"
+        return None, "cancelled", "no_supported_gain"
+
+    same = active is not None and all(active[k] == choice[k] for k in ("metric", "target", "deadline", "keys"))
+    if not same or active is None:
+        # A change of objective must get a fresh approval from the simulation.
+        choice.update(goal_id="g-" + token, source_event_id=event_id, phase="planned", command=None)
+        return choice, "revised" if active else "proposed", "positive_expected_gain"
+    choice.update(goal_id=active["goal_id"], source_event_id=active["source_event_id"], phase="planned", command=None)
+    if claim is None:
+        return choice, "planned", "rechecked"
+    choice["phase"] = "claimed"
+    choice["command"] = {
+        "command_id": "c-" + token,
+        "action": choice["first_step"],
+        "metric": choice["metric"],
+        "before": world[choice["metric"]].level,
+        "event_id": event_id,
+        "tick": tick,
+    }
+    return choice, "claimed", "method_available"
+
+
+_Transition = Callable[[Row, Row | None, str], tuple[Row | None, str, str]]
+
+
+class ExperienceGoals:
+    """One active objective per relationship. No prompt, scheduler or external action."""
+
+    def __init__(self, memory: ExpectationMemory) -> None:
+        self.memory = memory
+
+    async def read(self, scope_id: str) -> Row:
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be non-empty")
+        state = await self.memory.store.get_expectation_state(scope_id) or {}
+        journal = state.get("goals", {})
+        return {"active": journal.get("active"), "history": journal.get("history", [])}
+
+    async def _change(
+        self,
+        scope_id: str,
+        event_id: str,
+        tick: int | None,
+        signature: str,
+        transition: _Transition,
+        *,
+        effect_command_id: str | None = None,
+    ) -> Row:
+        _validate_ids(event_id=event_id)
+
+        def apply(memory: Row, dialogue: Mapping[str, Any]) -> bool:
+            revision = _anchor(dialogue, event_id)
+            journal = memory.get("goals", {})
+            history = journal.get("history", [])
+            if history:
+                last = history[-1]
+                if last["event_id"] == event_id and journal["request"] == signature:
+                    return False
+                if revision <= last["revision"] or any(e["event_id"] == event_id for e in history):
+                    raise ExpectationConflict("each transition requires a fresh observation")
+                if tick is not None and tick < last["tick"]:
+                    raise ExpectationConflict("the simulation clock cannot go backwards")
+            previous = journal.get("active")
+            token = _digest(scope_id, memory.get("rev", 0), revision, event_id, signature)[:32]
+            active, status, reason = transition(memory, previous, token)
+            if status == "waiting" and not journal and not memory["beliefs"]:
+                # A retry racing clear must not recreate an erased observation in a new journal.
+                return False
+            goal = active or previous or {}
+            command = goal.get("command") or {}
+            entry = {
+                "event_id": event_id,
+                "revision": revision,
+                "tick": tick if tick is not None else history[-1]["tick"],
+                "status": status,
+                "reason": reason,
+                "goal_id": goal.get("goal_id"),
+                "metric": goal.get("metric"),
+                "target": goal.get("target"),
+                "deadline": goal.get("deadline"),
+                "first_step": goal.get("first_step"),
+                "command_id": command.get("command_id"),
+                "score": goal.get("score"),
+                "evidence": goal.get("evidence", []),
+            }
+            if previous and status == "revised":
+                entry["replaces"] = previous["goal_id"]
+            if effect_command_id is not None:
+                entry["effect_command_id"] = effect_command_id
+            memory["goals"] = {"active": active, "history": [*history, entry][-_HISTORY:], "request": signature}
+            return True
+
+        saved = await self.memory.transact(scope_id, apply)
+        if "goals" not in saved:
+            return {
+                "active": None,
+                "history": [],
+                "applied": False,
+                "command": None,
+                "status": "waiting",
+                "reason": "no_supported_gain",
+            }
+        journal = saved["goals"]
+        last = journal["history"][-1]
+        issued = saved["applied"] and last["status"] == "claimed"
+        return {
+            "active": journal["active"],
+            "history": journal["history"],
+            "applied": saved["applied"],
+            "status": last["status"],
+            "reason": last["reason"],
+            "command": journal["active"]["command"] if issued else None,
+        }
+
+    async def decide(
+        self,
+        scope_id: str,
+        event_id: str,
+        tick: int,
+        opportunities: list[Row],
+        *,
+        claim: str | None = None,
+        effect_command_id: str | None = None,
+    ) -> Row:
+        _integer(tick, "tick")
+        if effect_command_id is not None:
+            _validate_ids(effect_command_id=effect_command_id)
+        world = _world(opportunities)
+        signature = _digest("decide", claim, effect_command_id, tick, {k: asdict(v) for k, v in world.items()})
+        return await self._change(
+            scope_id,
+            event_id,
+            tick,
+            signature,
+            lambda memory, active, token: _decide(
+                memory, active, world, tick, event_id, claim, effect_command_id, token
+            ),
+            effect_command_id=effect_command_id,
+        )
+
+    async def claim(
+        self,
+        scope_id: str,
+        goal_id: str,
+        event_id: str,
+        tick: int,
+        opportunities: list[Row],
+    ) -> Row:
+        _validate_ids(goal_id=goal_id)
+        return await self.decide(scope_id, event_id, tick, opportunities, claim=goal_id)
+
+    async def record(self, scope_id: str, command_id: str, event_id: str, executed: bool) -> Row:
+        _validate_ids(command_id=command_id)
+        if not isinstance(executed, bool):
+            raise ValueError("executed must be a boolean")
+
+        def acknowledge(memory: Row, active: Row | None, token: str) -> tuple[Row, str, str]:
+            if not active or active["phase"] != "claimed" or active["command"]["command_id"] != command_id:
+                raise ExpectationConflict("no outstanding command with this id")
+            step = {**active["command"], "receipt_event_id": event_id, "executed": executed}
+            if executed:
+                return {**active, "command": step, "phase": "observing"}, "executed", "awaiting_observation"
+            return {**active, "command": step, "phase": "paused", "first_step": None}, "failed", "step_declined"
+
+        return await self._change(scope_id, event_id, None, _digest("receipt", command_id, executed), acknowledge)

@@ -354,6 +354,30 @@ class ResolveExpectationRequest(BaseModel):
     outcome: Literal["occurred", "did_not_occur", "unknown", "withdrawn"]
 
 
+class GoalObservationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    event_id: str
+    tick: int = Field(ge=0)
+    opportunities: list[dict[str, Any]]
+
+
+class ConsiderGoalsRequest(GoalObservationRequest):
+    effect_command_id: str | None = None
+
+
+class ClaimGoalRequest(GoalObservationRequest):
+    goal_id: str
+
+
+class RecordGoalStepRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    command_id: str
+    event_id: str
+    executed: bool
+
+
 class ProactiveClaimRequest(BaseModel):
     """Тело POST /v1/proactive/claim/{scope_id}: слот для сообщения, которое клиент решил отправить сам."""
 
@@ -795,9 +819,41 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания и их результаты для одной пары."""
+        """Забывает ожидания, их результаты и связанные цели для одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
+
+    @app.post("/v1/goals/consider/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def consider_goals(scope_id: str, body: ConsiderGoalsRequest) -> dict[str, Any]:
+        """Сопоставляет накопленный опыт с текущей ситуацией и сохраняет решение без исполнения."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.consider_goals(
+            scope_id=scope_id, event_id=body.event_id, tick=body.tick, opportunities=body.opportunities,
+            effect_command_id=body.effect_command_id,
+        ))
+
+    @app.post("/v1/goals/claim/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def claim_goal(scope_id: str, body: ClaimGoalRequest) -> dict[str, Any]:
+        """Повторно проверяет цель и доступные действия перед выдачей команды приложению."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.claim_goal(
+            scope_id=scope_id, goal_id=body.goal_id, event_id=body.event_id, tick=body.tick,
+            opportunities=body.opportunities,
+        ))
+
+    @app.post("/v1/goals/step/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def record_goal_step(scope_id: str, body: RecordGoalStepRequest) -> dict[str, Any]:
+        """Фиксирует отчёт приложения об исполнении команды. Результат цели проверяется отдельно."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.record_goal_step(
+            scope_id=scope_id, command_id=body.command_id, event_id=body.event_id, executed=body.executed,
+        ))
+
+    @app.get("/v1/goals/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def goals(scope_id: str) -> dict[str, Any]:
+        """Возвращает текущую цель и историю решений одной пары."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.goals(scope_id=scope_id))
 
     # --- Персонажи (ADR-0003): лист характера на персонажа ---------------------------
     @app.put("/v1/characters/{character_id:path}", dependencies=[Depends(verify_api_key)])
