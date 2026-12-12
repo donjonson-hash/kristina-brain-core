@@ -66,7 +66,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-## Learning from delayed outcomes (unreleased)
+## Learning from delayed outcomes (1.14.0+)
 
 A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.
 
