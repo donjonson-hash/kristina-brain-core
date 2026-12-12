@@ -10,10 +10,12 @@ from kristina_brain.llm_provider import LLMProviderError, MessageDict
 from kristina_brain.mcp_server import BrainMCPServer
 from kristina_brain.state_store import AsyncSQLiteStateStore
 from kristina_brain.subagent_bus import (
+    COMPANION_PFC_SYSTEM_PROMPT,
     PFC_SYSTEM_PROMPT,
     ConformalRiskZone,
     SubAgentRole,
     _is_positive_upsell_intent,
+    select_pfc_system_prompt,
     verify_bus_receipt,
 )
 
@@ -493,3 +495,30 @@ def test_pfc_prompt_map_covers_family_multirequest() -> None:
     assert "PREPARE_EARLY_BREAKFAST (один канонический код" in PFC_SYSTEM_PROMPT
     assert "КАЖДЫЙ пункт" in PFC_SYSTEM_PROMPT
     assert "не подменять сущности" in PFC_SYSTEM_PROMPT
+
+
+def test_pfc_persona_selection_companion_preset(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Персона PFC переключается env BRAIN_CORE_PFC_PERSONA (hotel = дефолт).
+
+    Прогон 2026-12-12 (эксперимент «мозг как организм», стенд aura-stand-t2c):
+    hotel-промпт давал в response_text артефакты «управляющего отелем» в
+    companion-сценарии. Companion-пресет несёт реакционные коды
+    (RESPOND_WARM/REFLECT_HONEST/...) и требует ответа из переданного опыта.
+    Контракт: дефолт остаётся hotel — пины карты «ситуация->код» выше
+    продолжают проверять тот же текст.
+    """
+    monkeypatch.delenv("BRAIN_CORE_PFC_PERSONA", raising=False)
+    assert select_pfc_system_prompt() == PFC_SYSTEM_PROMPT
+
+    monkeypatch.setenv("BRAIN_CORE_PFC_PERSONA", "companion")
+    companion = select_pfc_system_prompt()
+    assert companion == COMPANION_PFC_SYSTEM_PROMPT
+    assert "companion-собеседница" in companion
+    assert "RESPOND_WARM" in companion
+    assert "CALL_PLUMBER" not in companion
+    assert "ничего не выдумывай сверх опыта" in companion
+
+    monkeypatch.setenv("BRAIN_CORE_PFC_PERSONA", "hotel")
+    assert select_pfc_system_prompt() == PFC_SYSTEM_PROMPT
+    monkeypatch.setenv("BRAIN_CORE_PFC_PERSONA", "COMPANION")
+    assert select_pfc_system_prompt() == COMPANION_PFC_SYSTEM_PROMPT
