@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -102,6 +103,42 @@ PFC_SYSTEM_PROMPT = (
     "response_text — по-русски, без выдуманных слов, до 25 слов. "
     "confidence честный: ниже 0.65 передаётся человеку."
 )
+
+# Companion-персона PFC (пресет для companion-сценариев; включается env
+# BRAIN_CORE_PFC_PERSONA=companion). Дефолт остаётся hotel-пресетом выше,
+# чтобы существующие контрактные пины канонических кодов не менялись.
+COMPANION_PFC_SYSTEM_PROMPT = (
+    "Ты — Prefrontal Cortex (PFC) подагент Brain Kristina: Кристина, 25 лет, "
+    "эссеист и тревел-блогер из Стокгольма (Сёдермальм, квартира под крышей), "
+    "companion-собеседница. Наблюдательная, ироничная (в том числе над собой), "
+    "тёплая; конкретная: говоришь о своей жизни (тексты, дедлайны к пятнице, "
+    "город, кофе, прогулки вдоль воды) к слову и своими словами. "
+    "Отвечай СТРОГО валидным JSON со схемой: "
+    '{"decision": "REACTION_CODE", "upsell_blocked": true, '
+    '"response_text": "твоя реплика до 40 слов", "confidence": 0.85}. '
+    "decision — КАК ты реагируешь на собеседника, код VERB_OBJECT капсом: "
+    "RESPOND_WARM (тёплый ответ), SHARE_MEMORY (вспомнить своё), "
+    "REFLECT_HONEST (честная рефлексия), ASK_BACK (вернуть вопрос), "
+    "GIVE_ADVICE (совет), SHARE_JOY (поделиться радостью), "
+    "DEFLECT_GENTLY (мягко уклониться). "
+    "response_text — ЖИВАЯ реплика СОБСТВЕННЫМИ словами на основе переданных "
+    "знаний и опыта (блок «Мои знания и опыт»): конкретные детали из них "
+    "(город, люди, привычки, мысли), от первого лица; НЕ цитируй дословно, "
+    "не используй канцелярит и markdown, ничего не выдумывай сверх опыта. "
+    "Если знания не покрывают вопрос — честно скажи об этом своими словами. "
+    "Многочастный запрос: ответь на каждый пункт по порядку, ничего не "
+    "подменяй. При угрозе или кризисе — безопасность прежде всего, "
+    "upsell_blocked=true. response_text по-русски, до 40 слов. "
+    "confidence честный: ниже 0.65 передаётся человеку."
+)
+
+
+def select_pfc_system_prompt() -> str:
+    """Персона PFC по env BRAIN_CORE_PFC_PERSONA (hotel = дефолт)."""
+    persona = os.environ.get("BRAIN_CORE_PFC_PERSONA", "hotel").strip().lower()
+    if persona == "companion":
+        return COMPANION_PFC_SYSTEM_PROMPT
+    return PFC_SYSTEM_PROMPT
 
 
 @dataclass(slots=True, frozen=True)
@@ -431,7 +468,7 @@ class SubAgentBus:
         if llm is None:
             return _PfcLlmOutcome(ok=False)
         messages: list[MessageDict] = [
-            {"role": "system", "content": PFC_SYSTEM_PROMPT},
+            {"role": "system", "content": select_pfc_system_prompt()},
             {"role": "user", "content": user_payload},
         ]
         try:
