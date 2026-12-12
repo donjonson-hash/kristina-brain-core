@@ -47,3 +47,5 @@ jobs:
         run: mypy src
       - name: Pytest suite
         run: pytest -v
+      - name: Replay nine pairs of NPC histories across two restarts
+        run: python examples/goal_roles.py

@@ -36,6 +36,7 @@ from .dialogue import (
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
 from .expectations import ExpectationMemory
+from .goals import ExperienceGoals
 from .governor import (
     AutonomyBrake,
     BrakeSignal,
@@ -135,6 +136,7 @@ class BrainEngine:
     ) -> None:
         self.store = store
         self._expectation_memory = ExpectationMemory(store)
+        self._goals = ExperienceGoals(self._expectation_memory)
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self.llm = llm
@@ -1279,8 +1281,33 @@ class BrainEngine:
         )
 
     async def clear_expectations(self, scope_id: str) -> dict[str, Any]:
-        """Забыть ожидания, историю и счётчики этой пары, сохранив остальные виды памяти."""
+        """Забыть ожидания, историю, счётчики и производные цели только этой пары."""
         return await self._expectation_memory.clear(scope_id)
+
+    async def goals(self, scope_id: str) -> dict[str, Any]:
+        """Read the current goal and recent decisions without dispatching work."""
+        return await self._goals.read(scope_id)
+
+    async def consider_goals(
+        self, scope_id: str, *, event_id: str, tick: int, opportunities: list[dict[str, Any]],
+        effect_command_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Reconsider a world snapshot. Planning alone never issues a command."""
+        return await self._goals.decide(
+            scope_id, event_id, tick, opportunities, effect_command_id=effect_command_id
+        )
+
+    async def claim_goal(
+        self, scope_id: str, *, goal_id: str, event_id: str, tick: int, opportunities: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Recheck the goal against a new observation and reserve at most one step."""
+        return await self._goals.claim(scope_id, goal_id, event_id, tick, opportunities)
+
+    async def record_goal_step(
+        self, scope_id: str, *, command_id: str, event_id: str, executed: bool,
+    ) -> dict[str, Any]:
+        """Acknowledge execution. Only a later world observation can establish success."""
+        return await self._goals.record(scope_id, command_id, event_id, executed)
 
     async def record_assistant_reply(
         self,
