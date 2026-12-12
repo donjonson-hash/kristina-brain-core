@@ -213,6 +213,14 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_expectation_states (
+        scope_id TEXT PRIMARY KEY,
+        state_json JSONB NOT NULL,
+        rev BIGINT NOT NULL CHECK (rev > 0),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+    """,
     "CREATE INDEX IF NOT EXISTS idx_pg_shadow_observed ON shadow_decision_telemetry(observed_at DESC)",
 )
 
@@ -626,10 +634,40 @@ class AsyncPostgresStateStore:
             res: dict[str, Any] = _loads_if_str(row["state_json"], {})
             return res
 
+    @staticmethod
+    async def _check_dialogue_revision(conn: Any, scope_id: str, expected_revision: int | None) -> bool:
+        # FOR UPDATE не блокирует отсутствующую строку. Сериализуем возможное
+        # создание диалога и проверку нулевой ревизии для этой пары.
+        if expected_revision is None or expected_revision == 0:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended('brain_dialogue:' || $1::text, 0))", scope_id
+            )
+        if expected_revision is None:
+            return True
+        revision = await conn.fetchval(
+            "SELECT (state_json->>'revision')::bigint FROM brain_dialogue_states WHERE scope_id = $1 FOR UPDATE",
+            scope_id,
+        )
+        return int(revision or 0) == expected_revision
+
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None:
+        await self._write_dialogue_state(scope_id, state, expected_revision=None)
+
+    async def commit_dialogue_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int
+    ) -> bool:
+        return await self._write_dialogue_state(
+            scope_id, {**state, "revision": expected_revision + 1}, expected_revision=expected_revision
+        )
+
+    async def _write_dialogue_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int | None
+    ) -> bool:
         pool = await self._ensure_pool()
         payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
         async with pool.acquire() as conn, conn.transaction():
+            if not await self._check_dialogue_revision(conn, scope_id, expected_revision):
+                return False
             await conn.execute(
                 """
                 INSERT INTO brain_dialogue_states(scope_id, state_json, updated_at)
@@ -642,6 +680,7 @@ class AsyncPostgresStateStore:
                 payload,
                 datetime.now(UTC),
             )
+            return True
 
     async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()
@@ -1105,6 +1144,55 @@ class AsyncPostgresStateStore:
                 serialized,
             )
             return True
+
+    async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT state_json, rev FROM brain_expectation_states WHERE scope_id = $1", scope_id
+            )
+            if row is None:
+                return None
+            return {**_loads_if_str(row["state_json"], {}), "rev": int(row["rev"])}
+
+    async def commit_expectation_state(
+        self,
+        scope_id: str,
+        state: Mapping[str, Any],
+        *,
+        expected_rev: int,
+        expected_dialogue_revision: int | None = None,
+    ) -> bool:
+        payload = {k: v for k, v in state.items() if k != "rev"}
+        serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            if expected_dialogue_revision is not None and not await self._check_dialogue_revision(
+                conn, scope_id, expected_dialogue_revision
+            ):
+                return False
+            if expected_rev == 0:
+                revision = await conn.fetchval(
+                    """
+                    INSERT INTO brain_expectation_states (scope_id, state_json, rev)
+                    VALUES ($1, $2::jsonb, 1) ON CONFLICT (scope_id) DO NOTHING
+                    RETURNING rev
+                    """,
+                    scope_id,
+                    serialized,
+                )
+            else:
+                revision = await conn.fetchval(
+                    """
+                    UPDATE brain_expectation_states SET state_json = $2::jsonb, rev = rev + 1, updated_at = NOW()
+                    WHERE scope_id = $1 AND rev = $3
+                    RETURNING rev
+                    """,
+                    scope_id,
+                    serialized,
+                    expected_rev,
+                )
+            return revision is not None
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()

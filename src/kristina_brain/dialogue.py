@@ -143,6 +143,7 @@ def apply_user_turn(
     nxt["proactive_since_user"] = 0
     nxt["last_user_at"] = ts
     nxt["last_user_event_id"] = event_id
+    nxt.pop("last_reply_id", None)
 
     if pause_hours is not None and pause_hours > 0:
         nxt["pause_until"] = (at.astimezone(UTC) + timedelta(hours=pause_hours)).isoformat()
@@ -181,6 +182,9 @@ def apply_assistant_turn(
     nxt = deepcopy(dict(state)) if state else empty_dialogue_state()
     ts = at.astimezone(UTC).isoformat()
     nxt["revision"] = int(nxt.get("revision", 0)) + 1
+
+    # Acceptance alone is not a delivery receipt. The caller confirms delivery separately.
+    nxt["last_reply_id"] = reply_id
 
     if is_proactive:
         nxt["proactive_since_user"] = int(nxt.get("proactive_since_user", 0)) + 1

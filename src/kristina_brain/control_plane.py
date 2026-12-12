@@ -19,20 +19,21 @@ import ipaddress
 import json
 import os
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ._version import __version__
 from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
 from .engine import BrainEngine
+from .expectations import ExpectationConflict
 from .forecast_service import ForecastError, ForecastService, ForecastStore
 from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
@@ -333,6 +334,24 @@ class ExperienceRequest(BaseModel):
         if value not in REACTION_DELTAS:
             raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
         return value
+
+
+class OpenExpectationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    expectation_id: str
+    key: str
+    source_event_id: str
+    prediction: float | None = None
+    delivered_reply_id: str | None = None
+
+
+class ResolveExpectationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    expectation_id: str
+    outcome_event_id: str
+    outcome: Literal["occurred", "did_not_occur", "unknown", "withdrawn"]
 
 
 class ProactiveClaimRequest(BaseModel):
@@ -740,6 +759,45 @@ def create_control_plane_app(
         """Состояние петли самообучения скоупа: награды, исходы, множитель проактивности."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.get_learning_status(scope_id)
+
+    async def _expectation_call(operation: Awaitable[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return await operation
+        except ExpectationConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/v1/expectations/open/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def open_expectation(scope_id: str, body: OpenExpectationRequest) -> dict[str, Any]:
+        """Связывает ожидание с последним входящим событием в этой паре."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.open_expectation(
+            scope_id=scope_id, expectation_id=body.expectation_id, key=body.key,
+            source_event_id=body.source_event_id, prediction=body.prediction,
+            delivered_reply_id=body.delivered_reply_id,
+        ))
+
+    @app.post("/v1/expectations/resolve/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def resolve_expectation(scope_id: str, body: ResolveExpectationRequest) -> dict[str, Any]:
+        """Учитывает наблюдение. Неопределённость и отзыв ожидания не меняют оценку вероятности."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.resolve_expectation(
+            scope_id=scope_id, expectation_id=body.expectation_id,
+            outcome_event_id=body.outcome_event_id, outcome=body.outcome,
+        ))
+
+    @app.get("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def expectations(scope_id: str) -> dict[str, Any]:
+        """Возвращает ожидания, оценки вероятности и историю исходов для одной пары."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.expectations(scope_id=scope_id))
+
+    @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def clear_expectations(scope_id: str) -> dict[str, Any]:
+        """Забывает ожидания и их результаты для одной пары."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
 
     # --- Персонажи (ADR-0003): лист характера на персонажа ---------------------------
     @app.put("/v1/characters/{character_id:path}", dependencies=[Depends(verify_api_key)])

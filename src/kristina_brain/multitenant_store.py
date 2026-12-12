@@ -38,7 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import quote, urlencode
 
 try:
     from fastapi import APIRouter, HTTPException, Request
@@ -1008,6 +1008,11 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/heartbeat/", True),
     ("POST", "/v1/sleep/", True),
     ("GET", "/v1/learning/", False),
+    # Expectations use the same tenant-local relationship scope as ingest.
+    ("POST", "/v1/expectations/open/", True),
+    ("POST", "/v1/expectations/resolve/", True),
+    ("GET", "/v1/expectations/", False),
+    ("DELETE", "/v1/expectations/", True),
     # ADR-0003: character ids live in the tenant namespace like scopes; a written
     # character counts against the plan's max_scopes quota.
     ("GET", "/v1/characters/", False),
@@ -1359,7 +1364,8 @@ class MultiTenantGateMiddleware:
             return
 
         method: str = str(scope.get("method", "GET")).upper()
-        path: str = unquote(str(scope.get("path", "/")))
+        # ASGI path is already decoded. A second pass aliases e.g. a%2Fb to a/b.
+        path: str = str(scope.get("path", "/"))
         headers: list[tuple[bytes, bytes]] = list(scope.get("headers") or [])
         candidate_key = _extract_raw_api_key(headers)
         is_master = self._is_master_operator(candidate_key)
@@ -1512,7 +1518,8 @@ class MultiTenantGateMiddleware:
         inject_master_key: bool,
     ) -> None:
         method: str = str(scope.get("method", "GET")).upper()
-        path: str = unquote(str(scope.get("path", "/")))
+        # ASGI path is already decoded. A second pass aliases e.g. a%2Fb to a/b.
+        path: str = str(scope.get("path", "/"))
         registry = self._registry_getter()
 
         mutated_scope = dict(scope)
@@ -1668,7 +1675,10 @@ class MultiTenantGateMiddleware:
                             st_t, hyd_t = await self._internal_get_json(str(mutated_scope.get("path", "")))
                             if st_t == 200 and hyd_t:
                                 decoded = hyd_t
-                    cleaned = enrich_b2b_telemetry_obj(strip_tenant_prefix_obj(decoded, ctx.tenant_id))
+                    cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
+                    # In a belief map even "slow_modes" is a client-defined key.
+                    if not path.startswith("/v1/expectations/"):
+                        cleaned = enrich_b2b_telemetry_obj(cleaned)
                     if path == "/v1/profile" and isinstance(cleaned, dict) and not ctx.is_operator:
                         cleaned["tenant"] = {
                             "tenant_id": ctx.tenant_id,
