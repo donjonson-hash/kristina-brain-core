@@ -35,6 +35,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
+from .expectations import ExpectationMemory
 from .governor import (
     AutonomyBrake,
     BrakeSignal,
@@ -133,6 +134,7 @@ class BrainEngine:
         prior_provider: PriorProvider | None = None,
     ) -> None:
         self.store = store
+        self._expectation_memory = ExpectationMemory(store)
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self.llm = llm
@@ -433,6 +435,25 @@ class BrainEngine:
             **dual,
         }
 
+    async def _commit_dialogue(self, scope_id: str, updated: dict[str, Any]) -> bool:
+        # Older, third-party stores can still serve ordinary dialogue without expectations.
+        if not hasattr(self.store, "commit_dialogue_state"):
+            await self.store.save_dialogue_state(scope_id, updated)
+            return True
+        return await self.store.commit_dialogue_state(
+            scope_id, updated, expected_revision=int(updated["revision"]) - 1
+        )
+
+    async def _record_observation(
+        self, scope_id: str, event_id: str, user_input: str, at: datetime,
+    ) -> dict[str, Any]:
+        for _ in range(8):
+            state = await self.store.get_dialogue_state(scope_id)
+            updated = apply_user_turn(state, event_id=event_id, user_input=user_input, at=at)
+            if await self._commit_dialogue(scope_id, updated):
+                return updated
+        raise RuntimeError("Could not commit observation after concurrent dialogue changes")
+
     async def ingest_message(
         self,
         *,
@@ -556,24 +577,20 @@ class BrainEngine:
                     )
                     await self.store.upsert_world_anchor(anchor)
 
-            dialogue_state = await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
             scheduled_intention = None
-            if fast_state.get("event_applied", False):
-                dialogue_state = apply_user_turn(
-                    dialogue_state,
-                    event_id=event_id,
-                    user_input=user_input,
-                    at=utc_now,
+            if (
+                fast_state.get("event_applied", False)
+                and appraisal is not None
+                and appraisal.interest_action == "open"
+                and appraisal.intensity >= 0.6
+            ):
+                scheduled_intention = await self.intentions.schedule(
+                    scope_id=scope_id,
+                    source_event_id=event_id,
+                    kind="topic_followup",
+                    topic=appraisal.topic,
+                    plan={"source_quote": appraisal.source_quote, "reaction": appraisal.reaction},
                 )
-                await self.store.save_dialogue_state(scope_id, dialogue_state)
-                if appraisal is not None and appraisal.interest_action == "open" and appraisal.intensity >= 0.6:
-                    scheduled_intention = await self.intentions.schedule(
-                        scope_id=scope_id,
-                        source_event_id=event_id,
-                        kind="topic_followup",
-                        topic=appraisal.topic,
-                        plan={"source_quote": appraisal.source_quote, "reaction": appraisal.reaction},
-                    )
 
             learning_outcome: dict[str, Any] | None = None
             if (
@@ -667,7 +684,7 @@ class BrainEngine:
                 # No module brake constrains event application (ADR-0006).
                 brake_summary=collect_brakes([]),
             )
-            return {
+            result: dict[str, Any] = {
                 "scope_id": scope_id,
                 "event_id": event_id,
                 "event_applied": bool(fast_state.get("event_applied", False)),
@@ -698,7 +715,6 @@ class BrainEngine:
                     "environment_cues": list(anchor.environment_cues),
                     **dual_clock,
                 },
-                "dialogue_state": dialogue_state,
                 "scheduled_intention_id": scheduled_intention.intention_id if scheduled_intention else None,
                 "dominant_modes": [
                     {"name": m.name, "amplitude": m.amplitude, "baseline": m.baseline, "deviation": m.deviation}
@@ -709,6 +725,13 @@ class BrainEngine:
                 "learning_outcome": learning_outcome,
                 "governance": governance,
             }
+            # Only a completed ingest can become evidence. Publish it as the final write.
+            result["dialogue_state"] = (
+                await self._record_observation(scope_id, event_id, user_input, utc_now)
+                if _event_applied
+                else await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
+            )
+            return result
         except BaseException:
             # BaseException + shield: asyncio.CancelledError во время ожидания
             # LLM тоже обязан снимать бронь (иначе ретрай навсегда получит
@@ -1223,6 +1246,42 @@ class BrainEngine:
             ),
         }
 
+    async def expectations(self, scope_id: str) -> dict[str, Any]:
+        """Ожидания и наблюдённые исходы конкретной пары агент–собеседник."""
+        return await self._expectation_memory.read(scope_id)
+
+    async def open_expectation(
+        self,
+        scope_id: str,
+        *,
+        expectation_id: str,
+        key: str,
+        source_event_id: str,
+        prediction: float | None = None,
+        delivered_reply_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Зафиксировать прогноз на последнем входящем событии, до появления результата."""
+        return await self._expectation_memory.open(
+            scope_id,
+            expectation_id=expectation_id,
+            key=key,
+            source_event_id=source_event_id,
+            prediction=prediction,
+            delivered_reply_id=delivered_reply_id,
+        )
+
+    async def resolve_expectation(
+        self, scope_id: str, *, expectation_id: str, outcome_event_id: str, outcome: str,
+    ) -> dict[str, Any]:
+        """Связать наблюдение с открытым ожиданием. Неопределённость оставляет его открытым."""
+        return await self._expectation_memory.resolve(
+            scope_id, expectation_id=expectation_id, outcome_event_id=outcome_event_id, outcome=outcome,
+        )
+
+    async def clear_expectations(self, scope_id: str) -> dict[str, Any]:
+        """Забыть ожидания, историю и счётчики этой пары, сохранив остальные виды памяти."""
+        return await self._expectation_memory.clear(scope_id)
+
     async def record_assistant_reply(
         self,
         *,
@@ -1254,7 +1313,9 @@ class BrainEngine:
         )
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
-        await self.store.save_dialogue_state(scope_id, updated)
+        if not await self._commit_dialogue(scope_id, updated):
+            # Never attach a reply prepared for the previous turn to a newer observation.
+            return {"accepted": False, "reason": "stale_dialogue"}
         return {
             "accepted": True,
             "reason": "recorded",

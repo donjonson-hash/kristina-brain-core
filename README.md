@@ -66,6 +66,39 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Learning from delayed outcomes (1.14.0+)
+
+A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.
+
+```python
+scope = "npc:guide:p:7"
+await engine.ingest_message(scope_id=scope, event_id="request-1", user_input="Reserve a place.")
+await engine.open_expectation(
+    scope, expectation_id="trip-1", key="partner_checks_in", source_event_id="request-1"
+)
+# Other observations can arrive before a complete attendance record is available.
+await engine.ingest_message(scope_id=scope, event_id="roster-1", user_input="Checked in.")
+result = await engine.resolve_expectation(
+    scope, expectation_id="trip-1", outcome_event_id="roster-1", outcome="occurred"
+)
+probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
+```
+
+| Core method | Authenticated endpoint | Effect |
+| --- | --- | --- |
+| `open_expectation` | `POST /v1/expectations/open/{scope_id}` | Stores the forecast made before the outcome |
+| `resolve_expectation` | `POST /v1/expectations/resolve/{scope_id}` | Records one later observation against that expectation |
+| `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
+| `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears those three collections for this relationship |
+
+Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
+
+- The source and outcome must each be the latest successful inbound event when the corresponding update is first applied. The outcome must be newer and distinct. Process events in order within a scope. An optional `delivered_reply_id` links an action taken after the source event. Send it only after the host confirms delivery. The server checks that the reply was accepted on this turn. A concurrent turn can invalidate a prepared reply with `accepted=False` and `reason="stale_dialogue"`.
+- Use `occurred` or `did_not_occur` only with observed evidence. `unknown` leaves the expectation open and `withdrawn` closes it without teaching the model. The application interprets the evidence. No text classifier, timer, judge score or reward is involved.
+- A Beta(1,1) prior gives `(positive + 1) / (positive + negative + 2)`. At opening, optional `prediction` in [0, 1] overrides the forecast for this episode only. Signed prediction error is the binary observation minus the stored forecast. Estimates have no time decay.
+- A scope holds up to 32 open expectations, one per key, and 128 keys across open expectations and learned counts. The last 64 closed records retain identifiers and numeric evidence only. Counts survive history eviction. A replay of a retained identical operation has `applied=False`. Conflicting, stale or out-of-order evidence returns 409. Invalid input returns 422.
+- SQLite and PostgreSQL create `brain_expectation_states` during initialization. Each update checks the dialogue and expectation revisions together. Clearing preserves the revision to prevent a delayed write from restoring old evidence. Custom stores need `commit_dialogue_state`, `get_expectation_state` and `commit_expectation_state` for this feature.
+
 ## MCP server configuration
 
 ```yaml

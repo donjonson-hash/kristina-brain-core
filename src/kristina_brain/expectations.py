@@ -1,0 +1,194 @@
+"""Delayed, observable outcomes for one relationship. No dialogue text or model calls."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from .state_store import StateStore
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}")
+_OUTCOMES = ("occurred", "did_not_occur", "unknown", "withdrawn")
+_MAX_PENDING = 32
+_MAX_KEYS = 128
+_HISTORY = 64
+
+
+class ExpectationConflict(ValueError):
+    """An event is stale, unobserved or inconsistent with an existing record."""
+
+
+def _validate_ids(**fields: str) -> None:
+    for name, value in fields.items():
+        if not isinstance(value, str) or not _ID.fullmatch(value):
+            raise ValueError(f"{name} must be an opaque identifier matching {_ID.pattern}")
+
+
+def _anchor(dialogue: Mapping[str, Any], event_id: str) -> int:
+    if dialogue.get("last_user_event_id") != event_id:
+        raise ExpectationConflict("event must be the latest ingested observation in this scope")
+    return int(dialogue["revision"])
+
+
+def _snapshot(raw: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "pending": list(raw.get("pending", [])),
+        "beliefs": dict(raw.get("beliefs", {})),
+        "history": list(raw.get("history", [])),
+    }
+
+
+class ExpectationMemory:
+    """Compare-and-swap protects the pending record, evidence and counts as one unit."""
+
+    def __init__(self, store: StateStore) -> None:
+        self.store = store
+
+    async def read(self, scope_id: str) -> dict[str, Any]:
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be non-empty")
+        return _snapshot(await self.store.get_expectation_state(scope_id) or {})
+
+    async def _update(
+        self,
+        scope_id: str,
+        mutate: Callable[[dict[str, Any], Mapping[str, Any]], bool],
+        *,
+        clear: bool = False,
+    ) -> dict[str, Any]:
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be non-empty")
+        for _ in range(8):
+            raw = await self.store.get_expectation_state(scope_id) or {}
+            state = _snapshot(raw)
+            dialogue = {} if clear else await self.store.get_dialogue_state(scope_id) or {}
+            if not mutate(state, dialogue):
+                return {**state, "applied": False}
+            payload = {} if clear else state
+            if await self.store.commit_expectation_state(
+                scope_id,
+                payload,
+                expected_rev=int(raw.get("rev", 0)),
+                expected_dialogue_revision=None if clear else int(dialogue["revision"]),
+            ):
+                return {**_snapshot(payload), "applied": True}
+        raise ExpectationConflict("concurrent changes, read the current expectations and retry")
+
+    async def clear(self, scope_id: str) -> dict[str, Any]:
+        return await self._update(scope_id, lambda state, _: any(state.values()), clear=True)
+
+    async def open(
+        self,
+        scope_id: str,
+        *,
+        expectation_id: str,
+        key: str,
+        source_event_id: str,
+        prediction: float | None = None,
+        delivered_reply_id: str | None = None,
+    ) -> dict[str, Any]:
+        _validate_ids(expectation_id=expectation_id, key=key, source_event_id=source_event_id)
+        if delivered_reply_id is not None:
+            _validate_ids(delivered_reply_id=delivered_reply_id)
+        if prediction is not None and (
+            isinstance(prediction, bool)
+            or not isinstance(prediction, (int, float))
+            or not 0 <= prediction <= 1
+            or not math.isfinite(prediction)
+        ):
+            raise ValueError("prediction must be a finite probability in [0, 1]")
+
+        def begin(state: dict[str, Any], dialogue: Mapping[str, Any]) -> bool:
+            pending = state["pending"]
+            for previous in pending + state["history"]:
+                if previous["expectation_id"] == expectation_id:
+                    if (
+                        previous["key"] == key
+                        and previous["source_event_id"] == source_event_id
+                        and previous.get("delivered_reply_id") == delivered_reply_id
+                        and (prediction is None or previous["prediction"] == prediction)
+                    ):
+                        return False
+                    raise ExpectationConflict("expectation_id already used for another prediction")
+            revision = _anchor(dialogue, source_event_id)
+            if delivered_reply_id is not None and delivered_reply_id != dialogue.get("last_reply_id"):
+                raise ExpectationConflict("reply must be the latest accepted turn after this observation")
+            keys = {p["key"] for p in pending}
+            if key in keys:
+                raise ExpectationConflict("an expectation for this key is already pending")
+            if len(pending) >= _MAX_PENDING or len(keys | state["beliefs"].keys() | {key}) > _MAX_KEYS:
+                raise ExpectationConflict("expectation capacity reached for this scope")
+            belief = state["beliefs"].get(key, {})
+            pending.append(
+                {
+                    "expectation_id": expectation_id,
+                    "key": key,
+                    "source_event_id": source_event_id,
+                    "source_revision": revision,
+                    "delivered_reply_id": delivered_reply_id,
+                    "prediction": belief.get("probability", 0.5) if prediction is None else float(prediction),
+                }
+            )
+            return True
+
+        return await self._update(scope_id, begin)
+
+    async def resolve(
+        self,
+        scope_id: str,
+        *,
+        expectation_id: str,
+        outcome_event_id: str,
+        outcome: str,
+    ) -> dict[str, Any]:
+        _validate_ids(expectation_id=expectation_id, outcome_event_id=outcome_event_id)
+        if outcome not in _OUTCOMES:
+            raise ValueError(f"outcome must be one of {_OUTCOMES}")
+
+        def observe(state: dict[str, Any], dialogue: Mapping[str, Any]) -> bool:
+            history = state["history"]
+            for previous in history:
+                if previous["expectation_id"] == expectation_id:
+                    if previous["outcome_event_id"] == outcome_event_id and previous["outcome"] == outcome:
+                        return False
+                    raise ExpectationConflict("this expectation has already been resolved")
+            item = next((p for p in state["pending"] if p["expectation_id"] == expectation_id), None)
+            if item is None:
+                raise ExpectationConflict("no pending expectation with this id")
+            revision = _anchor(dialogue, outcome_event_id)
+            if revision <= item["source_revision"] or outcome_event_id == item["source_event_id"]:
+                raise ExpectationConflict("outcome requires a distinct, later observation")
+            if outcome == "unknown":
+                return False
+
+            key = item["key"]
+            error = None
+            if outcome != "withdrawn":
+                if any(h["key"] == key and h["outcome_event_id"] == outcome_event_id for h in history):
+                    raise ExpectationConflict("observation already used for this key")
+                counts = state["beliefs"].get(key, {})
+                observed = int(outcome == "occurred")
+                positive = counts.get("positive", 0) + observed
+                negative = counts.get("negative", 0) + 1 - observed
+                # Beta(1,1). A supplied prediction is a forecast, never a pseudo-observation.
+                state["beliefs"][key] = {
+                    "positive": positive,
+                    "negative": negative,
+                    "probability": (positive + 1) / (positive + negative + 2),
+                }
+                error = observed - item["prediction"]
+            state["pending"].remove(item)
+            history.append(
+                {
+                    **item,
+                    "outcome_event_id": outcome_event_id,
+                    "outcome": outcome,
+                    "prediction_error": error,
+                }
+            )
+            state["history"] = history[-_HISTORY:]
+            return True
+
+        return await self._update(scope_id, observe)

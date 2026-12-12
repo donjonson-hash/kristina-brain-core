@@ -123,6 +123,12 @@ class StateStore(Protocol):
     # --- Эпизодическое состояние диалога и Durable Intentions (v0.6.0) ---
     async def get_dialogue_state(self, scope_id: str) -> dict[str, Any] | None: ...
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None: ...
+    async def commit_dialogue_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int
+    ) -> bool:
+        """Записывает следующий ход только на основе актуальной ревизии диалога."""
+        ...
+
     async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None: ...
     async def save_governor_state(self, agent_id: str, state: Mapping[str, Any]) -> None: ...
     async def create_intention_if_free(self, intention: DurableIntention) -> bool: ...
@@ -170,6 +176,19 @@ class StateStore(Protocol):
     async def commit_learning_state(
         self, scope_id: str, state: Mapping[str, Any], *, expected_rev: int
     ) -> bool: ...
+
+    # Ожидания привязаны к конкретным отношениям и имеют независимую ревизию.
+    async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None: ...
+    async def commit_expectation_state(
+        self,
+        scope_id: str,
+        state: Mapping[str, Any],
+        *,
+        expected_rev: int,
+        expected_dialogue_revision: int | None = None,
+    ) -> bool:
+        """Атомарно сверяет ревизии ожиданий и, при передаче, диалога. Очистка через {} повышает rev."""
+        ...
 
     # --- Приватная Shadow-телеметрия решений без PII ---
     async def insert_shadow_telemetry_once(self, row: Mapping[str, Any]) -> bool: ...
@@ -456,6 +475,16 @@ class AsyncSQLiteStateStore:
                         scope_id TEXT PRIMARY KEY,
                         state_json TEXT NOT NULL,
                         rev INTEGER NOT NULL DEFAULT 0,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS brain_expectation_states (
+                        scope_id TEXT PRIMARY KEY,
+                        state_json TEXT NOT NULL,
+                        rev INTEGER NOT NULL CHECK (rev > 0),
                         updated_at TEXT NOT NULL
                     )
                     """
@@ -1059,13 +1088,34 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    @staticmethod
+    def _dialogue_revision(conn: sqlite3.Connection, scope_id: str) -> int:
+        row = conn.execute(
+            "SELECT state_json FROM brain_dialogue_states WHERE scope_id = ?", (scope_id,)
+        ).fetchone()
+        return int(json.loads(row["state_json"]).get("revision", 0)) if row else 0
+
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None:
+        await self._write_dialogue_state(scope_id, state, expected_revision=None)
+
+    async def commit_dialogue_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int
+    ) -> bool:
+        return await self._write_dialogue_state(
+            scope_id, {**state, "revision": expected_revision + 1}, expected_revision=expected_revision
+        )
+
+    async def _write_dialogue_state(
+        self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int | None
+    ) -> bool:
         payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
         now_iso = datetime.now(UTC).isoformat()
 
-        def _op(conn: sqlite3.Connection) -> None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+        def _op(conn: sqlite3.Connection) -> bool:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE;")
+                if expected_revision is not None and self._dialogue_revision(conn, scope_id) != expected_revision:
+                    return False
                 conn.execute(
                     """
                     INSERT INTO brain_dialogue_states(scope_id, state_json, updated_at)
@@ -1076,13 +1126,9 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, payload, now_iso),
                 )
-                conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
+                return True
 
-        await self._run(_op)
+        return await self._run(_op)
 
     async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None:
         def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
@@ -1531,6 +1577,59 @@ class AsyncSQLiteStateStore:
                 if conn.in_transaction:
                     conn.execute("ROLLBACK;")
                 raise
+
+        return await self._run(_op)
+
+    async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            row = conn.execute(
+                "SELECT state_json, rev FROM brain_expectation_states WHERE scope_id = ?", (scope_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            return {**json.loads(row["state_json"]), "rev": int(row["rev"])}
+
+        return await self._run(_op)
+
+    async def commit_expectation_state(
+        self,
+        scope_id: str,
+        state: Mapping[str, Any],
+        *,
+        expected_rev: int,
+        expected_dialogue_revision: int | None = None,
+    ) -> bool:
+        payload = {k: v for k, v in state.items() if k != "rev"}
+        serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            with conn:
+                if expected_dialogue_revision is not None:
+                    conn.execute("BEGIN IMMEDIATE;")
+                    if self._dialogue_revision(conn, scope_id) != expected_dialogue_revision:
+                        return False
+                return _commit(conn)
+
+        def _commit(conn: sqlite3.Connection) -> bool:
+            now_iso = datetime.now(UTC).isoformat()
+            if expected_rev == 0:
+                cursor = conn.execute(
+                    """
+                    INSERT INTO brain_expectation_states (scope_id, state_json, rev, updated_at)
+                    VALUES (?, ?, 1, ?) ON CONFLICT(scope_id) DO NOTHING
+                    """,
+                    (scope_id, serialized, now_iso),
+                )
+            else:
+                cursor = conn.execute(
+                    """
+                    UPDATE brain_expectation_states
+                    SET state_json = ?, rev = rev + 1, updated_at = ?
+                    WHERE scope_id = ? AND rev = ?
+                    """,
+                    (serialized, now_iso, scope_id, expected_rev),
+                )
+            return cursor.rowcount == 1
 
         return await self._run(_op)
 
