@@ -26,7 +26,8 @@ In a 14-day multi-tenant B2B Customer Success simulation across 3 polar accounts
 ## Installation
 
 ```bash
-pip install "kristina-brain-core @ git+https://github.com/donjonson-hash/kristina-brain-core.git@v1.5.2"
+# From a checkout of this version, with Python 3.11+
+python -m pip install ".[cloud]"
 ```
 
 ## Quick start
@@ -89,7 +90,7 @@ probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
 | `open_expectation` | `POST /v1/expectations/open/{scope_id}` | Stores the forecast made before the outcome |
 | `resolve_expectation` | `POST /v1/expectations/resolve/{scope_id}` | Records one later observation against that expectation |
 | `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
-| `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears those three collections and any derived goals for this relationship |
+| `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears these collections, derived goals and scene memory for this relationship |
 
 Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
 
@@ -106,6 +107,12 @@ The host describes the current situation, costs and allowed actions. The core us
 Use `consider_goals` for simulation without execution. A separate `claim_goal` rechecks the scene and can issue one command. The host applies it, reports execution with `record_goal_step` and observes the result on a later tick. No message, LLM request or game action is dispatched by the core.
 
 [Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure.
+
+## Scene memory for NPCs (1.16.0+)
+
+`observe_scene` records what one character knows about a place, an encounter or a person. `scene_memory` returns confirmed facts, possible namesakes and unverified leads. Give an action optional `requires` conditions to check its recipient or location when planning and again before issuing a command.
+
+[Record, correct and use scene evidence](docs/scene-memory.md). These operations use structured IDs supplied by the application and work without an LLM.
 
 ## MCP server configuration
 

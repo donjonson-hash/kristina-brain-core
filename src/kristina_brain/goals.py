@@ -9,10 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
+from .scene import Triple, evidence_index, requirements
 
 Row = dict[str, Any]
 _MAX_LEVELS = 16
@@ -47,6 +48,19 @@ class _Opportunity:
     value: float
     deadline: int
     methods: tuple[tuple[float, str, int], ...]
+    requires: dict[str, tuple[Triple, ...]]
+
+    def signature(self) -> Row:
+        data = asdict(self)
+        if not self.requires:
+            del data["requires"]  # Retain the 1.15 digest for in-flight retries.
+        return data
+
+    def eligible(self, verified: dict[Triple, str]) -> _Opportunity:
+        if not self.requires:
+            return self
+        methods = tuple(m for m in self.methods if all(f in verified for f in self.requires.get(m[1], ())))
+        return replace(self, methods=methods)
 
 
 def _world(items: list[Row]) -> dict[str, _Opportunity]:
@@ -69,13 +83,16 @@ def _world(items: list[Row]) -> dict[str, _Opportunity]:
         if not isinstance(actions, list) or len(actions) > _MAX_METHODS:
             raise ValueError("actions must be a list of at most 8 methods")
         methods: list[tuple[float, str, int]] = []
+        conditions: dict[str, tuple[Triple, ...]] = {}
         for action in actions:
-            if not isinstance(action, dict) or set(action) != {"name", "cost", "limit"}:
-                raise ValueError("expected name, cost and limit for each action")
+            if not isinstance(action, dict) or set(action) - {"requires"} != {"name", "cost", "limit"}:
+                raise ValueError("expected name, cost, limit and optional requires for each action")
             name = action["name"]
             _validate_ids(name=name)
             if any(name == other for _, other, _ in methods):
                 raise ValueError("duplicate method for this metric")
+            if "requires" in action:
+                conditions[name] = requirements(action["requires"])
             methods.append((_value(action["cost"], "cost"), name, _integer(action["limit"], "limit")))
         world[metric] = _Opportunity(
             metric,
@@ -84,6 +101,7 @@ def _world(items: list[Row]) -> dict[str, _Opportunity]:
             _value(item["value"], "value"),
             _integer(item["deadline"], "deadline"),
             tuple(sorted(methods)),
+            conditions,
         )
     return world
 
@@ -113,7 +131,7 @@ def _candidate(item: _Opportunity, tick: int, memory: Row) -> Row | None:
         score += gain
     if not steps:
         return None
-    return {
+    goal: Row = {
         "origin": "initiative",
         "metric": item.metric,
         "target": item.level + len(steps),
@@ -123,6 +141,11 @@ def _candidate(item: _Opportunity, tick: int, memory: Row) -> Row | None:
         "evidence": sorted(sources),
         "keys": list(item.keys),
     }
+    if required := item.requires.get(steps[0]):
+        verified = evidence_index(memory)
+        goal["requires"] = [{"subject": s, "relation": r, "value": v} for s, r, v in required]
+        goal["scene_evidence"] = sorted({verified[fact] for fact in required})
+    return goal
 
 
 def _choose(world: dict[str, _Opportunity], tick: int, memory: Row, active: Row | None) -> Row | None:
@@ -148,6 +171,10 @@ def _decide(
         not active or active["phase"] != "observing" or active["command"]["command_id"] != effect_command_id
     ):
         raise ExpectationConflict("the observed effect must refer to the last executed command")
+    # Resolve conditions inside the transaction, including every retry after a
+    # concurrent correction. Neither a lead nor the previous plan is proof.
+    verified = evidence_index(memory)
+    eligible = {key: item.eligible(verified) for key, item in world.items()}
     if active:
         phase = active["phase"]
         if phase == "claimed":
@@ -156,7 +183,7 @@ def _decide(
             raise ExpectationConflict("observe the previous step's outcome before requesting another")
         if phase == "observing" and tick <= active["command"]["tick"]:
             raise ExpectationConflict("a step requires at least one simulation tick")
-        item = world.get(active["metric"])
+        item = eligible.get(active["metric"])
         if not item or list(item.keys) != active["keys"] or item.deadline != active["deadline"]:
             return None, "cancelled", "context_changed"
         if tick > item.deadline:
@@ -171,15 +198,21 @@ def _decide(
                 return None, "cancelled", "no_supported_gain"
             return active, "waiting", "effect_unconfirmed"
 
-    choice = _choose(world, tick, memory, active)
+    choice = _choose(eligible, tick, memory, active)
     if not choice:
         if not active:
             return None, "waiting", "no_supported_gain"
-        if not any(limit for _, _, limit in world[active["metric"]].methods):
-            return {**active, "phase": "paused", "first_step": None, "command": None}, "paused", "no_method"
+        metric = active["metric"]
+        if not any(limit for _, _, limit in eligible[metric].methods):
+            reason = "scene_unconfirmed" if any(limit for _, _, limit in world[metric].methods) else "no_method"
+            return {**active, "phase": "paused", "first_step": None, "command": None}, "paused", reason
         return None, "cancelled", "no_supported_gain"
 
-    same = active is not None and all(active[k] == choice[k] for k in ("metric", "target", "deadline", "keys"))
+    # A different recipient, or dropping a prerequisite, needs a new claim even
+    # if the numeric objective is unchanged. Changing tools alone is still safe.
+    same = active is not None and all(
+        active.get(k) == choice.get(k) for k in ("metric", "target", "deadline", "keys", "requires")
+    )
     if not same or active is None:
         # A change of objective must get a fresh approval from the simulation.
         choice.update(goal_id="g-" + token, source_event_id=event_id, phase="planned", command=None)
@@ -196,6 +229,8 @@ def _decide(
         "event_id": event_id,
         "tick": tick,
     }
+    if "scene_evidence" in choice:
+        choice["command"]["scene_evidence"] = choice["scene_evidence"]
     return choice, "claimed", "method_available"
 
 
@@ -262,6 +297,8 @@ class ExperienceGoals:
                 "score": goal.get("score"),
                 "evidence": goal.get("evidence", []),
             }
+            if "scene_evidence" in goal:
+                entry["scene_evidence"] = goal["scene_evidence"]
             if previous and status == "revised":
                 entry["replaces"] = previous["goal_id"]
             if effect_command_id is not None:
@@ -305,7 +342,7 @@ class ExperienceGoals:
         if effect_command_id is not None:
             _validate_ids(effect_command_id=effect_command_id)
         world = _world(opportunities)
-        signature = _digest("decide", claim, effect_command_id, tick, {k: asdict(v) for k, v in world.items()})
+        signature = _digest("decide", claim, effect_command_id, tick, {k: v.signature() for k, v in world.items()})
         return await self._change(
             scope_id,
             event_id,
