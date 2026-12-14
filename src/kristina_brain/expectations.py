@@ -64,15 +64,18 @@ class ExpectationMemory:
         for _ in range(8):
             raw = await self.store.get_expectation_state(scope_id) or {}
             state = {**raw, **_snapshot(raw)}
-            dialogue = {} if clear else await self.store.get_dialogue_state(scope_id) or {}
+            dialogue = await self.store.get_dialogue_state(scope_id) or {}
             if not mutate(state, dialogue):
                 return {**state, "applied": False}
-            payload = {} if clear else state
+            # Keep only a numeric watermark. Even a later assistant reply cannot make
+            # the previous input eligible to restore an erased scene.
+            revision = int(dialogue.get("revision", 0))
+            payload = {"scene_cleared_at": revision} if clear else state
             if await self.store.commit_expectation_state(
                 scope_id,
                 payload,
                 expected_rev=int(raw.get("rev", 0)),
-                expected_dialogue_revision=None if clear else int(dialogue["revision"]),
+                expected_dialogue_revision=revision,
             ):
                 return {**payload, "applied": True}
         raise ExpectationConflict("concurrent changes, read the current expectations and retry")
@@ -88,9 +91,14 @@ class ExpectationMemory:
         return {**_snapshot(state), "applied": state["applied"]}
 
     async def clear(self, scope_id: str) -> dict[str, Any]:
-        return await self._update(
-            scope_id, lambda state, _: any(_snapshot(state).values()) or bool(state.get("goals")), clear=True
-        )
+        def erase(state: dict[str, Any], dialogue: Mapping[str, Any]) -> bool:
+            if any(_snapshot(state).values()) or state.get("goals") or state.get("scene"):
+                return True
+            # A first scene write may still be in flight for this observation.
+            inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
+            return bool(dialogue.get("last_user_event_id") and inbound > state.get("scene_cleared_at", 0))
+
+        return await self._update(scope_id, erase, clear=True)
 
     async def open(
         self,

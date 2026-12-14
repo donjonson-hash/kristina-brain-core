@@ -354,6 +354,23 @@ class ResolveExpectationRequest(BaseModel):
     outcome: Literal["occurred", "did_not_occur", "unknown", "withdrawn"]
 
 
+class SceneFact(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    subject: str
+    relation: str
+    value: str | None
+    replaces: str = Field(default_factory=str, min_length=1, max_length=96)
+
+
+class ObserveSceneRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    event_id: str
+    source: Literal["observed", "confirmed", "reported", "hypothesis", "dream"]
+    facts: list[SceneFact] = Field(min_length=1, max_length=16)
+
+
 class GoalObservationRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
@@ -819,9 +836,24 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания, их результаты и связанные цели для одной пары."""
+        """Забывает ожидания, их результаты, связанные цели и память сцены для одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
+
+    @app.get("/v1/scene/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def scene_memory(scope_id: str) -> dict[str, Any]:
+        """Возвращает известные факты, совпадения имён и неподтверждённые сведения одной пары."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.scene_memory(scope_id=scope_id))
+
+    @app.post("/v1/scene/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def observe_scene(scope_id: str, body: ObserveSceneRequest) -> dict[str, Any]:
+        """Привязывает сведения о сцене и их источник к последнему событию в этой паре."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.observe_scene(
+            scope_id=scope_id, event_id=body.event_id, source=body.source,
+            facts=[fact.model_dump(exclude_unset=True) for fact in body.facts],
+        ))
 
     @app.post("/v1/goals/consider/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def consider_goals(scope_id: str, body: ConsiderGoalsRequest) -> dict[str, Any]:

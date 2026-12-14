@@ -143,6 +143,7 @@ def apply_user_turn(
     nxt["proactive_since_user"] = 0
     nxt["last_user_at"] = ts
     nxt["last_user_event_id"] = event_id
+    nxt["last_user_revision"] = nxt["revision"]
     nxt.pop("last_reply_id", None)
 
     if pause_hours is not None and pause_hours > 0:
@@ -181,6 +182,10 @@ def apply_assistant_turn(
     """Фиксирует ответ или проактивный пинг агента и регистрирует новые вопросительные клаузы."""
     nxt = deepcopy(dict(state)) if state else empty_dialogue_state()
     ts = at.astimezone(UTC).isoformat()
+    # A saved 1.15 dialogue lacks the inbound revision. Preserve its upper
+    # bound before a reply advances the shared revision.
+    if nxt.get("last_user_event_id"):
+        nxt.setdefault("last_user_revision", int(nxt.get("revision", 0)))
     nxt["revision"] = int(nxt.get("revision", 0)) + 1
 
     # Acceptance alone is not a delivery receipt. The caller confirms delivery separately.

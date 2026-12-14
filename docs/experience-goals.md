@@ -32,6 +32,8 @@ Supply all the opportunities on every check. Omitting the active metric, changin
 - For each metric the core tries the cheapest remaining method first, breaking ties by name. It stops at the first level with no retained positive evidence, nonpositive expected gain, insufficient time or capacity. Gain per level is `value * P(need) - cost`. The best sum wins. Ties prefer the current metric, then lexical order. Without a supported improvement the character waits.
 - The active goal records its origin, metric, target, deadline, first step, score and supporting outcome event IDs, including contrary observations. The probability uses cumulative counts. Evidence IDs come from the last 64 closed expectations. Pending, unknown and withdrawn predictions provide no positive support.
 
+An action may include [scene requirements](scene-memory.md#check-before-acting) on core 1.16.0+. Each required fact is checked on both proposal and claim. A change to the conditions for the first step requires a new approval.
+
 ## Run and reconcile a step
 
 Every write follows a fresh, successfully ingested event in the same scope. Use its ID as `event_id`. A planning call can stand alone for observation-only experiments. Use a separate simulation scope so its inbound events do not enter a live conversation.
@@ -52,6 +54,6 @@ The API returns HTTP 409 for stale observations, mismatched IDs or backwards tim
 
 ## Persistence and replay
 
-SQLite and PostgreSQL use the existing expectation row. The last 32 transitions and the active goal are saved with compare-and-swap against the evidence and dialogue revisions. Upgrade every writer to 1.15.0+ before enabling the feature. Older expectation writers can drop the new journal. `clear_expectations` removes the observations, derived goals and decision history for that scope. The host manages its own execution log.
+SQLite and PostgreSQL use the existing expectation row. The last 32 transitions and the active goal are saved with compare-and-swap against the evidence and dialogue revisions. Upgrade every writer to 1.15.0+ before enabling the feature. Older expectation writers can drop the new journal. `clear_expectations` removes the observations, derived goals, decision history and scene memory for that scope. The host manages its own execution log.
 
 Run `python examples/goal_roles.py` from a checkout with the core installed. Each pair sees different confirmed histories followed by 25 identical unrelated events and the same final scene. The example reopens SQLite before planning and again before acting. It checks the evidence IDs, simulated world changes and a control after erasure. Kristina writes a private reference in memory, Bran moves goods into storage and Onyx creates space. These are synthetic environments with no live conversation or outgoing messages.

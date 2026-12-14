@@ -65,6 +65,7 @@ from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEn
 from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
+from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
@@ -137,6 +138,7 @@ class BrainEngine:
         self.store = store
         self._expectation_memory = ExpectationMemory(store)
         self._goals = ExperienceGoals(self._expectation_memory)
+        self._scene_memory = SceneMemory(self._expectation_memory)
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self.llm = llm
@@ -1281,8 +1283,18 @@ class BrainEngine:
         )
 
     async def clear_expectations(self, scope_id: str) -> dict[str, Any]:
-        """Забыть ожидания, историю, счётчики и производные цели только этой пары."""
+        """Забыть ожидания, историю, счётчики, производные цели и память сцены только этой пары."""
         return await self._expectation_memory.clear(scope_id)
+
+    async def scene_memory(self, scope_id: str) -> dict[str, Any]:
+        """Read facts, alias candidates and unconfirmed leads for one relationship."""
+        return await self._scene_memory.read(scope_id)
+
+    async def observe_scene(
+        self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
+    ) -> dict[str, Any]:
+        """Attach structured scene evidence to the latest observation in this relationship."""
+        return await self._scene_memory.observe(scope_id, event_id=event_id, source=source, facts=facts)
 
     async def goals(self, scope_id: str) -> dict[str, Any]:
         """Read the current goal and recent decisions without dispatching work."""
