@@ -128,7 +128,13 @@ class UnifiedMemory:
             for subject, _, value in claims:
                 query.update((subject, value))
         now = self.clock.now_utc()
-        rows = [*_episodes(state), *_experience(state), *ready_prospects(state, now=now, tick=tick)]
+        ready = list(ready_prospects(state, now=now, tick=tick))
+        if automatic and not query and not ready and not state.get("goals", {}).get("active"):
+            # With no source of a first wave, only live context can surface.
+            # Avoid materializing the entire archive on each quiet heartbeat.
+            rows = list(_facts(state.get("scene", {}), zone="scene"))
+        else:
+            rows = [*_episodes(state), *_experience(state), *ready]
         working, attention = attend(
             rows, query=query, evidence=evidence, episode_id=episode_id, verdict=verdict,
             limit=limit, now=now, automatic=automatic, chem=chem,
