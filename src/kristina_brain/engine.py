@@ -60,6 +60,7 @@ from .learning import (
     reply_reward,
 )
 from .llm_provider import LLMProvider
+from .memory import UnifiedMemory
 from .modes import AsyncOrganismModes
 from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
@@ -139,6 +140,7 @@ class BrainEngine:
         self._expectation_memory = ExpectationMemory(store)
         self._goals = ExperienceGoals(self._expectation_memory)
         self._scene_memory = SceneMemory(self._expectation_memory)
+        self._memory = UnifiedMemory(self._expectation_memory)
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self.llm = llm
@@ -1292,9 +1294,26 @@ class BrainEngine:
 
     async def observe_scene(
         self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
+        cues: list[str] | None = None, episode_id: str | None = None,
     ) -> dict[str, Any]:
-        """Attach structured scene evidence to the latest observation in this relationship."""
-        return await self._scene_memory.observe(scope_id, event_id=event_id, source=source, facts=facts)
+        """Record a current observation or, with an episode ID, evidence about the past."""
+        return await self._scene_memory.observe(
+            scope_id, event_id=event_id, source=source, facts=facts, cues=cues, episode_id=episode_id,
+        )
+
+    async def recall_memory(
+        self, scope_id: str, *, cues: list[str] | None = None,
+        probe: list[dict[str, str]] | None = None, limit: int = 7, episode_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve a bounded working set and independently check facts about a single encounter."""
+        return await self._memory.recall(scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id)
+
+    async def record_dream(
+        self, scope_id: str, *, reply_id: str, facts: list[dict[str, str | None]],
+        cues: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Remember imagery from an accepted reply without creating an inbound observation."""
+        return await self._memory.dream(scope_id, reply_id=reply_id, facts=facts, cues=cues)
 
     async def goals(self, scope_id: str) -> dict[str, Any]:
         """Read the current goal and recent decisions without dispatching work."""
@@ -1663,6 +1682,7 @@ class BrainEngine:
         fast = await self.emotions.get_emotional_state(affect, profile=profile)
         mode_snap = await self.modes.snapshot(affect, custom_specs=profile.custom_modes)
         chem = NeuromodulatorField.from_brain_state(fast, mode_snap, is_quiet_hours=True)
+        await self._memory.sleep(scope_id)
         rep = await self.sleep_worker.consolidate(
             scope_id,
             reward_signal=reward_signal,

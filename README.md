@@ -114,6 +114,12 @@ Use `consider_goals` for simulation without execution. A separate `claim_goal` r
 
 [Record, correct and use scene evidence](docs/scene-memory.md). These operations use structured IDs supplied by the application and work without an LLM.
 
+## Unified memory (1.17.0+)
+
+Use `recall_memory` to find relevant observations, associations, expected outcomes and the active goal. Check a claim against just one episode, independently of what the cue brings to mind. Use `record_dream` for outgoing imagery and `observe_scene` with an explicit `episode_id` for historical evidence.
+
+[Read the memory contract](docs/unified-memory.md). Run `python examples/memory_replay.py` to compare two histories after sleep, 36 intervening observations and a database restart.
+
 ## MCP server configuration
 
 ```yaml

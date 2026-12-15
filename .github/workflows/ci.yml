@@ -49,3 +49,5 @@ jobs:
         run: pytest -v
       - name: Replay nine pairs of NPC histories across two restarts
         run: python examples/goal_roles.py
+      - name: Replay recall across sleep and a SQLite restart
+        run: python examples/memory_replay.py

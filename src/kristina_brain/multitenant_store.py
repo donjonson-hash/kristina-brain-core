@@ -1015,6 +1015,8 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("DELETE", "/v1/expectations/", True),
     ("GET", "/v1/scene/", False),
     ("POST", "/v1/scene/", True),
+    ("POST", "/v1/memory/recall/", False),
+    ("POST", "/v1/memory/dream/", True),
     ("POST", "/v1/goals/consider/", True),
     ("POST", "/v1/goals/claim/", True),
     ("POST", "/v1/goals/step/", True),
@@ -1683,7 +1685,7 @@ class MultiTenantGateMiddleware:
                                 decoded = hyd_t
                     cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
                     # Client-defined keys in evidence, scene memory and goals can also be named "slow_modes".
-                    if not path.startswith(("/v1/expectations/", "/v1/goals/", "/v1/scene/")):
+                    if not path.startswith(("/v1/expectations/", "/v1/goals/", "/v1/scene/", "/v1/memory/")):
                         cleaned = enrich_b2b_telemetry_obj(cleaned)
                     if path == "/v1/profile" and isinstance(cleaned, dict) and not ctx.is_operator:
                         cleaned["tenant"] = {

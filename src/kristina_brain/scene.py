@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .episodes import capture, tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
 
 Row = dict[str, Any]
@@ -15,6 +16,8 @@ _EVIDENCE = ("observed", "confirmed")
 _SOURCES = (*_EVIDENCE, "reported", "hypothesis", "dream")
 _MAX_FACTS = 128
 _MAX_LEADS = 32
+_MAX_EPISODES = 128
+_MAX_EPISODE_FACTS = 16
 _FIELDS = {"subject", "relation", "value"}
 
 
@@ -31,6 +34,17 @@ def _validate_fact(row: Row, *, correction: bool = False) -> None:
 
 def _slot(row: Row) -> tuple[str, str]:
     return row["subject"], row["relation"]
+
+
+def prepare(facts: list[dict[str, str | None]], *, authoritative: bool) -> list[Row]:
+    if not isinstance(facts, list) or not 1 <= len(facts) <= 16:
+        raise ValueError("facts must contain 1 to 16 records")
+    for item in facts:
+        _validate_fact(item, correction=authoritative)
+    batch: list[Row] = sorted((dict(row) for row in facts), key=_slot)
+    if len({_slot(row) for row in batch}) != len(batch):
+        raise ValueError("duplicate subject and relation in one observation")
+    return batch
 
 
 def requirements(rows: list[Row]) -> tuple[Triple, ...]:
@@ -72,20 +86,26 @@ class SceneMemory:
             raise ValueError("scope_id must be non-empty")
         return _snapshot(await self.memory.store.get_expectation_state(scope_id) or {})
 
-    async def observe(self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]]) -> Row:
+    async def observe(
+        self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
+        cues: list[str] | None = None, episode_id: str | None = None,
+    ) -> Row:
         _validate_ids(event_id=event_id)
         if source not in _SOURCES:
             raise ValueError(f"source must be one of {_SOURCES}")
-        if not isinstance(facts, list) or not 1 <= len(facts) <= 16:
-            raise ValueError("facts must contain 1 to 16 records")
         authoritative = source in _EVIDENCE
-        for item in facts:
-            _validate_fact(item, correction=authoritative)
-        batch = sorted((dict(row) for row in facts), key=_slot)
+        if episode_id is not None:
+            _validate_ids(episode_id=episode_id)
+            if not authoritative:
+                raise ValueError("past episode evidence must be observed or confirmed")
+        batch = prepare(facts, authoritative=authoritative)
         slots = {_slot(row) for row in batch}
-        if len(slots) != len(batch):
-            raise ValueError("duplicate subject and relation in one observation")
-        signature = hashlib.sha256(json.dumps([source, batch], sort_keys=True).encode()).hexdigest()
+        labels = tags(cues)
+        # Retain the 1.16 signature for retries of observations without optional cues.
+        request: list[Any] = [source, batch, labels] if labels else [source, batch]
+        if episode_id is not None:
+            request.append({"episode_id": episode_id})
+        signature = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
         def apply(state: Row, dialogue: Mapping[str, Any]) -> bool:
             revision = _anchor(dialogue, event_id)
@@ -101,7 +121,11 @@ class SceneMemory:
             if history and history[-1]["event_id"] == event_id:
                 raise ExpectationConflict("record scene facts before deciding on the same event")
 
-            current = {_slot(row): row for row in scene.get("facts", [])}
+            # An encounter has its own slots. A new observation about the past
+            # never moves a visitor or changes an action's present prerequisites.
+            past = dict(state.get("past", {}))
+            target = scene if episode_id is None else past.get(episode_id, {})
+            current = {_slot(row): row for row in target.get("facts", [])}
             leads = list(scene.get("leads", []))
             for item in batch:
                 slot = _slot(item)
@@ -127,15 +151,33 @@ class SceneMemory:
                 else:
                     current[slot] = record
 
-            if len(current) > _MAX_FACTS:
+            capacity = _MAX_FACTS if episode_id is None else _MAX_EPISODE_FACTS
+            if len(current) > capacity:
                 raise ExpectationConflict("scene capacity reached, retract obsolete facts first")
-            if authoritative:
-                leads = [row for row in leads if _slot(row) not in slots]
+            ids = {row["event_id"] for row in current.values()}
+            index = {key: value for key, value in target.get("cues", {}).items() if key in ids}
+            if labels and event_id in ids:
+                index[event_id] = labels
+            updated = {"facts": [current[key] for key in sorted(current)], "cues": index}
+            if episode_id is not None:
+                if current:
+                    past[episode_id] = {**updated, "revision": inbound}
+                    if len(past) > _MAX_EPISODES:
+                        oldest = min(past, key=lambda key: (past[key]["revision"], key))
+                        del past[oldest]
+                else:
+                    past.pop(episode_id, None)
+                state["past"] = past
+            else:
+                scene = {**scene, **updated}
+                if authoritative:
+                    leads = [row for row in leads if _slot(row) not in slots]
+                else:
+                    capture(state, event_id=event_id, revision=inbound, source=source, cues=labels, facts=batch)
             state["scene"] = {
-                "facts": [current[key] for key in sorted(current)],
-                "leads": leads[-_MAX_LEADS:],
-                "event_id": event_id,
-                "request": signature,
+                **scene, "leads": leads[-_MAX_LEADS:],
+                "indexed_from": scene.get("indexed_from", inbound),
+                "event_id": event_id, "request": signature,
             }
             return True
 
