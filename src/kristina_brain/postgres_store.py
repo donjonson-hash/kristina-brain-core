@@ -1145,6 +1145,20 @@ class AsyncPostgresStateStore:
             )
             return True
 
+    async def get_scene_timezone(self, scope_id: str) -> str | None:
+        """Fetch only a string zone from the current scene, leaving archived episodes on the server."""
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            value = await conn.fetchval(
+                """
+                SELECT state_json #>> '{scene,agent_timezone}'
+                FROM brain_expectation_states
+                WHERE scope_id = $1 AND jsonb_typeof(state_json #> '{scene,agent_timezone}') = 'string'
+                """,
+                scope_id,
+            )
+            return str(value) if value is not None else None
+
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()
         async with pool.acquire() as conn:

@@ -1580,6 +1580,29 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def get_scene_timezone(self, scope_id: str) -> str | None:
+        """Read the current scene's clock without decoding the episode archive in Python."""
+        def _op(conn: sqlite3.Connection) -> str | None:
+            row = conn.execute(
+                """
+                SELECT json_extract(state_json, '$.scene.agent_timezone')
+                FROM brain_expectation_states
+                WHERE scope_id = ? AND json_type(state_json, '$.scene.agent_timezone') = 'text'
+                """,
+                (scope_id,),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+        try:
+            return await self._run(_op)
+        except sqlite3.OperationalError as exc:
+            # SQLite may be built without JSON support. Don't mask storage or data errors.
+            if str(exc) not in ("no such function: json_extract", "no such function: json_type"):
+                raise
+            scene = (await self.get_expectation_state(scope_id) or {}).get("scene")
+            value = scene.get("agent_timezone") if isinstance(scene, dict) else None
+            return value if isinstance(value, str) else None
+
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
         def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
             row = conn.execute(

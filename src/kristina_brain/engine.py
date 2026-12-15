@@ -201,6 +201,22 @@ class BrainEngine:
         Персонаж scope → персонаж его души (``affect_scope``) → характер тенанта
         по умолчанию (``__default__`` в пространстве тенанта) → профиль движка.
         """
+        profile = await self._base_profile_for(scope_id, affect_scope)
+        if not profile.scene_clock or profile.clock != "wall":
+            return profile
+        # A location belongs to the pair, even when several pairs share one affect scope.
+        # Cache only the sheet. Another worker can move the pair or clear its memory.
+        reader = getattr(self.store, "get_scene_timezone", None)
+        if reader is None:
+            state = await self.store.get_expectation_state(scope_id) or {}
+            zone = state.get("scene", {}).get("agent_timezone")
+        else:
+            zone = await reader(scope_id)
+        if not zone or zone == profile.timezone:
+            return profile
+        return dataclasses.replace(profile, timezone=zone, locale_city_label=zone)
+
+    async def _base_profile_for(self, scope_id: str, affect_scope: str | None) -> PersonaProfile:
         key = (scope_id, affect_scope or "")
         cached = self._profile_cache.get(key)
         if cached is not None:
@@ -441,6 +457,7 @@ class BrainEngine:
             "counterparty_timezone": anchor.counterparty_timezone,
             "environment_cues": list(anchor.environment_cues),
             "updated_at": anchor.updated_at.isoformat() if anchor.updated_at else None,
+            **({"agent_timezone": profile.timezone} if profile.scene_clock and profile.clock == "wall" else {}),
             **dual,
         }
 
@@ -1325,11 +1342,12 @@ class BrainEngine:
 
     async def observe_scene(
         self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
-        cues: list[str] | None = None, episode_id: str | None = None,
+        cues: list[str] | None = None, episode_id: str | None = None, agent_timezone: str | None = None,
     ) -> dict[str, Any]:
         """Record a current observation or, with an episode ID, evidence about the past."""
         return await self._scene_memory.observe(
             scope_id, event_id=event_id, source=source, facts=facts, cues=cues, episode_id=episode_id,
+            agent_timezone=agent_timezone,
         )
 
     async def recall_memory(
