@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from kristina_brain.postgres_store import create_state_store
+from kristina_brain.postgres_store import AsyncPostgresStateStore, create_state_store
 from kristina_brain.state_store import AsyncSQLiteStateStore, StateStore
 
 
@@ -58,13 +58,18 @@ async def _exercise_cas(database: str | Path) -> None:
     try:
         await first.initialize()
         await second.initialize()
+        assert isinstance(second, (AsyncSQLiteStateStore, AsyncPostgresStateStore))
         await _exercise_dialogue_cas(first, second, f"{scope}:dialogue")
         assert not await first.commit_expectation_state(scope, {"lost": True}, expected_rev=7)
         assert await second.get_expectation_state(scope) is None
 
         for rev in (0, 1):
             # Both writers share the same snapshot. A competing first insert must be safe too.
-            offers = [{"events": [f"наблюдение-{rev}-{n}"], "rev": 99} for n in (0, 1)]
+            zones = ("Africa/Casablanca", "Asia/Colombo")
+            offers = [
+                {"events": [f"наблюдение-{rev}-{n}"], "scene": {"agent_timezone": zone}, "rev": 99}
+                for n, zone in enumerate(zones)
+            ]
             results = await asyncio.gather(
                 first.commit_expectation_state(scope, offers[0], expected_rev=rev),
                 second.commit_expectation_state(scope, offers[1], expected_rev=rev),
@@ -73,8 +78,11 @@ async def _exercise_cas(database: str | Path) -> None:
             expected = {**offers[results.index(True)], "rev": rev + 1}
             assert await second.get_expectation_state(scope) == expected
             assert await first.get_expectation_state(other) is None
+            assert await second.get_scene_timezone(scope) == zones[results.index(True)]
+            assert await second.get_scene_timezone(other) is None
 
         assert await second.commit_expectation_state(scope, {}, expected_rev=2)
+        assert await second.get_scene_timezone(scope) is None
         # A worker holding the previous state cannot bring back a cleared episode.
         assert not await first.commit_expectation_state(scope, expected, expected_rev=2)
         assert not await first.commit_expectation_state(scope, expected, expected_rev=0)

@@ -260,6 +260,7 @@ class ProfilePatchRequest(BaseModel):
     learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
     neural_gates_in_decisions: bool | None = None
     memory_neurons: StrictBool | None = None
+    scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
     creative_gate_share_boost: float | None = Field(default=None, ge=0.0, le=0.5)
@@ -383,6 +384,7 @@ class MemoryRequest(BaseModel):
 class ObserveSceneRequest(MemoryRequest):
     event_id: str
     episode_id: str | None = None
+    agent_timezone: str | None = Field(default=None, max_length=96)
     source: Literal["observed", "confirmed", "reported", "hypothesis", "dream"]
     facts: list[SceneFact] = Field(min_length=1, max_length=16)
 
@@ -665,6 +667,7 @@ def create_control_plane_app(
             "learning_max_outreach_shift": p.learning_max_outreach_shift,
             "neural_gates_in_decisions": p.neural_gates_in_decisions,
             "memory_neurons": p.memory_neurons,
+            "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
             "creative_gate_share_boost": p.creative_gate_share_boost,
@@ -876,6 +879,7 @@ def create_control_plane_app(
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.observe_scene(
             scope_id=scope_id, event_id=body.event_id, source=body.source, episode_id=body.episode_id,
+            agent_timezone=body.agent_timezone,
             facts=[fact.model_dump(exclude_unset=True) for fact in body.facts], cues=body.cues,
         ))
 

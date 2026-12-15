@@ -102,3 +102,29 @@ def test_stale_or_malformed_evidence_cannot_partially_change_a_scene(client: Tes
         body = {**NIGHT, "event_id": "dawn", **invalid}
         assert client.post(PATH, headers=OP, json=body).status_code == 422
     assert client.get(PATH, headers=OP).json() == EMPTY
+
+
+def test_scene_clock_moves_only_the_agent_of_the_authenticated_pair(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    sheet = {"timezone": "Europe/Stockholm", "scene_clock": True}
+    for headers in (a, b):
+        assert client.put("/v1/characters/__default__", headers=headers, json=sheet).status_code == 200
+    body = {
+        "scope_id": SCOPE, "event_id": "visit", "user_input": "Arrival", "reaction": "neutral",
+        "detected_timezone": "Asia/Colombo",
+    }
+    assert client.post("/v1/ingest", headers=a, json=body).status_code == 200
+    scene = {
+        "event_id": "visit", "source": "confirmed", "agent_timezone": "Africa/Casablanca",
+        "facts": [{"subject": "pair", "relation": "place", "value": "away"}],
+    }
+    for invalid in ({"source": "dream"}, {"agent_timezone": "localtime"}):
+        assert client.post(PATH, headers=a, json={**scene, **invalid}).status_code == 422
+    assert client.post(PATH, headers=a, json=scene).json()["applied"]
+    state = client.get(f"/v1/state/{SCOPE}", headers=a).json()
+    assert state["fast_state"]["timezone"] == "Africa/Casablanca"
+    assert state["world_context"]["counterparty_timezone"] == "Asia/Colombo"
+    assert client.get(f"/v1/state/{SCOPE}", headers=b).json()["fast_state"]["timezone"] == "Europe/Stockholm"
+    assert client.get("/v1/profile", headers=a).json()["timezone"] == "Europe/Stockholm"
+    assert client.delete(f"/v1/expectations/{SCOPE}", headers=a).json()["applied"]
+    assert client.get(f"/v1/state/{SCOPE}", headers=a).json()["fast_state"]["timezone"] == "Europe/Stockholm"

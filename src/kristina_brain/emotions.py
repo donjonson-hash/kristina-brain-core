@@ -161,6 +161,7 @@ class AsyncEmotionalCore:
             "local_hour": local_hour,
             "game_clock": game_clock,
             "timezone": p.timezone,
+            "local_now": local_now.isoformat() if p.clock == "wall" else None,
             "recent_experiences": recent,
         }
 

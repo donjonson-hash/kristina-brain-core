@@ -64,3 +64,23 @@ Use the same action definitions on every check. The core evaluates the current f
 - IDs use `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}`. Free-form text belongs outside the scene API. HTTP 422 means malformed input. HTTP 409 indicates stale, inconsistent or over-capacity evidence.
 - Each scope holds up to 128 current facts and the latest 32 unresolved leads. Retract obsolete facts to free space. Confirmed facts survive unrelated input and restarts. The host reports departures, ownership changes and other world transitions explicitly.
 - SQLite and PostgreSQL use the existing expectation row. Scene writes and decisions compare both the dialogue and memory revisions. A reset keeps a numeric revision so a delayed retry cannot revive a cleared scene. Ingest a new event after erasure. Roll out 1.16.0+ on every writer before enabling this feature.
+
+## Local time on arrival
+
+In Core 1.19, set `scene_clock=True` on a wall-clock character to follow the current location in each relationship. The host resolves a verified shared location to an IANA region. A single observation stores the location and zone together. The example assumes a new relationship with an empty scene.
+
+```python
+await brain.ingest_message(scope_id=scope, event_id="arrival", user_input="We arrived.")
+await brain.observe_scene(
+    scope, event_id="arrival", source="confirmed", agent_timezone="Africa/Casablanca",
+    facts=[{"subject": "pair", "relation": "place", "value": "destination-1"}],
+)
+profile = await brain.profile_for(scope)
+assert profile.timezone == "Africa/Casablanca"
+```
+
+The same optional `agent_timezone` field is available on the HTTP scene route. Use it only with a current, nonempty `pair/place` fact from an `observed` or `confirmed` event. The zone is visible to that relationship's host. The display name of the place stays with the host.
+
+To move or correct the zone, cite the current place event with `replaces`. Replacing the place without a zone, retracting it, or clearing the scene restores the profile's zone. A dream, a historical episode, a report or a hypothesis cannot change these hours. Other relationships, the counterparty clock and game time stay independent.
+
+The initial ingest precedes scene confirmation. After a move, read `GET /v1/state/{scope_id}` to render the reply with the new time. The wall clock appears in `fast_state.local_now`, while `updated_at` records the last emotional update. No extra ingest or heartbeat is needed.

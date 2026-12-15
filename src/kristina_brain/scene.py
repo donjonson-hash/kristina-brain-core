@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .episodes import capture, tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
@@ -19,6 +21,19 @@ _MAX_LEADS = 32
 _MAX_EPISODES = 128
 _MAX_EPISODE_FACTS = 16
 _FIELDS = {"subject", "relation", "value"}
+_PAIR_PLACE = ("pair", "place")
+
+
+def _validate_timezone(zone: str) -> None:
+    # Accept a region, never a host-relative "localtime", abbreviation or free-form offset.
+    if not isinstance(zone, str) or len(zone) > 96 or not re.fullmatch(
+        r"UTC|[A-Za-z]+(?:/[A-Za-z0-9_+-]+)+", zone
+    ) or zone.startswith(("posix/", "right/")):
+        raise ValueError("agent_timezone must be an IANA time zone")
+    try:
+        ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValueError("unknown agent_timezone") from exc
 
 
 def _validate_fact(row: Row, *, correction: bool = False) -> None:
@@ -72,7 +87,10 @@ def _snapshot(state: Row) -> Row:
     for row in facts:  # Stored in stable subject order.
         if row["relation"] == "alias":
             aliases.setdefault(row["value"], []).append(row["subject"])
-    return {"facts": facts, "aliases": aliases, "leads": scene.get("leads", [])}
+    result = {"facts": facts, "aliases": aliases, "leads": scene.get("leads", [])}
+    if "agent_timezone" in scene:
+        result["agent_timezone"] = scene["agent_timezone"]
+    return result
 
 
 class SceneMemory:
@@ -88,7 +106,7 @@ class SceneMemory:
 
     async def observe(
         self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
-        cues: list[str] | None = None, episode_id: str | None = None,
+        cues: list[str] | None = None, episode_id: str | None = None, agent_timezone: str | None = None,
     ) -> Row:
         _validate_ids(event_id=event_id)
         if source not in _SOURCES:
@@ -105,6 +123,12 @@ class SceneMemory:
         request: list[Any] = [source, batch, labels] if labels else [source, batch]
         if episode_id is not None:
             request.append({"episode_id": episode_id})
+        place = next((row for row in batch if _slot(row) == _PAIR_PLACE), None)
+        if agent_timezone is not None:
+            if not authoritative or episode_id is not None or not place or place["value"] is None:
+                raise ValueError("agent_timezone requires a verified current pair/place fact")
+            _validate_timezone(agent_timezone)
+            request.append({"agent_timezone": agent_timezone})
         signature = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
 
         def apply(state: Row, dialogue: Mapping[str, Any]) -> bool:
@@ -126,6 +150,7 @@ class SceneMemory:
             past = dict(state.get("past", {}))
             target = scene if episode_id is None else past.get(episode_id, {})
             current = {_slot(row): row for row in target.get("facts", [])}
+            old_place = current.get(_PAIR_PLACE)
             leads = list(scene.get("leads", []))
             for item in batch:
                 slot = _slot(item)
@@ -172,6 +197,14 @@ class SceneMemory:
                 scene = {**scene, **updated}
                 if authoritative:
                     leads = [row for row in leads if _slot(row) not in slots]
+                    if place is not None:
+                        if agent_timezone is not None:
+                            if scene.get("agent_timezone") not in (None, agent_timezone) and "replaces" not in place:
+                                raise ExpectationConflict("changing a confirmed time zone requires replaces")
+                            scene["agent_timezone"] = agent_timezone
+                        elif not old_place or place["value"] != old_place["value"] or "replaces" in place:
+                            # Retraction or a new place without a known zone clears the old override.
+                            scene.pop("agent_timezone", None)
                 else:
                     capture(state, event_id=event_id, revision=inbound, source=source, cues=labels, facts=batch)
             state["scene"] = {
