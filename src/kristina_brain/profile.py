@@ -104,8 +104,12 @@ class PersonaProfile:
     # Язык строк состояния для LLM (for_llm, mood_description, контекст мира собеседника):
     # "en" по умолчанию; "ru" — для русскоязычных продуктов (Кристина).
     language: str = "en"
+    # Automatic attention on input and heartbeat. Direct queries remain available to all hosts.
+    memory_neurons: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_neurons) is not bool:
+            raise ValueError("memory_neurons must be a boolean")
         ZoneInfo(self.timezone)
         start_h, end_h = self.night_hours
         if not (0 <= start_h <= 23 and 0 <= end_h <= 23):
@@ -206,6 +210,7 @@ class PersonaProfile:
             clock=str(data.get("clock", "wall")),
             game_day_minutes=float(data.get("game_day_minutes", 0.0)),
             language=str(data.get("language", "en")),
+            memory_neurons=data.get("memory_neurons", False),
         )
 
 

@@ -21,12 +21,9 @@ def tags(cues: list[str] | None) -> list[str]:
     return sorted(set(cues))
 
 
-def consolidate(state: Row) -> bool:
-    """Rehearsing an image retains its origin. It never increments an outcome or establishes a fact."""
-    journal = state.get("episodes", {})
+def motifs(journal: Row) -> list[Row]:
+    """Count each distinct image once, including when sleep has not run yet."""
     recent = journal.get("recent", [])
-    if not recent:
-        return False
     # Preserve the latest occurrence of each repeated motif, within one source/channel.
     distinct: dict[tuple[Any, ...], Row] = {}
     for row in [*journal.get("archive", []), *recent]:
@@ -38,7 +35,16 @@ def consolidate(state: Row) -> bool:
         if previous:
             row = {**row, "repetitions": previous.get("repetitions", 1) + 1}
         distinct[key] = row
-    state["episodes"] = {"recent": [], "archive": list(distinct.values())[-_ARCHIVE:]}
+    return list(distinct.values())
+
+
+def consolidate(state: Row) -> bool:
+    """Rehearsing an image retains its origin. It never increments an outcome or establishes a fact."""
+    journal = state.get("episodes", {})
+    recent = journal.get("recent", [])
+    if not recent:
+        return False
+    state["episodes"] = {"recent": [], "archive": motifs(journal)[-_ARCHIVE:]}
     return True
 
 

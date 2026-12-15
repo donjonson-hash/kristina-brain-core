@@ -120,6 +120,12 @@ Use `recall_memory` to find relevant observations, associations, expected outcom
 
 [Read the memory contract](docs/unified-memory.md). Run `python examples/memory_replay.py` to compare two histories after sleep, 36 intervening observations and a database restart.
 
+## Autonomous memory neurons (1.18.0+)
+
+Enable `memory_neurons=True` on a character to receive structured working memory on successful `ingest_message` calls and on `heartbeat_tick`. A character can remember an idea in silence. Automatic attention is off by default for existing profiles. Direct `recall_memory` always uses the neuron network.
+
+The host can attach an intention to a reply with `remember_intention` and later confirm or withdraw it with `resolve_intention_memory`. [How a plan wakes up and how the network selects related evidence](docs/unified-memory.md#autonomous-attention).
+
 ## MCP server configuration
 
 ```yaml

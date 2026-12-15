@@ -1017,6 +1017,8 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/scene/", True),
     ("POST", "/v1/memory/recall/", False),
     ("POST", "/v1/memory/dream/", True),
+    ("POST", "/v1/memory/intention/", True),
+    ("POST", "/v1/memory/resolve/", True),
     ("POST", "/v1/goals/consider/", True),
     ("POST", "/v1/goals/claim/", True),
     ("POST", "/v1/goals/step/", True),

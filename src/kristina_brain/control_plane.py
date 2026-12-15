@@ -21,12 +21,14 @@ import os
 import socket
 from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from ._version import __version__
 from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
@@ -39,7 +41,7 @@ from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
-from .profile import DEFAULT_PROFILE, BigFiveTraits, PersonaProfile
+from .profile import DEFAULT_PROFILE, PersonaProfile
 from .state_store import StateStore
 
 DASHBOARD_HTML = """<!DOCTYPE html>
@@ -257,6 +259,7 @@ class ProfilePatchRequest(BaseModel):
     learning_auto_sleep_interval_hours: float | None = Field(default=None, ge=1.0, le=168.0)
     learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
     neural_gates_in_decisions: bool | None = None
+    memory_neurons: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
     creative_gate_share_boost: float | None = Field(default=None, ge=0.0, le=0.5)
@@ -264,7 +267,15 @@ class ProfilePatchRequest(BaseModel):
     gaba_outreach_brake: float | None = Field(default=None, ge=0.2, le=1.0)
 
 
-class IngestRequest(BaseModel):
+MemoryTick = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
+
+
+class MemoryStimulus(BaseModel):
+    memory_cues: list[str] | None = Field(default=None, max_length=16)
+    memory_tick: MemoryTick | None = None
+
+
+class IngestRequest(MemoryStimulus):
     """Тело POST /v1/ingest: типизировано ради 422 вместо 500."""
 
     scope_id: str
@@ -388,6 +399,7 @@ class MemoryTriple(BaseModel):
 
 class RecallMemoryRequest(MemoryRequest):
     episode_id: str | None = None
+    tick: MemoryTick | None = None
     probe: list[MemoryTriple] | None = Field(default=None, min_length=1, max_length=8)
     limit: int = Field(default=7, ge=1, le=16)
 
@@ -395,6 +407,38 @@ class RecallMemoryRequest(MemoryRequest):
 class RecordDreamRequest(MemoryRequest):
     reply_id: str
     facts: list[MemoryTriple] = Field(min_length=1, max_length=16)
+
+
+class RememberIntentionRequest(MemoryRequest):
+    intention_id: str
+    reply_id: str
+    topic: str
+    target: MemoryTriple
+    not_before: datetime | None = None
+    not_before_tick: MemoryTick | None = None
+    requires: list[MemoryTriple] | None = Field(default=None, min_length=1, max_length=8)
+
+    @field_validator("not_before", mode="before")
+    @classmethod
+    def _absolute_time(cls, value: object) -> datetime | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value)
+                if parsed.tzinfo is not None:
+                    return parsed.astimezone(UTC)
+            except (ValueError, OverflowError):
+                pass
+        raise ValueError("not_before must be an ISO 8601 date and time with a timezone")
+
+
+class ResolveIntentionMemoryRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    intention_id: str
+    event_id: str
+    outcome: Literal["completed", "withdrawn"]
 
 
 class GoalObservationRequest(BaseModel):
@@ -462,7 +506,7 @@ class SleepRequest(BaseModel):
     reward_signal: float = 0.0
 
 
-class HeartbeatRequest(BaseModel):
+class HeartbeatRequest(MemoryStimulus):
     """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
 
@@ -620,6 +664,7 @@ def create_control_plane_app(
             "learning_auto_sleep_interval_hours": p.learning_auto_sleep_interval_hours,
             "learning_max_outreach_shift": p.learning_max_outreach_shift,
             "neural_gates_in_decisions": p.neural_gates_in_decisions,
+            "memory_neurons": p.memory_neurons,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
             "creative_gate_share_boost": p.creative_gate_share_boost,
@@ -635,63 +680,10 @@ def create_control_plane_app(
         eng: BrainEngine = state_holder["engine"]
         p = eng.profile
         try:
-            updated = PersonaProfile(
-                persona_id=p.persona_id,
-                display_name=p.display_name,
-                timezone=patch.timezone or p.timezone,
-                locale_city_label=p.locale_city_label,
-                night_hours=p.night_hours,
-                counterparty_night_hours=p.counterparty_night_hours,
-                pacing_min_delay_seconds=p.pacing_min_delay_seconds,
-                pacing_max_delay_seconds=p.pacing_max_delay_seconds,
-                traits=BigFiveTraits(**p.traits.to_dict()),
-                proactive_threshold=(
-                    patch.proactive_threshold
-                    if patch.proactive_threshold is not None
-                    else p.proactive_threshold
-                ),
-                proactive_cooldown_seconds=(
-                    patch.proactive_cooldown_seconds
-                    if patch.proactive_cooldown_seconds is not None
-                    else p.proactive_cooldown_seconds
-                ),
-                enable_slow_modes_in_decisions=(
-                    patch.enable_slow_modes_in_decisions
-                    if patch.enable_slow_modes_in_decisions is not None
-                    else p.enable_slow_modes_in_decisions
-                ),
-                adaptive_learning=(
-                    patch.adaptive_learning if patch.adaptive_learning is not None else p.adaptive_learning
-                ),
-                learning_reply_window_hours=(
-                    patch.learning_reply_window_hours
-                    if patch.learning_reply_window_hours is not None
-                    else p.learning_reply_window_hours
-                ),
-                learning_auto_sleep_interval_hours=(
-                    patch.learning_auto_sleep_interval_hours
-                    if patch.learning_auto_sleep_interval_hours is not None
-                    else p.learning_auto_sleep_interval_hours
-                ),
-                learning_max_outreach_shift=(
-                    patch.learning_max_outreach_shift
-                    if patch.learning_max_outreach_shift is not None
-                    else p.learning_max_outreach_shift
-                ),
-                **{
-                    name: (getattr(patch, name) if getattr(patch, name) is not None else getattr(p, name))
-                    for name in (
-                        "neural_gates_in_decisions",
-                        "urgent_gate_hold_hours",
-                        "creative_gate_window_hours",
-                        "creative_gate_share_boost",
-                        "homeostasis_in_decisions",
-                        "gaba_outreach_brake",
-                    )
-                },
-                appraisal_system_prompt=p.appraisal_system_prompt,
-                persona_system_prompt=p.persona_system_prompt,
-                custom_modes=p.custom_modes,
+            # Preserve every other profile field, including the character's game clock.
+            updated = replace(
+                p, timezone=patch.timezone or p.timezone,
+                **patch.model_dump(exclude={"timezone"}, exclude_none=True),
             )
         except (KeyError, ValueError) as exc:
             # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
@@ -734,6 +726,8 @@ def create_control_plane_app(
                 explicit_appraisal=explicit,
                 character_id=(body.character_id or "").strip() or None,
                 game_hour=body.game_hour,
+                memory_cues=body.memory_cues,
+                memory_tick=body.memory_tick,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -776,6 +770,8 @@ def create_control_plane_app(
                 commit_proactive_send=body.commit_proactive_send,
                 character_id=(body.character_id or "").strip() or None,
                 game_hour=body.game_hour,
+                memory_cues=body.memory_cues,
+                memory_tick=body.memory_tick,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -787,7 +783,9 @@ def create_control_plane_app(
                     status_code=502,
                     detail="Webhook target blocked by SSRF policy",
                 )
-            raw_bytes = json.dumps(tick, ensure_ascii=False).encode("utf-8")
+            # Working memory belongs to the authenticated observer, not the webhook.
+            payload = {key: value for key, value in tick.items() if key != "memory"}
+            raw_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             wh_headers = {"Content-Type": "application/json"}
             if wh_secret:
                 wh_headers["X-Brain-Signature"] = sign_webhook_payload(wh_secret, raw_bytes)
@@ -862,7 +860,7 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания, их результаты, связанные цели, сцены, эпизоды и сны одной пары."""
+        """Забывает ожидания, результаты, цели, сцены, эпизоды, сны и замыслы одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
 
@@ -886,7 +884,7 @@ def create_control_plane_app(
         """Проверяет утверждения по указанному эпизоду. Без episode_id учитывает только текущую сцену."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.recall_memory(
-            scope_id=scope_id, cues=body.cues, limit=body.limit, episode_id=body.episode_id,
+            scope_id=scope_id, cues=body.cues, limit=body.limit, episode_id=body.episode_id, tick=body.tick,
             probe=[fact.model_dump() for fact in body.probe] if body.probe is not None else None,
         ))
 
@@ -897,6 +895,25 @@ def create_control_plane_app(
         return await _expectation_call(eng.record_dream(
             scope_id=scope_id, reply_id=body.reply_id, cues=body.cues,
             facts=[fact.model_dump() for fact in body.facts],
+        ))
+
+    @app.post("/v1/memory/intention/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def remember_intention(scope_id: str, body: RememberIntentionRequest) -> dict[str, Any]:
+        """Запоминает замысел из принятой реплики и условия его возвращения в рабочую память."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.remember_intention(
+            scope_id=scope_id, intention_id=body.intention_id, reply_id=body.reply_id,
+            topic=body.topic, target=body.target.model_dump(), cues=body.cues,
+            not_before=body.not_before, not_before_tick=body.not_before_tick,
+            requires=[fact.model_dump() for fact in body.requires] if body.requires is not None else None,
+        ))
+
+    @app.post("/v1/memory/resolve/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def resolve_intention_memory(scope_id: str, body: ResolveIntentionMemoryRequest) -> dict[str, Any]:
+        """Завершает или отзывает замысел на основании нового наблюдения."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.resolve_intention_memory(
+            scope_id=scope_id, intention_id=body.intention_id, event_id=body.event_id, outcome=body.outcome,
         ))
 
     @app.post("/v1/goals/consider/{scope_id:path}", dependencies=[Depends(verify_api_key)])

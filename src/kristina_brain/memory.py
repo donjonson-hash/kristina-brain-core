@@ -1,7 +1,7 @@
 """Read-only attention over one revision of one observer's knowledge.
 
 Cue overlap explains association. A probe checks only the live scene or one named past episode.
-No prose, model calls, pulse simulation or command dispatch on this path.
+No prose, model calls, motor pulses or command dispatch on this path.
 """
 
 from __future__ import annotations
@@ -9,8 +9,12 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from typing import Any
 
-from .episodes import capture, consolidate, tags
+from .clock import ClockProvider
+from .episodes import capture, consolidate, motifs, tags
 from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids
+from .memory_neurons import attend
+from .neuro import NeuromodulatorField
+from .prospective import has_prospect, ready_prospects
 from .scene import Row, Triple, prepare, requirements
 
 
@@ -49,7 +53,7 @@ def _episodes(state: Row) -> Iterator[Row]:
     for episode_id, past in state.get("past", {}).items():
         yield from _facts(past, zone="episode", episode_id=episode_id)
     journal = state.get("episodes", {})
-    for entry in [*journal.get("archive", []), *journal.get("recent", [])]:
+    for entry in motifs(journal):
         yield {"zone": "association", **entry}
     # Read 1.16 leads without recreating repetitions already consolidated or evicted.
     before = scene.get("indexed_from")
@@ -89,63 +93,22 @@ def _experience(state: Row) -> Iterator[Row]:
         }
 
 
-def _signals(entry: Row) -> set[str]:
-    keys = set(entry["cues"])
-    if "episode_id" in entry:
-        keys.add(entry["episode_id"])
-    for fact in entry.get("facts", []):
-        keys.update((fact["subject"], fact["value"]))
-    return keys
-
-
-def _working(state: Row, query: set[str], evidence: set[str], limit: int) -> list[Row]:
-    # Independent readers share a single immutable snapshot. Spread attention one
-    # edge via explicit cues, never via a common relation like 'place' or 'alias'.
-    nodes = [*_episodes(state), *_experience(state)]
-    direct = [_signals(row) & query for row in nodes]
-    links: set[str] = set()
-    causes: set[str] = set()
-    for node, matched in zip(nodes, direct, strict=True):
-        if matched:
-            links.update(node["cues"])
-            if node["zone"] == "outcome":
-                causes.update((node["source_event_id"], node["event_id"]))
-            elif node["zone"] == "goal":
-                causes.update(node["evidence"])
-    links -= query
-    ranked = []
-    for node, matched in zip(nodes, direct, strict=True):
-        pinned = node["zone"] in {"scene", "episode"} and node["event_id"] in evidence
-        via = links.intersection(node["cues"]) if not matched else set()
-        # Reply and observation IDs are separate namespaces, even if strings coincide.
-        causal = node["zone"] in {"scene", "episode", "outcome"} and node["event_id"] in causes
-        open_goal = node["zone"] == "goal"
-        if query and not (matched or via or pinned or causal or open_goal):
-            continue
-        if pinned:
-            reason = "evidence"
-        elif matched:
-            reason = "direct"
-        elif causal:
-            reason = "cause"
-        elif via:
-            reason = "linked"
-        else:
-            reason = "goal" if open_goal else "recent"
-        rank = (pinned, len(matched), causal, len(via), open_goal, node["revision"], node["event_id"])
-        ranked.append((rank, {**node, "reason": reason, "matched": sorted(matched), "via": sorted(via)}))
-    ranked.sort(key=lambda item: item[0], reverse=True)
-    return [row for _, row in ranked[:limit]]
+def validate_tick(tick: int | None) -> None:
+    if tick is not None and (type(tick) is not int or not 0 <= tick < 2**53):
+        raise ValueError("tick must be a non-negative, safe integer")
 
 
 class UnifiedMemory:
-    def __init__(self, memory: ExpectationMemory) -> None:
+    def __init__(self, memory: ExpectationMemory, clock: ClockProvider) -> None:
+        self.clock = clock
         self.memory = memory
 
     async def recall(
         self, scope_id: str, *, cues: list[str] | None = None, probe: list[Row] | None = None, limit: int = 7,
-        episode_id: str | None = None,
+        episode_id: str | None = None, tick: int | None = None, automatic: bool = False,
+        chem: NeuromodulatorField | None = None,
     ) -> Row:
+        validate_tick(tick)
         if not isinstance(scope_id, str) or not scope_id.strip():
             raise ValueError("scope_id must be non-empty")
         if type(limit) is not int or not 1 <= limit <= 16:
@@ -164,10 +127,19 @@ class UnifiedMemory:
             evidence.update(slot["evidence"]["event_id"] for slot in verdict["slots"] if slot["evidence"])
             for subject, _, value in claims:
                 query.update((subject, value))
-        return {
-            "revision": state.get("rev", 0), "probe": verdict,
-            "working": _working(state, query, evidence, limit),
-        }
+        now = self.clock.now_utc()
+        ready = list(ready_prospects(state, now=now, tick=tick))
+        if automatic and not query and not ready and not state.get("goals", {}).get("active"):
+            # With no source of a first wave, only live context can surface.
+            # Avoid materializing the entire archive on each quiet heartbeat.
+            rows = list(_facts(state.get("scene", {}), zone="scene"))
+        else:
+            rows = [*_episodes(state), *_experience(state), *ready]
+        working, attention = attend(
+            rows, query=query, evidence=evidence, episode_id=episode_id, verdict=verdict,
+            limit=limit, now=now, automatic=automatic, chem=chem,
+        )
+        return {"revision": state.get("rev", 0), "probe": verdict, "working": working, "attention": attention}
 
     async def dream(
         self, scope_id: str, *, reply_id: str, facts: list[dict[str, str | None]], cues: list[str] | None = None,
@@ -180,6 +152,8 @@ class UnifiedMemory:
             revision = int(dialogue.get("revision", 0))
             if dialogue.get("last_reply_id") != reply_id or revision <= state.get("scene_cleared_at", 0):
                 raise ExpectationConflict("dream requires the latest accepted reply after reset")
+            if has_prospect(state, reply_id):
+                raise ExpectationConflict("a reply with an intention cannot be recast as a dream")
             return capture(state, event_id=reply_id, revision=revision, channel="reply",
                            source="dream", facts=batch, cues=labels)
 
