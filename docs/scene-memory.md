@@ -4,6 +4,8 @@ Two travellers share a name. A witness saw one arrive. Another NPC heard a rumou
 
 Use one relationship scope per observer, story and player. Keep display names, dialogue and the mapping to stable entity IDs on the game server. Ingest only the observations available to that NPC. Shared mood through `affect_scope` does not share this memory.
 
+In 1.17+, [unified memory](unified-memory.md) adds optional retrieval cues, independent historical episodes and dream annotations. This page describes live scene updates with `episode_id` omitted.
+
 ## Record the evidence
 
 With Core 1.16.0+ the Python methods below also have authenticated HTTP routes. In the SDK 0.10.0+, replace `ingest_message` with `ingest` and use the same two scene methods.

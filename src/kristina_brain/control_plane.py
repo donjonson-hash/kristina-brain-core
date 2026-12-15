@@ -363,12 +363,38 @@ class SceneFact(BaseModel):
     replaces: str = Field(default_factory=str, min_length=1, max_length=96)
 
 
-class ObserveSceneRequest(BaseModel):
+class MemoryRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
 
+    cues: list[str] | None = Field(default=None, max_length=16)
+
+
+class ObserveSceneRequest(MemoryRequest):
     event_id: str
+    episode_id: str | None = None
     source: Literal["observed", "confirmed", "reported", "hypothesis", "dream"]
     facts: list[SceneFact] = Field(min_length=1, max_length=16)
+
+
+class MemoryTriple(BaseModel):
+    """Утверждение для поиска или сна. Исправления разрешены только при наблюдении сцены."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    subject: str
+    relation: str
+    value: str
+
+
+class RecallMemoryRequest(MemoryRequest):
+    episode_id: str | None = None
+    probe: list[MemoryTriple] | None = Field(default=None, min_length=1, max_length=8)
+    limit: int = Field(default=7, ge=1, le=16)
+
+
+class RecordDreamRequest(MemoryRequest):
+    reply_id: str
+    facts: list[MemoryTriple] = Field(min_length=1, max_length=16)
 
 
 class GoalObservationRequest(BaseModel):
@@ -836,7 +862,7 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания, их результаты, связанные цели и память сцены для одной пары."""
+        """Забывает ожидания, их результаты, связанные цели, сцены, эпизоды и сны одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
 
@@ -848,11 +874,29 @@ def create_control_plane_app(
 
     @app.post("/v1/scene/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def observe_scene(scope_id: str, body: ObserveSceneRequest) -> dict[str, Any]:
-        """Привязывает сведения о сцене и их источник к последнему событию в этой паре."""
+        """Записывает сведения о текущей сцене или отдельно о прошлом эпизоде по episode_id."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.observe_scene(
-            scope_id=scope_id, event_id=body.event_id, source=body.source,
-            facts=[fact.model_dump(exclude_unset=True) for fact in body.facts],
+            scope_id=scope_id, event_id=body.event_id, source=body.source, episode_id=body.episode_id,
+            facts=[fact.model_dump(exclude_unset=True) for fact in body.facts], cues=body.cues,
+        ))
+
+    @app.post("/v1/memory/recall/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def recall_memory(scope_id: str, body: RecallMemoryRequest) -> dict[str, Any]:
+        """Проверяет утверждения по указанному эпизоду. Без episode_id учитывает только текущую сцену."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.recall_memory(
+            scope_id=scope_id, cues=body.cues, limit=body.limit, episode_id=body.episode_id,
+            probe=[fact.model_dump() for fact in body.probe] if body.probe is not None else None,
+        ))
+
+    @app.post("/v1/memory/dream/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def record_dream(scope_id: str, body: RecordDreamRequest) -> dict[str, Any]:
+        """Связывает образы сна с последней принятой репликой агента без подтверждения событий."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.record_dream(
+            scope_id=scope_id, reply_id=body.reply_id, cues=body.cues,
+            facts=[fact.model_dump() for fact in body.facts],
         ))
 
     @app.post("/v1/goals/consider/{scope_id:path}", dependencies=[Depends(verify_api_key)])

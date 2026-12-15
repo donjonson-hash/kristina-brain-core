@@ -91,14 +91,21 @@ class ExpectationMemory:
         return {**_snapshot(state), "applied": state["applied"]}
 
     async def clear(self, scope_id: str) -> dict[str, Any]:
-        def erase(state: dict[str, Any], dialogue: Mapping[str, Any]) -> bool:
-            if any(_snapshot(state).values()) or state.get("goals") or state.get("scene"):
-                return True
-            # A first scene write may still be in flight for this observation.
-            inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
-            return bool(dialogue.get("last_user_event_id") and inbound > state.get("scene_cleared_at", 0))
+        affected = False
 
-        return await self._update(scope_id, erase, clear=True)
+        def erase(state: dict[str, Any], dialogue: Mapping[str, Any]) -> bool:
+            nonlocal affected
+            # Recompute on each CAS retry. As in 1.16 a reply alone is not a new
+            # observation. Fence off late annotations even when nothing was erased.
+            inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
+            cleared = state.get("scene_cleared_at", 0)
+            affected = any(
+                state.get(k) for k in ("pending", "beliefs", "history", "goals", "scene", "episodes", "past")
+            ) or bool(dialogue.get("last_user_event_id") and inbound > cleared)
+            return affected or bool(dialogue.get("last_reply_id") and dialogue["revision"] > cleared)
+
+        result = await self._update(scope_id, erase, clear=True)
+        return {**result, "applied": affected}
 
     async def open(
         self,
@@ -205,6 +212,7 @@ class ExpectationMemory:
                 {
                     **item,
                     "outcome_event_id": outcome_event_id,
+                    "outcome_revision": int(dialogue.get("last_user_revision", revision)),
                     "outcome": outcome,
                     "prediction_error": error,
                 }
