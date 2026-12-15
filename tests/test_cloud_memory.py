@@ -1,18 +1,28 @@
 """Tenant-local retrieval, dreamed associations and observed evidence over HTTP."""
 
+import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from kristina_brain import AsyncSQLiteStateStore
-from kristina_brain.control_plane import create_control_plane_app
+from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock, PersonaProfile
+from kristina_brain.control_plane import create_control_plane_app, sign_webhook_payload
 
 OP = {"X-API-Key": "master-key"}
 SCOPE = "npc:guest/world:one/player:7"
 RECALL = f"/v1/memory/recall/{SCOPE}"
 DREAM = f"/v1/memory/dream/{SCOPE}"
+INTENTION = f"/v1/memory/intention/{SCOPE}"
+RESOLVE = f"/v1/memory/resolve/{SCOPE}"
+HEARTBEAT = f"/v1/heartbeat/{SCOPE}"
+TARGET = {"subject": "draft", "relation": "status", "value": "written"}
+PLAN = {"intention_id": "essay", "reply_id": "plan", "topic": "voice", "target": TARGET}
+COMPLETED = {"intention_id": "essay", "event_id": "news", "outcome": "completed"}
 OBSERVED = {"subject": "visit-1", "relation": "place", "value": "cafe"}
 IMAGINED = {"subject": "visit-2", "relation": "place", "value": "lounge"}
 SLEEP = {"reply_id": "wake", "facts": [IMAGINED], "cues": ["cup"]}
@@ -22,7 +32,10 @@ REPLY = {"reply_id": "wake", "reply_text": "Private dream text.", "is_proactive"
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     monkeypatch.delenv("BRAIN_TENANT_REGISTRY_DB", raising=False)
-    app = create_control_plane_app(store=AsyncSQLiteStateStore(tmp_path / "memory.db"), api_key="master-key")
+    app = create_control_plane_app(
+        store=AsyncSQLiteStateStore(tmp_path / "memory.db"), api_key="master-key", webhook_url="",
+        clock=FixedClock(datetime(2026, 1, 1, 12, tzinfo=UTC)),
+    )
     with TestClient(app) as c:
         yield c
 
@@ -35,7 +48,7 @@ def _tenant(c: TestClient, name: str) -> dict[str, str]:
 
 def test_memory_access_requires_auth_and_does_not_let_tenants_supply_another_namespace(client: TestClient) -> None:
     tenant = _tenant(client, "alpha")
-    for path, body in [(RECALL, {}), (DREAM, SLEEP)]:
+    for path, body in [(RECALL, {}), (DREAM, SLEEP), (INTENTION, {**PLAN, "not_before_tick": 5}), (RESOLVE, COMPLETED)]:
         assert client.post(path, json=body).status_code == 401
         spoofed = path.replace(SCOPE, f"t$beta${SCOPE}")
         assert client.post(spoofed, headers=tenant, json=body).status_code == 403
@@ -109,3 +122,85 @@ def test_rejected_or_malformed_dream_cannot_supply_evidence(client: TestClient) 
     ):
         assert client.post(RECALL, headers=OP, json=invalid).status_code == 422
     assert client.post(RECALL, headers=OP, json={}).json()["working"] == []
+
+
+def test_pending_plans_are_scoped_and_only_later_observations_can_close_them(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    assert client.put("/v1/characters/__default__", headers=a, json={"memory_neurons": True}).status_code == 200
+    assert client.get("/v1/profile", headers=a).json()["memory_neurons"]
+    assert not client.get("/v1/profile", headers=b).json()["memory_neurons"]
+
+    for tenant, topic in [(a, "voice"), (b, "other")]:
+        baseline = client.get("/v1/tenant/usage", headers=tenant).json()["write_ticks_today"]
+        reply = {"reply_id": "plan", "reply_text": "Private plan."}
+        assert client.post(f"/v1/reply/{SCOPE}", headers=tenant, json=reply).json()["accepted"]
+        plan = {**PLAN, "topic": topic, "not_before_tick": 5}
+        assert client.post(INTENTION, headers=tenant, json=plan).json()["applied"]
+        assert client.post(RECALL, headers=tenant, json={"cues": [topic], "tick": 4}).json()["working"] == []
+        due = client.post(RECALL, headers=tenant, json={"tick": 5, "probe": [TARGET]})
+        assert due.json()["probe"]["status"] == "unknown"
+        assert [row["topic"] for row in due.json()["working"]] == [topic]
+        assert "Private" not in due.text and "t$" not in due.text
+        assert client.get("/v1/tenant/usage", headers=tenant).json()["write_ticks_today"] == baseline + 2
+
+    tick = client.post(HEARTBEAT, headers=a, json={"memory_tick": 5}).json()
+    assert tick["memory"]["working"][0]["topic"] == "voice"
+    event = {"scope_id": SCOPE, "event_id": "news", "user_input": "Update", "memory_cues": ["voice"], "memory_tick": 5}
+    update = client.post("/v1/ingest", headers=a, json=event).json()
+    assert update["memory"]["working"][0]["intention_id"] == "essay"
+    assert client.post(RESOLVE, headers=a, json=COMPLETED).status_code == 409
+    facts = {"event_id": "news", "source": "confirmed", "facts": [TARGET]}
+    assert client.post(f"/v1/scene/{SCOPE}", headers=a, json=facts).json()["applied"]
+    before = client.get("/v1/tenant/usage", headers=a).json()["write_ticks_today"]
+    assert client.post(RESOLVE, headers=a, json=COMPLETED).json()["applied"]
+    assert client.get("/v1/tenant/usage", headers=a).json()["write_ticks_today"] == before + 1
+    assert not any(r["zone"] == "prospective" for r in client.post(RECALL, headers=a, json={"tick": 6}).json()["working"])
+    assert client.post(RECALL, headers=b, json={"tick": 6}).json()["working"][0]["topic"] == "other"
+
+
+def test_absolute_trigger_requires_timezone_and_a_verified_scene(client: TestClient) -> None:
+    reply = {"reply_id": "plan", "reply_text": "Private plan."}
+    assert client.post(f"/v1/reply/{SCOPE}", headers=OP, json=reply).json()["accepted"]
+    for extra in (
+        {"not_before": "2026-01-01T12:00:00"}, {"not_before": 1_900_000_000}, {"not_before_tick": True},
+        {"not_before_tick": "1"}, {"not_before_tick": 2**53}, {"requires": []},
+        {"not_before_tick": 1, "scope_id": "other"}, {"not_before_tick": 1, "not_before": "2026-01-01T12:00Z"},
+    ):
+        assert client.post(INTENTION, headers=OP, json={**PLAN, **extra}).status_code == 422
+    assert client.post(RESOLVE, headers=OP, json={**COMPLETED, "source": "confirmed"}).status_code == 422
+    assert client.post(RECALL, headers=OP, json={"tick": True}).status_code == 422
+    assert client.post(HEARTBEAT, headers=OP, json={"memory_tick": "5"}).status_code == 422
+
+    plan = {**PLAN, "not_before": "2026-01-01T17:30:00+05:30", "requires": [OBSERVED]}
+    assert client.post(INTENTION, headers=OP, json=plan).json()["applied"]
+    assert client.post(RECALL, headers=OP, json={}).json()["working"] == []
+    event = {"scope_id": SCOPE, "event_id": "morning", "user_input": "Update"}
+    assert client.post("/v1/ingest", headers=OP, json=event).status_code == 200
+    scene = {"event_id": "morning", "source": "observed", "facts": [OBSERVED]}
+    assert client.post(f"/v1/scene/{SCOPE}", headers=OP, json=scene).json()["applied"]
+    ready = client.post(RECALL, headers=OP, json={}).json()["working"]
+    assert any(r.get("topic") == "voice" for r in ready)
+
+
+def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_webhooks(tmp_path: Path) -> None:
+    app = create_control_plane_app(
+        store=AsyncSQLiteStateStore(tmp_path / "game.db"), api_key="master-key",
+        profile=PersonaProfile(persona_id="guard", display_name="Guard", clock="game", game_day_minutes=30),
+        webhook_url="https://example.com/hook", webhook_secret="test-secret",
+    )
+    with TestClient(app) as client:
+        profile = client.put("/v1/profile", headers=OP, json={"memory_neurons": True}).json()
+        assert profile["memory_neurons"] and profile["clock"] == "game" and profile["game_day_minutes"] == 30
+        result = {"effective_decision": {"action": "message"}, "memory": {"working": [{"topic": "private"}]}}
+        with (
+            patch.object(BrainEngine, "heartbeat_tick", AsyncMock(return_value=result)),
+            patch("kristina_brain.control_plane.webhook_target_is_public", return_value=True),
+            patch("kristina_brain.control_plane.httpx.AsyncClient") as connection,
+        ):
+            post = AsyncMock(return_value=httpx.Response(200))
+            connection.return_value.__aenter__.return_value.post = post
+            response = client.post(HEARTBEAT, headers=OP, json={}).json()
+        assert response["webhook_dispatched"] and response["memory"]["working"][0]["topic"] == "private"
+        body = post.await_args.kwargs["content"]
+        assert "memory" not in json.loads(body) and b"private" not in body
+        assert post.await_args.kwargs["headers"]["X-Brain-Signature"] == sign_webhook_payload("test-secret", body)

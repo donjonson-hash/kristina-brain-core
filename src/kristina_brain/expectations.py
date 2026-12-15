@@ -100,7 +100,7 @@ class ExpectationMemory:
             inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
             cleared = state.get("scene_cleared_at", 0)
             affected = any(
-                state.get(k) for k in ("pending", "beliefs", "history", "goals", "scene", "episodes", "past")
+                state.get(k) for k in ("pending", "beliefs", "history", "goals", "scene", "episodes", "past", "prospects")
             ) or bool(dialogue.get("last_user_event_id") and inbound > cleared)
             return affected or bool(dialogue.get("last_reply_id") and dialogue["revision"] > cleared)
 

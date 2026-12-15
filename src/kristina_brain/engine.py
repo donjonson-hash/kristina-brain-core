@@ -35,6 +35,7 @@ from .dialogue import (
     is_repeated_question,
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
+from .episodes import tags
 from .expectations import ExpectationMemory
 from .goals import ExperienceGoals
 from .governor import (
@@ -60,12 +61,13 @@ from .learning import (
     reply_reward,
 )
 from .llm_provider import LLMProvider
-from .memory import UnifiedMemory
+from .memory import UnifiedMemory, validate_tick
 from .modes import AsyncOrganismModes
 from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
+from .prospective import ProspectiveMemory
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
@@ -140,9 +142,10 @@ class BrainEngine:
         self._expectation_memory = ExpectationMemory(store)
         self._goals = ExperienceGoals(self._expectation_memory)
         self._scene_memory = SceneMemory(self._expectation_memory)
-        self._memory = UnifiedMemory(self._expectation_memory)
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
+        self._memory = UnifiedMemory(self._expectation_memory, self.clock)
+        self._prospective = ProspectiveMemory(self._expectation_memory)
         self.llm = llm
 
         self.emotions = AsyncEmotionalCore(store, profile=profile, clock=self.clock)
@@ -471,6 +474,8 @@ class BrainEngine:
         affect_scope: str | None = None,
         character_id: str | None = None,
         game_hour: float | None = None,
+        memory_cues: list[str] | None = None,
+        memory_tick: int | None = None,
     ) -> dict[str, Any]:
         """Применяет реплику собеседника.
 
@@ -479,6 +484,8 @@ class BrainEngine:
         мир, диалог, синапсы, гомеостаз и обучение остаются в ``scope_id`` человека.
         Без него всё состояние живёт в ``scope_id``, как раньше.
         """
+        labels = tags(memory_cues)
+        validate_tick(memory_tick)
         utc_now = self.clock.now_utc()
         if game_hour is not None:
             game_hour = validate_game_hour(game_hour)
@@ -731,6 +738,11 @@ class BrainEngine:
                 "learning_outcome": learning_outcome,
                 "governance": governance,
             }
+            # Cues trigger recall of prior knowledge, never evidence about the new input.
+            if profile.memory_neurons and _event_applied:
+                result["memory"] = await self._memory.recall(
+                    scope_id, cues=labels, tick=memory_tick, automatic=True, chem=chem,
+                )
             # Only a completed ingest can become evidence. Publish it as the final write.
             result["dialogue_state"] = (
                 await self._record_observation(scope_id, event_id, user_input, utc_now)
@@ -759,8 +771,12 @@ class BrainEngine:
         affect_scope: str | None = None,
         character_id: str | None = None,
         game_hour: float | None = None,
+        memory_cues: list[str] | None = None,
+        memory_tick: int | None = None,
     ) -> dict[str, Any]:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
+        labels = tags(memory_cues)
+        validate_tick(memory_tick)
         utc_now = self.clock.now_utc()
         if game_hour is not None:
             game_hour = validate_game_hour(game_hour)
@@ -860,6 +876,20 @@ class BrainEngine:
             if hold_reason is not None:
                 ctx["homeostatic_hold_reason"] = hold_reason
             homeostatic_drive.update(signals, hold_reason=hold_reason)
+
+        # Attention can wake up on a quiet tick. It has no permission to send a
+        # message, consume a slot or confer eligibility on a world action.
+        memory: dict[str, Any] | None = None
+        if profile.memory_neurons:
+            modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
+            field = NeuromodulatorField.from_brain_state(
+                fast_state, modes, is_quiet_hours=bool(ctx["is_night"] or ctx["counterparty_is_night"]),
+            )
+            energy = (await self.homeostasis.load_state(scope_id)).energy
+            field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
+            memory = await self._memory.recall(
+                scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field,
+            )
 
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
@@ -1014,6 +1044,7 @@ class BrainEngine:
         )
         return {
             "scope_id": scope_id,
+            **({"memory": memory} if memory is not None else {}),
             "effective_decision": {
                 "action": effective.action,
                 "intention": effective.intention,
@@ -1304,9 +1335,29 @@ class BrainEngine:
     async def recall_memory(
         self, scope_id: str, *, cues: list[str] | None = None,
         probe: list[dict[str, str]] | None = None, limit: int = 7, episode_id: str | None = None,
+        tick: int | None = None,
     ) -> dict[str, Any]:
         """Retrieve a bounded working set and independently check facts about a single encounter."""
-        return await self._memory.recall(scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id)
+        return await self._memory.recall(
+            scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id, tick=tick,
+        )
+
+    async def remember_intention(
+        self, scope_id: str, *, intention_id: str, reply_id: str, topic: str, target: dict[str, str],
+        cues: list[str] | None = None, not_before: datetime | None = None, not_before_tick: int | None = None,
+        requires: list[dict[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Anchor a personal intention to an accepted reply. No job or message is queued."""
+        return await self._prospective.remember(
+            scope_id, intention_id=intention_id, reply_id=reply_id, topic=topic, target=target, cues=cues,
+            not_before=not_before, not_before_tick=not_before_tick, requires=requires,
+        )
+
+    async def resolve_intention_memory(
+        self, scope_id: str, *, intention_id: str, event_id: str, outcome: str,
+    ) -> dict[str, Any]:
+        """Withdraw an intention or close it against a new observation of the target."""
+        return await self._prospective.resolve(scope_id, intention_id=intention_id, event_id=event_id, outcome=outcome)
 
     async def record_dream(
         self, scope_id: str, *, reply_id: str, facts: list[dict[str, str | None]],
