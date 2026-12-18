@@ -98,3 +98,25 @@ async def test_inferred_edits_cannot_advance_a_witnessed_work(tmp_path):
         await save(brain, "a", "edit", EDIT)
         after = await brain.work_versions("a", observer_id="writer", work_id=work.work_id)
         assert after.first == after.latest == before.first
+
+
+async def test_withdrawing_a_rename_invalidates_dependent_edits_even_under_the_old_name(tmp_path):
+    path = tmp_path / "renames.db"
+    new_q = QUESTION.replace("Маяк", "Сигнал")
+    async with session(path) as brain:
+        first, _ = await save(brain, "a", "first", OPENING)
+        mid, revision = await save(brain, "a", "rename", "Переименовала «Маяк» в «Сигнал».")
+        last, _ = await save(brain, "a", "later", EDIT.replace("Маяк", "Сигнал"))
+        await save(brain, "b", "first", OPENING)
+        await save(brain, "b", "later", EDIT.replace("Маяк", "Сигнал"))
+    async with session(path) as brain:
+        view = await authoring.recall_opening(brain, "a", observer_id="writer", question=new_q)
+        assert (view.first, view.via, view.edit) == (first, mid, last)
+        assert (await recall(brain, "b")).first is None
+        await brain.interpret_memory("a", interpretation=MemoryInterpretation(
+            source_id="rename", source_revision=revision, interpretation_id="withdraw",
+            zone="creative", meaning_id=None, expected_version=1,
+        ))
+        assert not await view.is_current(brain, "a")
+        assert (await recall(brain, "a")).first is None
+        assert (await authoring.recall_opening(brain, "a", observer_id="writer", question=new_q)).first is None

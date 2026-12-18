@@ -131,3 +131,99 @@ async def test_reading_again_does_not_create_an_edit_but_a_subsequent_rewrite_do
     assert before.kinds == ("create", "rethink") and before.first_index is None
     after = await PLAY([OPEN, reading, "Я заново написала рассказ «Дорога». Там теперь один паром."], Q)
     assert after.edit_index == 2 and after.first_index == 0
+
+
+async def test_renamed_story_keeps_both_names_and_the_exact_opening_across_sleep():
+    renamed = "Я переименовала «Дорогу» в «Дальний берег» и заменила яхты паромом."
+    latest = "Я переписала «Дальний берег». Теперь паром везёт велосипед."
+    for title in ("Дорога", "Дальнего берега"):
+        view = await PLAY([OPEN, renamed, latest], Q.replace("Дорога", title))
+        assert view.bases == (None, 0, 0)
+        assert view.quotation == OPEN and view.edit_index == 2
+
+
+async def test_new_name_requires_an_actual_rename_and_distinct_details():
+    original = "Я написала рассказ «Подарок». На чердаке Марина прячет в сундуке две открытки."
+    new = "Я сменила название на «Тайник». В сундуке на чердаке Марина теперь прячет бусы."
+    question = "Что прятала Марина в первом варианте «Тайника»?"
+    match = await PLAY([original, new], question)
+    assert match.quotation == original and match.bases == (None, 0)
+    for line in (
+        "Мне приснилось, что я переименовала «Подарок» в «Тайник».",
+        "Я не переименовала «Подарок» в «Тайник».",
+        "Я переписала «Тайник». В сундуке на чердаке Марина теперь прячет бусы.",
+        "Я сменила название на «Тайник». Марина, Марина, Марина.",
+        "Вчера перечитала «Подарок» и «Тайник».",
+    ):
+        assert (await PLAY([original, line], question)).quotation is None
+
+
+async def test_similar_untitled_stories_require_separating_details_not_recency():
+    original = "Я написала рассказ про ураган. На острове рыбак меняет парус у старого катера."
+    sibling = "Я написала рассказ про наводнение. На острове рыбак кормит собаку у лодки."
+    ambiguous = "Я переписала рассказ. Теперь рыбак на острове рисует открытку."
+    unique = "Я переделала сцену. Рыбак на острове чинит парус катера, а рядом лежит весло."
+    question = "Что было в первой версии рассказа про ураган?"
+    for left, right in ((original, sibling), (sibling, original)):
+        texts = [left, right]
+        hit = await PLAY([*texts, ambiguous, unique], question)
+        assert hit.bases[2] is None and hit.bases[3] == texts.index(original)
+        assert hit.quotation == original
+        assert (await PLAY([*texts, ambiguous, unique], question.replace("ураган", "наводнение"))).quotation is None
+
+
+async def test_alias_cannot_claim_another_work_or_override_a_later_title_collision():
+    original_b = "Сочинила рассказ «Волна». Там летят чайки."
+    rename = "Я переименовала «Дорогу» в «Волну»."
+    question = "Что было в первом варианте «Волны»?"
+    conflict = await PLAY([OPEN, original_b, rename], question)
+    assert conflict.quotation is None and conflict.bases[-1] is None
+    later = await PLAY([OPEN, rename, original_b], question)
+    assert later.status == "ambiguous" and later.quotation is None
+
+
+async def test_object_name_and_conflicting_work_name_do_not_redirect_later_edits():
+    boat = "В рассказе «Дорога» я переименовала лодку в «Прилив»."
+    other = "Написала рассказ «Прилив». В порту один буксир."
+    rename = "Я переименовала рассказ «Дорога» в «Прилив»."
+    question = "Что было в первом варианте «Прилив»?"
+    assert (await PLAY([OPEN, boat], question)).quotation is None
+    after = await PLAY([OPEN, other, rename, "Я переписала «Прилив». Теперь яхта одна."], question)
+    assert after.quotation is None and after.bases[-1] is None
+    account = "В первом варианте рассказа «Прилив» было пять катеров."
+    view = await PLAY([OPEN, rename, account], question)
+    assert view.kinds[-1] == "recall" and view.quotation == OPEN
+
+
+async def test_incidental_place_is_not_the_explicit_subject():
+    view = await PLAY([
+        "Сочинила рассказ про болото. У озера курьер нашёл телеграмму.",
+        "В рассказе про озеро я заменила телеграмму курьера на чемодан.",
+    ], "Что было в первой версии рассказа про болото?")
+    assert view.bases[-1] is None and view.quotation is None
+
+
+async def test_replacement_uses_the_previous_object_not_the_one_from_the_other_story():
+    first = "Я сочинила притчу про старого пекаря. Он испёк макет вокзала."
+    second = "Я написала другую притчу. Молодая пекарша по памяти слепила фигурку вороны."
+    edit = "У пекарши в притче я заменила фигурку вороны на макет вокзала."
+    other = "В притче про старого пекаря я переделала финал. Теперь он печёт ворону."
+    question = "Что слепила молодая пекарша в первом варианте притчи?"
+    hit = await PLAY([first, second, edit, other], question)
+    assert hit.kinds == ("create", "create", "edit", "edit")
+    assert hit.quotation == second and hit.edit_index == 2 and hit.bases[2:] == (1, 0)
+    for query in ("Чем я закончила первый вариант притчи?", "Вернёмся к моему первому варианту притчи?"):
+        assert (await PLAY([first, second, edit, other], query)).status == "pass"
+
+
+async def test_a_new_untitled_piece_blocks_a_single_false_match_on_shared_details():
+    texts = [
+        "Написала рассказ про фотографа. На карнавале фотограф прячет снимок сестры под шляпой.",
+        "Допечатала ещё один рассказ. В метель фотограф прячет снимок дяди под пальто.",
+        "Изменила рассказ про фотографа на карнавале. Теперь он прячет снимок брата под шляпой.",
+        "Переписала рассказ о метели. Теперь он прячет снимок матери.",
+    ]
+    question = "Чей снимок прятал фотограф, когда шёл снег, в первой версии рассказа?"
+    result = await PLAY(texts, question)
+    assert result.kinds[:2] == ("create", "create")
+    assert result.first_index != 0 and result.edit_index != 2

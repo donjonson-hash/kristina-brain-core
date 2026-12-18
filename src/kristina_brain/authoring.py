@@ -46,12 +46,76 @@ def _active(entry: Row, observer: str, kind: str, basis: str | None = None) -> b
     )
 
 
-async def _roots(store: StateStore, scope: str, keys: Row) -> list[Row]:
-    # The second match is a veto. Never select by the most recent mention.
+def _before(earlier: Row, later: Row) -> bool:
+    return bool(
+        earlier["revision"] < later["revision"]
+        and datetime.fromisoformat(earlier["occurred_at"]) <= datetime.fromisoformat(later["occurred_at"])
+    )
+
+
+def _values(entry: Row, prefix: str) -> set[str]:
+    return {cue.removeprefix(prefix) for cue in entry["cues"] if cue.startswith(prefix)}
+
+
+async def _named(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
+    # Titles and renames share a namespace. A second match always vetoes the choice.
     cues = _markers(keys, "draft", query=True)
-    matches = await store.find_memory_entries(scope, cues, limit=2) if cues else []
+    cues.append(f"@draft.conflict.{keys['form']}")
+    matches = await store.find_memory_entries(scope, cues, limit=2)
     if not matches and keys["form"]:
         matches = await store.find_memory_entries(scope, [f"@draft.form.{keys['form']}"], limit=2)
+    if len(matches) != 1 or "@authorship.rename" not in matches[0]["cues"]:
+        return matches
+    rename = matches[0]
+    basis = next((n["basis_source_id"] for n in rename["interpretations"] if n["zone"] == "creative"), None)
+    if not basis or not _active(rename, observer, "edit", basis):
+        return []
+    roots = await store.find_memory_entries(scope, (), source_ids=[basis], limit=1)
+    if not roots or not _active(roots[0], observer, "create") or not _before(roots[0]["source"], rename["source"]):
+        return []
+    return [{**roots[0], "via": rename["source"]}]
+
+
+async def _by_details(store: StateStore, scope: str, keys: Row) -> list[Row]:
+    """Only vote with distinct details of originals. Never learn a topic from a retelling."""
+    cues = {f"@draft.detail.{v}" for v in keys.get("details", ())}
+    if len(cues) < 2:
+        return []
+    candidates = await store.find_memory_entries(scope, sorted(cues), limit=9)
+    if len(candidates) > 8:
+        return candidates  # incomplete shortlist, force abstention
+    scored = [(len(cues.intersection(row["cues"])), row) for row in candidates]
+    scored.sort(key=lambda item: item[0], reverse=True)
+    if not scored or scored[0][0] < 2:
+        return []
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < 2:
+        return candidates
+    best = scored[0][1]
+    declared = _values(best, "@draft.about.")
+    if declared and keys["about"] and keys["about"] not in declared and not keys.get("part"):
+        return []
+    if keys["about"] and f"@draft.topic.{keys['about']}" not in best["cues"]:
+        return []
+    return [best]
+
+
+async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
+    if keys["titles"]:
+        return await _named(store, scope, keys, observer)
+    # A previously unseen name needs both an explicit change of name and independent details.
+    if keys.get("alias"):
+        return await _by_details(store, scope, keys)
+    cues = _markers(keys, "draft", query=True)
+    matches = await store.find_memory_entries(scope, cues, limit=2) if cues else []
+    if len(matches) > 1:
+        return await _by_details(store, scope, keys) or matches
+    if len(matches) == 1 and keys.get("kind") == "edit":
+        declared = _values(matches[0], "@draft.about.")
+        subjects = {keys["about"]} if keys["about"] else set(keys["subjects"])
+        if declared and declared.isdisjoint(subjects):
+            return await _by_details(store, scope, keys)
+    if not matches and not keys["about"]:
+        return await _by_details(store, scope, keys)
     return matches
 
 
@@ -64,36 +128,49 @@ async def append_reading(
     if kind == "create" and hints["retrospective"]:
         # A later account of the first version cannot replace a prior mention of that work.
         prior = _markers(hints, "mentioned", query=True)
+        if hints["form"]:
+            prior.append(f"@mentioned.form.{hints['form']}")
         if prior and await store.find_memory_entries(scope, prior, limit=1):
             kind = "recall"
     if kind == "create":
         cues.append("@authorship.opening")
         cues.extend(_markers(hints, "draft", query=False))
+        cues.extend(f"@draft.detail.{v}" for v in hints.get("details", ()))
         if hints["about"]:
             cues.append(f"@draft.about.{hints['about']}")
     else:
-        roots = await _roots(store, scope, hints)
+        observer = source["observer_id"]
+        roots = await _roots(store, scope, hints, observer)
+        alias = hints.get("alias")
+        if alias and len(roots) == 1:
+            # Do not chain renames or turn a second project's title into an alias.
+            occupied = [f"@draft.{field}.{alias[field]}" for field in ("title", "form")]
+            occupied.append(f"@draft.conflict.{alias['form']}")
+            if await store.find_memory_entries(scope, occupied, limit=1):
+                # Keep a veto so the next turn cannot silently edit the other work.
+                cues.append(f"@draft.conflict.{alias['form']}")
+                roots = []
+            elif "via" in roots[0]:
+                roots = []
         if not roots and hints["implicit_edit"] and not hints["titles"] and not hints["about"]:
             # A short, elliptical editing remark can refer to the sole recent project.
             # This fallback is never used to answer a question or to resolve ambiguity.
             only = await store.find_memory_entries(scope, ["@authorship.opening"], limit=2)
-            if len(only) == 1 and source["revision"] - only[0]["source"]["revision"] <= 4:
+            if (len(only) == 1 and not _values(only[0], "@draft.about.")
+                    and source["revision"] - only[0]["source"]["revision"] <= 4):
                 roots = only
-        if kind == "edit" and len(roots) == 1 and not hints["titles"]:
-            # Incidental details can recur in unrelated works. Respect a declared topic
-            # even when the single recent draft would otherwise permit an elliptical edit.
-            declared = {c.removeprefix("@draft.about.") for c in roots[0]["cues"] if c.startswith("@draft.about.")}
-            subjects = {hints["about"]} if hints["about"] else set(hints["subjects"])
-            if declared and declared.isdisjoint(subjects):
-                roots = []
-        if len(roots) == 1 and _active(roots[0], source["observer_id"], "create"):
+        if len(roots) == 1 and _active(roots[0], observer, "create"):
             root = roots[0]["source"]
-            if root["revision"] < source["revision"] and (
-                datetime.fromisoformat(root["occurred_at"]) <= datetime.fromisoformat(source["occurred_at"])
-            ):
+            via = roots[0].get("via")
+            if _before(via or root, source):
                 basis = root["source_id"]
                 if kind == "edit":
                     cues.append("@edited." + basis)
+                    if alias:
+                        cues.extend(("@authorship.rename", f"@draft.title.{alias['title']}", f"@draft.form.{alias['form']}"))
+                        cues.extend((f"@mentioned.title.{alias['title']}", f"@mentioned.form.{alias['form']}"))
+                    if via:
+                        cues.append("@via." + via["source_id"])
     if hints["needs_topic"] and basis is None:
         return
     if kind in {"create", "edit"}:
@@ -114,6 +191,7 @@ class Opening:
     revision: int
     first: MemorySource | None = None
     edit: MemorySource | None = None
+    via: MemorySource | None = None
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
         if self.status != "candidate" or self.scope_id != scope_id or not (await brain.profile_for(scope_id)).memory_routing:
@@ -143,7 +221,7 @@ async def recall_opening(brain: BrainEngine, scope_id: str, *, observer_id: str,
         return unavailable
     if len(keys["titles"]) > 1:
         return Opening("ambiguous", scope_id, rev)
-    roots = await _roots(brain.store, scope_id, keys)
+    roots = await _roots(brain.store, scope_id, keys, observer_id)
     if len(roots) > 1:
         return Opening("ambiguous", scope_id, rev)
     if not roots or not _active(roots[0], observer_id, "create"):
@@ -153,8 +231,27 @@ async def recall_opening(brain: BrainEngine, scope_id: str, *, observer_id: str,
     if not hits or not _active(hits[0], observer_id, "edit", root["source_id"]):
         return unavailable
     later = hits[0]["source"]
-    first, edit = (MemorySource.model_validate({k: r.get(k) for k in MemorySource.model_fields}) for r in (root, later))
-    if root["revision"] >= later["revision"] or first.occurred_at > edit.occurred_at:
+    if not _before(root, later):
         return unavailable
-    result = Opening("candidate", scope_id, rev, first, edit)
+    via = roots[0].get("via")
+    # A later edit may depend on a rename even when the question uses the old title.
+    dependencies = _values(hits[0], "@via.")
+    if dependencies:
+        if len(dependencies) != 1:
+            return unavailable
+        rows = await brain.store.find_memory_entries(scope_id, (), source_ids=sorted(dependencies), limit=1)
+        if (not rows or "@authorship.rename" not in rows[0]["cues"]
+                or not _active(rows[0], observer_id, "edit", root["source_id"])):
+            return unavailable
+        dependency = rows[0]["source"]
+        if not _before(root, dependency) or not _before(dependency, later):
+            return unavailable
+        if via and via != dependency:
+            return unavailable
+        via = dependency
+
+    def ref(record: Row) -> MemorySource:
+        return MemorySource.model_validate({k: record.get(k) for k in MemorySource.model_fields})
+
+    result = Opening("candidate", scope_id, rev, ref(root), ref(later), ref(via) if via and via != later else None)
     return result if await result.is_current(brain, scope_id) else Opening("stale", scope_id, rev)

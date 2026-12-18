@@ -48,7 +48,7 @@ _EDIT = re.compile(
     r"(?:редакци\w*|верс\w*|вариант\w*|финал\w*))\b"
 )
 _CREATE = re.compile(
-    r"\b(?:написала|сочинила|набросала|придумала|наметила|начала|закончила|сделала|дописала|"
+    r"\b(?:(?:до|на)печатала (?:еще од(?:ин|н[оу])|нов\w*|друг\w*)|написала|сочинила|набросала|придумала|наметила|начала|закончила|сделала|дописала|"
     r"нарисовала|накидала|записала|набрала|создала|задумала|села писать|пишу|рисую|работаю над|"
     r"делаю|взялась за|затеяла|села за|сочиняю|появилась идея|родил\w*|готов\w*|завела)\b"
 )
@@ -73,9 +73,13 @@ _COMMON = re.compile(
 )
 
 
-def _split(text: str) -> tuple[str, list[str]]:
+def _clean(text: str) -> str:
     clean = " ".join(text.casefold().replace("ё", "е").split())
-    clean = re.sub(r"„([^„“]{1,100})“", r"«\1»", clean)
+    return re.sub(r"„([^„“]{1,100})“", r"«\1»", clean)
+
+
+def _split(text: str) -> tuple[str, list[str]]:
+    clean = _clean(text)
     titles = [m[1] or m[2] or m[3] for m in _TITLE.finditer(clean)]
     return _TITLE.sub(" ", clean), titles
 
@@ -88,18 +92,42 @@ _ENDING = re.compile(
 )
 
 
+# A second, stricter channel than four-letter subject prefixes. Drop common
+# connective words and verb forms. Repeated variants of one detail count once.
+_LIGHT = re.compile(
+    r"^(?:(?:после|вместо|почти|пока|потом|если|чтобы|всего|года|году|годы|куда|даже|котор\w*|"
+    r"сво\w*|наш\w*|больше|всегда|опять|назад|снова|уже|сразу|только|наконец|там|еще|"
+    r"сдела\w*|теперь|тоже|тогда|вчера|немного|сегодня|сейчас|младш\w*|старш\w*|нов\w*|"
+    r"сам\w*|весь|кажд\w*|так\w*|двух|трех|четыр\w*|несколько|правк\w*|конец|конц\w*|"
+    r"строк\w*|строч\w*|назв\w*|загол\w*|поряд\w*|назвал\w*)|\w+(?:ется|ются|лась|лись|ает|ают|ит|ят|ить|ать))$"
+)
+
+
+def _detail(word: str) -> str:
+    # Preserve a longer stem so near-identical prefixes need not denote one detail.
+    stem = _ENDING.sub("", word)
+    return re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", stem)[:7]
+
+
 def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     def key(word: str) -> str:
         return hashlib.sha256((scope + "\0" + word).encode()).hexdigest()[:32]
 
-    words = [
-        re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", w)[:4]
+    tokens = [
+        w
         for w in re.findall(r"[а-яa-z]{4,}", body)
         if not any(p.match(w) for p in (_COMMON, _WORK, _CREATE, _EDIT))
     ]
+    words = [re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", w)[:4] for w in tokens]
+    details = dict.fromkeys(_detail(w) for w in tokens if not _LIGHT.match(w))
     # An explicit subject is stronger than shared incidental words like "pages".
     about = re.search(r"\b(?:про|о|об) ([а-яa-z]{4,})\b", body)
+    part = bool(about and re.search(r"\b(?:ремарк|строк|строф|абзац|фрагмент|сцен)\w* $", body[:about.start()]))
+    if not about:
+        about = re.search(r"\b(?:сцену|эпизод|главу) (?:в|на) ([а-яa-z]{4,})\b", body)
     return {
+        "part": part,
+        "details": [key(x) for x in details][:16],
         "about": key(about[1][:4]) if about and not _COMMON.match(about[1]) else None,
         "titles": sorted({key(x) for x in titles})[:2],
         "form": key(_ENDING.sub("", titles[0])) if titles else None,
@@ -108,6 +136,15 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
 
 
 def _classify(body: str, titled: bool) -> Kind:
+    # The author can introduce a new piece in one sentence and describe
+    # a character acting from memory in the next. Keep the actor distinct.
+    lead, _, scene = body.partition(".")
+    if ("по памяти" in scene and re.search(r"\b(?:написала|сочинила|набросала)\b", lead)
+            and re.search(r"\b(?:другую|другой|другое|новую|новый|новое|еще одну|еще один)\b", lead)
+            and (titled or _WORK.search(lead)) and not _REJECT.search(body)
+            and not _IMAGINE.search(body) and not _RECALL.search(lead)
+            and not re.search(r"\b(?:я|мне|мы|не)\b", scene.split("по памяти")[0])):
+        return "create"
     if re.search(r"\b(?:по памяти|насколько (?:я )?помню)\b", body) and not re.search(r"\b(?:сон|сне|снил\w*)\b", body):
         return "recall"
     if _IMAGINE.search(body):
@@ -144,19 +181,73 @@ def _classify(body: str, titled: bool) -> Kind:
     return "other"
 
 
+_RENAME = re.compile(
+    r"\b(?:переименовала|(?:изменила|поменяла|сменила) (?:у .{1,45} )?(?:название|заголовок)|"
+    r"(?:дала|получил\w*) (?:\w+ ){0,3}новое (?:название|имя)|(?:теперь|отныне) (?:\w+ ){0,3}"
+    r"(?:носит название|называется|зовется|назвала|называю)|новое название)\b"
+)
+
+
+def _rename(scope: str, text: str, body: str, titles: list[str]) -> dict[str, Any] | None:
+    # Remove the quoted words before matching direction. Never rely on sorted title hashes.
+    if len(titles) not in (1, 2) or len(set(titles)) != len(titles):
+        return None
+    if (_IMAGINE.search(body) or _REJECT.search(body) or _RECOLLECTION.search(body)
+            or re.search(r"\b(?:не|если|может|вроде|кажется|наверное|возможно|надо|стоит|думала|хотела|редактор)\b|[?§]", body)):
+        return None
+    marked = _TITLE.sub("§", _clean(text))
+    before, *parts = marked.split("§")
+    # A boat or a character can get a new name inside a book as well.
+    work = r"(?:рассказ[ау]?|роман[ау]?|истори\w*|повест\w*|пьес\w*|текст[ау]?|сказк\w*|очерк[ау]?|стих\w*|книг\w*|новелл\w*|его|ее)"
+    if "переименовала" in before and not re.search(
+        rf"\bпереименовала (?:{work} )?(?:из |в )?$", before,
+    ):
+        return None
+    if len(titles) == 2:
+        between = parts[0].strip(" ,—–-:")
+        forward = _RENAME.search(before) and between in {"в", "на", "теперь", ""}
+        follows = re.fullmatch(
+            r"(?:(?:я |у меня )?(?:теперь |отныне )?(?:переименовала в|называется|зовется|называю|назвала|"
+            r"носит название|получил\w* новое название|дала новое название))", between,
+        )
+        retitled = re.search(rf"\bдала {work} $", before) and between in {"другое название", "новое название"}
+        if not forward and not follows and not retitled:
+            return None
+    elif "переименовала" in before and not before.endswith(" в "):
+        return None
+    elif not _RENAME.search(before) or re.search(r"\b(?:именем|имя|героя|героини|персонажа)\b", before):
+        return None
+    old = _keys(scope, body, titles[:-1])
+    new = _keys(scope, "", titles[-1:])
+    return {
+        **old, "alias": {"title": new["titles"][0], "form": new["form"]},
+        "kind": "edit", "needs_topic": False, "retrospective": False, "implicit_edit": False,
+    }
+
+
 def infer(scope: str, text: str) -> dict[str, Any] | None:
     """Only hashes and closed-vocabulary tags survive the dialogue turn."""
     if not text.strip() or len(text) > 4096:
         return None
     body, titles = _split(text)
     kind = _classify(body, bool(titles))
+    renaming = _RENAME.search(body) or re.search(r"\bдала .{0,50}другое название\b", body)
+    if titles and renaming and kind not in ("imagine", "recall", "rethink"):
+        return _rename(scope, text, body, titles)
     if kind == "other" or len(set(titles)) > 1:
         return None
+    # A replacement points away from its old contents. The new object can
+    # already belong to another draft, so it must not vote for the predecessor.
+    # Only use this directional shortcut for an unambiguous delimiter.
+    previous = re.match(r"(.{0,160}?\b(?:заменила|поменяла)\b[^.?!]{1,100}?)\s+на\s+", body)
+    association = body
+    if kind == "edit" and previous and not titles and len(re.findall(r"\bна\b", body.split(".")[0])) == 1:
+        association = previous[1] + ". " + body[previous.end():].partition(".")[2]
     return {
         "needs_topic": kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body)),
         "kind": kind, "retrospective": bool(_EARLY.search(body)),
         "implicit_edit": kind == "edit" and bool(_EDIT_ACTION.search(body)) and not _WORK.search(body),
-        **_keys(scope, body, titles),
+        **_keys(scope, association, titles),
     }
 
 
@@ -167,7 +258,7 @@ def opening_query(scope: str, question: str) -> dict[str, Any] | None:
     body, titles = _split(question)
     if (
         not _EARLY.search(body) or _IMAGINE.search(body)
-        or re.search(r"\b(?:мой|моей|моего|моем|мои|моим|моих|мое|моя|мою|я (?:\w+ ){0,2}(?:написал|придумал|начал|сочинил)\w*|придумай|сочини|поздн\w*|текущ\w*|"
+        or re.search(r"\b(?:мой|моей|моего|моем|моему|мои|моим|моих|мое|моя|мою|у меня|я (?:\w+ ){0,2}(?:написал|придумал|начал|сочинил|закончил|вложил|сделал|записал|дал)\w*|придумай|сочини|поздн\w*|текущ\w*|"
                      r"последн\w* (?:вариант|верси|редакци|черновик|текст|правк)\w*|в итоге|после прав\w*|перв\w* (?:слов|сообщени|встреч)\w*)\b", body)
     ):
         return None

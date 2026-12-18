@@ -21,7 +21,8 @@ if turn["accepted"]:
 view = await recall_opening(brain, scope, observer_id=writer, question=question)
 if view.status == "candidate" and view.first and view.edit:
     first, change = resolve_exact(view.first), resolve_exact(view.edit)
-    if first and change and await view.is_current(brain, scope):
+    rename_valid = view.via is None or bool(resolve_exact(view.via))
+    if first and change and rename_valid and await view.is_current(brain, scope):
         inspect_locally(first, change)
 ```
 
@@ -32,12 +33,12 @@ Here `resolve_exact` and `inspect_locally` stand for application callbacks. Vali
 - The language rules operate when the turn is staged, before any future question. Only flags and scope-specific fingerprints of titles and word stems enter the new hints. Fingerprints permit matching within a relationship. They are not a confidentiality boundary.
 - During source registration, the existing transaction appends a versioned creative interpretation and its private index cues. Only the exact routed reply can consume its hints. Explicit work links and typed dreams, fiction and observations keep their existing route. A retry cannot add an interpretation to an old source.
 - The five readings are `create`, `edit`, `recall`, `rethink` and `imagine`. The replay calls the absence of an inferred reading `other`. The host can inspect `meaning_id` in the creative zone, prefixed by `authorship.v1.`. Only an inferred edit with a single valid earlier basis can supply the second endpoint. An interpretation never advances the authoritative work chain.
-- Exact normalized titles take precedence. A fallback compares an ordered whole-title fingerprint after removing common Russian case endings. It must be unique. Without a title, shared subject cues may connect remarks. Two matching origins veto the choice. An untitled edit must also respect any declared topic on the opening. An elliptical editing remark can use the only project within four dialogue revisions when there is no competing project, title or stated subject. A reader's question cannot use this shortcut. An ambiguous title, a missing link, withdrawal or reset may prevent retrieval.
-- The reader returns `pass`, `unavailable`, `ambiguous`, `stale` or `candidate`. It checks both active interpretations, the source relationship, author, delivery, dialogue order, time and the shared memory revision. Withdraw a reading through the existing creative-zone interpretation API. A reset removes its index. The host remains responsible for retention of its own originals.
+- Exact normalized titles take precedence. A fallback compares an ordered whole-title fingerprint after removing common Russian case endings. It must be unique. Without a title, shared subject cues may connect remarks. When these cues are ambiguous or an edit leaves out the original theme, the [association experiment](associations.md) can compare several details of the original drafts. An elliptical editing remark can use the only project within four dialogue revisions when there is no competing project, title or stated subject. A reader's question cannot use this shortcut. An ambiguous title, a missing link, withdrawal or reset may prevent retrieval.
+- The reader returns `pass`, `unavailable`, `ambiguous`, `stale` or `candidate`. It checks the active interpretations, including any intermediate rename in `via`, the source relationship, author, delivery, dialogue order, time and the shared memory revision. Withdraw a reading through the existing creative-zone interpretation API. A reset removes its index. The host remains responsible for retention of its own originals.
 
 ## Limits
 
-The rules target short Russian prose by this narrator. They can miss inflected titles, implicit references and unusual wording. Shared stems can connect unrelated topics. The recognizer takes one reading per turn and abstains on multiple distinct quoted titles. It does not resolve arbitrary dialogue, train a model or guarantee factual accuracy. No bot, heartbeat, provider or delivery integration is enabled.
+The rules target short Russian prose by this narrator. They can miss inflected titles, implicit references and unusual wording. Shared stems can connect unrelated topics. The recognizer takes one reading per turn and abstains on multiple distinct quoted titles except for a supported directional rename. It does not resolve arbitrary dialogue, train a model or guarantee factual accuracy. No bot, heartbeat, provider or delivery integration is enabled.
 
 ## Replay protocol
 

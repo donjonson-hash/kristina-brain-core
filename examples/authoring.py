@@ -85,6 +85,8 @@ async def replay(lines: list[str], question: str) -> Replay:
                 return Replay(*events, result.status)
             # Receipt, observer, role, event and timestamp all participate in the journal key.
             first, edit = journal.get(result.first), journal.get(result.edit)
+            if result.via and not journal.get(result.via):
+                return Replay(*events, "stale")
             if not first or not edit or not await result.is_current(brain, SCOPE):
                 return Replay(*events, "stale")
             if len(first) > 240:
