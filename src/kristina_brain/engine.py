@@ -68,6 +68,7 @@ from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
+from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
@@ -145,6 +146,7 @@ class BrainEngine:
         self.profile = profile
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self._memory = UnifiedMemory(self._expectation_memory, self.clock)
+        self._journal = MemoryJournal(store, self.clock)
         self._prospective = ProspectiveMemory(self._expectation_memory)
         self.llm = llm
 
@@ -1349,6 +1351,20 @@ class BrainEngine:
             scope_id, event_id=event_id, source=source, facts=facts, cues=cues, episode_id=episode_id,
             agent_timezone=agent_timezone,
         )
+
+    async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
+        """Register an immutable reference to the latest observation or delivered reply."""
+        return await self._journal.record(scope_id, source)
+
+    async def interpret_memory(
+        self, scope_id: str, *, interpretation: MemoryInterpretation,
+    ) -> dict[str, Any]:
+        """Append a version in a single memory zone. Never establishes scene evidence."""
+        return await self._journal.interpret(scope_id, interpretation)
+
+    async def memory_source(self, scope_id: str, *, source_id: str) -> dict[str, Any]:
+        """Read the original source, its interpretations and retained linked plans."""
+        return await self._journal.lookup(scope_id, source_id)
 
     async def recall_memory(
         self, scope_id: str, *, cues: list[str] | None = None,

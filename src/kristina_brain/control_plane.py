@@ -42,6 +42,7 @@ from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
 from .profile import DEFAULT_PROFILE, PersonaProfile
+from .provenance import MemoryInterpretation, MemorySource, ObservationKind
 from .state_store import StateStore
 
 DASHBOARD_HTML = """<!DOCTYPE html>
@@ -385,7 +386,7 @@ class ObserveSceneRequest(MemoryRequest):
     event_id: str
     episode_id: str | None = None
     agent_timezone: str | None = Field(default=None, max_length=96)
-    source: Literal["observed", "confirmed", "reported", "hypothesis", "dream"]
+    source: ObservationKind
     facts: list[SceneFact] = Field(min_length=1, max_length=16)
 
 
@@ -404,6 +405,12 @@ class RecallMemoryRequest(MemoryRequest):
     tick: MemoryTick | None = None
     probe: list[MemoryTriple] | None = Field(default=None, min_length=1, max_length=8)
     limit: int = Field(default=7, ge=1, le=16)
+
+
+class LookupMemorySourceRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    source_id: str
 
 
 class RecordDreamRequest(MemoryRequest):
@@ -863,7 +870,7 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания, результаты, цели, сцены, эпизоды, сны и замыслы одной пары."""
+        """Забывает ожидания, результаты, цели, сцены, эпизоды, сны, замыслы, источники и интерпретации одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
 
@@ -882,6 +889,24 @@ def create_control_plane_app(
             agent_timezone=body.agent_timezone,
             facts=[fact.model_dump(exclude_unset=True) for fact in body.facts], cues=body.cues,
         ))
+
+    @app.post("/v1/memory/source/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def record_memory_source(scope_id: str, body: MemorySource) -> dict[str, Any]:
+        """Связывает источник воспоминания с событием диалога в этой паре."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.record_memory_source(scope_id, source=body))
+
+    @app.post("/v1/memory/interpret/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def interpret_memory(scope_id: str, body: MemoryInterpretation) -> dict[str, Any]:
+        """Добавляет версию интерпретации, сохраняя исходное событие."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.interpret_memory(scope_id, interpretation=body))
+
+    @app.post("/v1/memory/lookup/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def lookup_memory_source(scope_id: str, body: LookupMemorySourceRequest) -> dict[str, Any]:
+        """Возвращает источник, связанные интерпретации и намерения без изменения состояния."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.memory_source(scope_id, source_id=body.source_id))
 
     @app.post("/v1/memory/recall/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def recall_memory(scope_id: str, body: RecallMemoryRequest) -> dict[str, Any]:

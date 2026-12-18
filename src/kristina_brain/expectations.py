@@ -71,11 +71,13 @@ class ExpectationMemory:
             # the previous input eligible to restore an erased scene.
             revision = int(dialogue.get("revision", 0))
             payload = {"scene_cleared_at": revision} if clear else state
+            options: dict[str, Any] = {"clear_sources": True} if clear and raw.get("source_heads") else {}
             if await self.store.commit_expectation_state(
                 scope_id,
                 payload,
                 expected_rev=int(raw.get("rev", 0)),
                 expected_dialogue_revision=revision,
+                **options,
             ):
                 return {**payload, "applied": True}
         raise ExpectationConflict("concurrent changes, read the current expectations and retry")
@@ -100,7 +102,9 @@ class ExpectationMemory:
             inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
             cleared = state.get("scene_cleared_at", 0)
             affected = any(
-                state.get(k) for k in ("pending", "beliefs", "history", "goals", "scene", "episodes", "past", "prospects")
+                state.get(k) for k in (
+                    "pending", "beliefs", "history", "goals", "scene", "episodes", "past", "prospects", "source_heads",
+                )
             ) or bool(dialogue.get("last_user_event_id") and inbound > cleared)
             return affected or bool(dialogue.get("last_reply_id") and dialogue["revision"] > cleared)
 

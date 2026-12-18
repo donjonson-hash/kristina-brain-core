@@ -15,6 +15,9 @@ from kristina_brain.control_plane import create_control_plane_app, sign_webhook_
 
 OP = {"X-API-Key": "master-key"}
 SCOPE = "npc:guest/world:one/player:7"
+SOURCE = f"/v1/memory/source/{SCOPE}"
+INTERPRET = f"/v1/memory/interpret/{SCOPE}"
+LOOKUP = f"/v1/memory/lookup/{SCOPE}"
 RECALL = f"/v1/memory/recall/{SCOPE}"
 DREAM = f"/v1/memory/dream/{SCOPE}"
 INTENTION = f"/v1/memory/intention/{SCOPE}"
@@ -27,6 +30,15 @@ OBSERVED = {"subject": "visit-1", "relation": "place", "value": "cafe"}
 IMAGINED = {"subject": "visit-2", "relation": "place", "value": "lounge"}
 SLEEP = {"reply_id": "wake", "facts": [IMAGINED], "cues": ["cup"]}
 REPLY = {"reply_id": "wake", "reply_text": "Private dream text.", "is_proactive": True}
+SOURCE_ID = {"source_id": "src1"}
+REPORT = {
+    **SOURCE_ID, "event_id": "e1", "channel": "observation", "observer_id": "guide",
+    "author_id": "guest", "kind": "reported", "occurred_at": "2026-01-01T00:00:00Z",
+}
+INTEREST = {
+    **SOURCE_ID, "source_revision": 1, "interpretation_id": "i1",
+    "zone": "emotional", "meaning_id": "interest", "expected_version": 0,
+}
 
 
 @pytest.fixture
@@ -48,10 +60,70 @@ def _tenant(c: TestClient, name: str) -> dict[str, str]:
 
 def test_memory_access_requires_auth_and_does_not_let_tenants_supply_another_namespace(client: TestClient) -> None:
     tenant = _tenant(client, "alpha")
-    for path, body in [(RECALL, {}), (DREAM, SLEEP), (INTENTION, {**PLAN, "not_before_tick": 5}), (RESOLVE, COMPLETED)]:
+    for path, body in [
+        (RECALL, {}), (DREAM, SLEEP), (INTENTION, {**PLAN, "not_before_tick": 5}), (RESOLVE, COMPLETED),
+        (SOURCE, REPORT), (INTERPRET, INTEREST), (LOOKUP, SOURCE_ID),
+    ]:
         assert client.post(path, json=body).status_code == 401
         spoofed = path.replace(SCOPE, f"t$beta${SCOPE}")
         assert client.post(spoofed, headers=tenant, json=body).status_code == 403
+
+
+def test_source_lookup_is_read_only_and_keeps_identical_ids_tenant_local(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    for tenant, author in ((a, "guest"), (b, "other")):
+        event = {"scope_id": SCOPE, "event_id": "e1", "user_input": "Private dialogue text."}
+        assert client.post("/v1/ingest", headers=tenant, json=event).status_code == 200
+        before = client.get("/v1/tenant/usage", headers=tenant).json()
+        saved = client.post(SOURCE, headers=tenant, json={**REPORT, "author_id": author})
+        assert saved.status_code == 200 and saved.json()["applied"], saved.text
+        source = saved.json()["source"]
+        assert source["author_id"] == author and source["kind"] == "reported"
+        note = client.post(INTERPRET, headers=tenant, json={**INTEREST, "source_revision": source["revision"]})
+        assert note.status_code == 200 and note.json()["applied"], note.text
+        assert note.json()["interpretation"]["version"] == 1
+        found = client.post(LOOKUP, headers=tenant, json=SOURCE_ID)
+        assert found.status_code == 200 and found.json()["source"] == source, found.text
+        assert found.json()["interpretations"] == [note.json()["interpretation"]]
+        assert found.json()["intentions"] == []
+        for response in (saved, note, found):
+            assert "Private" not in response.text and "t$" not in response.text
+        after = client.get("/v1/tenant/usage", headers=tenant).json()
+        assert after["write_ticks_today"] == before["write_ticks_today"] + 2
+        assert after["read_requests_today"] == before["read_requests_today"] + 1
+
+    assert client.post(LOOKUP, headers=a, json=SOURCE_ID).json()["source"]["author_id"] == "guest"
+    other_scope = client.post(LOOKUP + "-other", headers=a, json=SOURCE_ID).json()
+    assert other_scope["source"] is None and other_scope["interpretations"] == other_scope["intentions"] == []
+    assert client.delete(f"/v1/expectations/{SCOPE}", headers=a).json()["applied"]
+    empty = client.post(LOOKUP, headers=a, json=SOURCE_ID).json()
+    assert empty["source"] is None and empty["interpretations"] == empty["intentions"] == []
+    assert client.post(SOURCE, headers=a, json=REPORT).status_code == 409
+    assert client.post(LOOKUP, headers=b, json=SOURCE_ID).json()["source"]["author_id"] == "other"
+
+
+def test_source_contract_rejects_stale_or_malformed_annotations(client: TestClient) -> None:
+    assert client.post(SOURCE, headers=OP, json=REPORT).status_code == 409
+    for path, malformed in [
+        (SOURCE, {**REPORT, "text": "unstructured text"}),
+        (SOURCE, {**REPORT, "occurred_at": "2026-01-01T00:00:00"}),
+        (INTERPRET, {**INTEREST, "expected_version": False}),
+        (INTERPRET, {**INTEREST, "source_revision": "1"}),
+        (LOOKUP, {**SOURCE_ID, "scope_id": "other"}),
+        (LOOKUP, {"source_id": 1}),
+    ]:
+        assert client.post(path, headers=OP, json=malformed).status_code == 422
+
+    assert client.post(f"/v1/reply/{SCOPE}", headers=OP, json=REPLY).json()["accepted"]
+    statement = {**REPORT, "event_id": "wake", "channel": "reply", "author_id": "guide", "kind": "statement"}
+    assert client.post(SOURCE, headers=OP, json=statement).status_code == 422
+    saved = client.post(SOURCE, headers=OP, json={**statement, "delivery_id": "receipt1"})
+    assert saved.status_code == 200 and saved.json()["applied"], saved.text
+    stale = {**INTEREST, "source_revision": saved.json()["source"]["revision"] + 1}
+    assert client.post(INTERPRET, headers=OP, json=stale).status_code == 409
+    found = client.post(LOOKUP, headers=OP, json=SOURCE_ID)
+    assert found.json()["source"]["delivery_id"] == "receipt1" and not found.json()["interpretations"]
+    assert "Private" not in found.text
 
 
 def test_recall_checks_evidence_separately_from_dreams_without_charging_writes(client: TestClient) -> None:

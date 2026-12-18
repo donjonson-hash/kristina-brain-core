@@ -6,16 +6,17 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .episodes import capture, tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
+from .provenance import ObservationKind, projection
 
 Row = dict[str, Any]
 Triple = tuple[str, str, str]
 _EVIDENCE = ("observed", "confirmed")
-_SOURCES = (*_EVIDENCE, "reported", "hypothesis", "dream")
+_SOURCES = get_args(ObservationKind)
 _MAX_FACTS = 128
 _MAX_LEADS = 32
 _MAX_EPISODES = 128
@@ -136,6 +137,7 @@ class SceneMemory:
             inbound = int(dialogue.get("last_user_revision", revision))
             if inbound <= state.get("scene_cleared_at", 0):
                 raise ExpectationConflict("scene memory was cleared, ingest a new observation")
+            link = projection(state, "observation", event_id, inbound, source)
             scene = state.get("scene", {})
             if event_id == scene.get("event_id"):
                 if scene["request"] == signature:
@@ -161,6 +163,7 @@ class SceneMemory:
                     "source": source,
                     "event_id": event_id,
                     "revision": inbound,
+                    **link,
                 }
                 if not authoritative:
                     leads.append(record)
@@ -206,7 +209,7 @@ class SceneMemory:
                             # Retraction or a new place without a known zone clears the old override.
                             scene.pop("agent_timezone", None)
                 else:
-                    capture(state, event_id=event_id, revision=inbound, source=source, cues=labels, facts=batch)
+                    capture(state, event_id=event_id, revision=inbound, source=source, cues=labels, facts=batch, **link)
             state["scene"] = {
                 **scene, "leads": leads[-_MAX_LEADS:],
                 "indexed_from": scene.get("indexed_from", inbound),

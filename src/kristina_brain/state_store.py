@@ -179,6 +179,7 @@ class StateStore(Protocol):
 
     # Ожидания привязаны к конкретным отношениям и имеют независимую ревизию.
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None: ...
+    async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None: ...
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -186,8 +187,10 @@ class StateStore(Protocol):
         *,
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
+        memory_write: Mapping[str, Any] | None = None,
+        clear_sources: bool = False,
     ) -> bool:
-        """Атомарно сверяет ревизии ожиданий и, при передаче, диалога. Очистка через {} повышает rev."""
+        """Атомарно сверяет ревизии и при необходимости дописывает запись памяти или очищает архив пары."""
         ...
 
     # --- Приватная Shadow-телеметрия решений без PII ---
@@ -208,6 +211,81 @@ def _parse_iso_utc(raw: str | None) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+# Both stores keep the archive outside the frequently rewritten expectation snapshot.
+# The composite foreign key prevents links to another observer and cascades a scope reset.
+_MEMORY_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_sources (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        delivery_id TEXT,
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (scope_id, source_id),
+        UNIQUE (scope_id, channel, event_id),
+        UNIQUE (scope_id, delivery_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_interpretations (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        interpretation_id TEXT NOT NULL,
+        zone TEXT NOT NULL,
+        version BIGINT NOT NULL CHECK (version > 0),
+        sequence_no BIGINT NOT NULL CHECK (sequence_no > 0),
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (scope_id, source_id, interpretation_id),
+        UNIQUE (scope_id, source_id, zone, version),
+        UNIQUE (scope_id, source_id, sequence_no),
+        FOREIGN KEY (scope_id, source_id)
+            REFERENCES brain_memory_sources (scope_id, source_id) ON DELETE CASCADE
+    )
+    """,
+)
+
+_MEMORY_ENTRY_SQL = """
+    SELECT s.record_json AS source_json, i.record_json AS interpretation_json
+    FROM brain_memory_sources s
+    LEFT JOIN brain_memory_interpretations i
+      ON i.scope_id = s.scope_id AND i.source_id = s.source_id
+    WHERE s.scope_id = {} AND s.source_id = {}
+    ORDER BY i.sequence_no
+"""
+
+
+def _decode_memory_entry(rows: Sequence[Any]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    return {
+        "source": json.loads(rows[0]["source_json"]),
+        "interpretations": [
+            json.loads(row["interpretation_json"]) for row in rows if row["interpretation_json"] is not None
+        ],
+    }
+
+
+def _memory_insert(
+    scope_id: str, record: Mapping[str, Any], *, postgres: bool = False,
+) -> tuple[str, tuple[Any, ...]]:
+    payload = dict(record)
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    args: tuple[Any, ...]
+    if "interpretation_id" in payload:
+        sql = """INSERT INTO brain_memory_interpretations
+                 (scope_id, source_id, interpretation_id, zone, version, sequence_no, record_json)"""
+        args = (scope_id, payload["source_id"], payload["interpretation_id"], payload["zone"],
+                payload["version"], payload["sequence"], encoded)
+    else:
+        sql = """INSERT INTO brain_memory_sources
+                 (scope_id, source_id, channel, event_id, delivery_id, record_json)"""
+        args = (scope_id, payload["source_id"], payload["channel"], payload["event_id"],
+                payload.get("delivery_id"), encoded)
+    markers = ", ".join(f"${i}" if postgres else "?" for i in range(1, len(args) + 1))
+    return f"{sql} VALUES ({markers})", args
 
 
 class AsyncSQLiteStateStore:
@@ -489,6 +567,8 @@ class AsyncSQLiteStateStore:
                     )
                     """
                 )
+                for ddl in _MEMORY_DDL:
+                    conn.execute(ddl)
 
                 # 6. Shadow Decision Telemetry (совместима со схемой shadow_telemetry.py)
                 conn.execute(
@@ -1614,6 +1694,13 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None:
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            rows = conn.execute(_MEMORY_ENTRY_SQL.format("?", "?"), (scope_id, source_id)).fetchall()
+            return _decode_memory_entry(rows)
+
+        return await self._run(_op)
+
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -1621,17 +1708,32 @@ class AsyncSQLiteStateStore:
         *,
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
+        memory_write: Mapping[str, Any] | None = None,
+        clear_sources: bool = False,
     ) -> bool:
+        if clear_sources and memory_write is not None:
+            raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        insert = _memory_insert(scope_id, memory_write) if memory_write is not None else None
 
         def _op(conn: sqlite3.Connection) -> bool:
             with conn:
-                if expected_dialogue_revision is not None:
-                    conn.execute("BEGIN IMMEDIATE;")
-                    if self._dialogue_revision(conn, scope_id) != expected_dialogue_revision:
-                        return False
-                return _commit(conn)
+                conn.execute("BEGIN IMMEDIATE;")
+                if expected_dialogue_revision is not None and self._dialogue_revision(conn, scope_id) != expected_dialogue_revision:
+                    return False
+                if not _commit(conn):
+                    return False
+                if clear_sources:
+                    conn.execute("DELETE FROM brain_memory_sources WHERE scope_id = ?", (scope_id,))
+                elif insert is not None:
+                    try:
+                        conn.execute(*insert)
+                    except sqlite3.IntegrityError:
+                        from .expectations import ExpectationConflict
+
+                        raise ExpectationConflict("memory record conflicts with the source history") from None
+                return True
 
         def _commit(conn: sqlite3.Connection) -> bool:
             now_iso = datetime.now(UTC).isoformat()

@@ -126,6 +126,10 @@ Enable `memory_neurons=True` on a character to receive structured working memory
 
 The host can attach an intention to a reply with `remember_intention` and later confirm or withdraw it with `resolve_intention_memory`. [How a plan wakes up and how the network selects related evidence](docs/unified-memory.md#autonomous-attention).
 
+## Memory sources and interpretations (1.20.0+)
+
+Link a conversation event to the original kept by the host. A single delivered promise can have several interpretations and a separately verified outcome. [Read the contract](docs/memory-sources.md) or run `python examples/memory_sources.py` to replay three outcomes across sleep and a restart.
+
 ## MCP server configuration
 
 ```yaml
