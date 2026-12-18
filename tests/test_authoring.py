@@ -478,3 +478,46 @@ async def test_act_named_before_an_abstract_explanation_keeps_the_latest_view():
     view = await PLAY(lines, "Что для тебя значит поступок продавщицы с письмом?")
     assert (view.quotation, view.previous_quote, view.meaning_quote) == (opening, first, later)
     assert (await PLAY(lines, "Что для тебя значит пьеса про ожидание?")).quotation is None
+
+
+async def test_reading_keeps_the_authors_qualification_after_an_edit_and_factual_guess():
+    first = "Для меня рассказ «Дорога» означает возвращение домой."
+    hedge = "Теперь мне кажется, что рассказ «Дорога» для меня о прощании."
+    question = "Что для тебя значит рассказ «Дорога»?"
+    lines = [
+        OPEN, first, EDIT, hedge,
+        "Мне кажется, в рассказе «Дорога» про Лиду письмо лежало на скамейке.",
+        "Редактор сказал, что он отказывается от прежнего понимания рассказа «Дорога».",
+        "Не уверена, в первой версии рассказа «Дорога» было три яхты.",
+    ]
+    view = await PLAY(lines, question)
+    assert (view.previous_quote, view.previous_confidence) == (first, "stated")
+    assert (view.meaning_quote, view.latest_confidence) == (hedge, "tentative")
+    opening = await PLAY(lines, Q)
+    assert (opening.quotation, opening.edit_index) == (OPEN, 2)
+    next_view = await PLAY([*lines, "Я поняла, что «Дорога» для меня о семье."], question)
+    assert (next_view.previous_quote, next_view.previous_confidence) == (hedge, "tentative")
+    assert (next_view.meaning_index, next_view.latest_confidence) == (len(lines), "stated")
+
+
+async def test_explicit_retraction_survives_restart_without_erasing_the_opening():
+    lines = [
+        OPEN, EDIT, "Теперь я понимаю рассказ «Дорога» иначе. Он о море.",
+        "Я отзываю прежнюю трактовку рассказа «Дорога». Сейчас я не готова предложить новую.",
+    ]
+    paused = await PLAY(lines, "Что для тебя значит рассказ «Дорога»?")
+    assert paused.status == "unresolved"
+    assert paused.meaning_quote is paused.previous_quote is paused.latest_confidence is None
+    opening = await PLAY(lines, Q)
+    assert (opening.quotation, opening.edit_index) == (OPEN, 1)
+
+
+async def test_named_work_stays_identifiable_when_the_appraisal_shifts_to_an_abstract_topic():
+    lines = [
+        "Я написала рассказ про пекаря. Он кладёт хлеб у крыльца.",
+        "Я сочинила рассказ про врача. Он ставит сумку на крыльцо.",
+        "Теперь я вижу в поступке пекаря попытку извиниться.",
+        "Перечитала рассказ про пекаря. Для меня хлеб на крыльце теперь означает заботу о детях.",
+    ]
+    view = await PLAY(lines, "Какой смысл ты сейчас видишь в рассказе про пекаря?")
+    assert (view.first_index, view.previous_index, view.meaning_index) == (0, 2, 3)

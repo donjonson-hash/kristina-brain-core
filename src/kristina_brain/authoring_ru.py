@@ -6,6 +6,7 @@ import re
 from typing import Any, Literal
 
 from .event_roles_ru import deed_keys, event_roles, own_meaning, seeks_meaning
+from .reading_stance_ru import reading_stance
 
 Kind = Literal["create", "edit", "recall", "rethink", "imagine", "other"]
 
@@ -162,6 +163,8 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     # The named doer precedes the appraisal. Keep both sentences for
     # corroboration, but do not seek a story about "freedom".
     act = re.search(r"\bпоступ(?:ок|ке|к[ау]) ([а-я]{4,})\b", body)
+    if not act and re.search(r"\b(?:понимаю|вижу|читаю|воспринимаю)\b", body):
+        act = re.search(r"\bистори(?:ю|и) ([а-я]{4,})\b", body)
     if act and (not about or (act.end() < about.start() and re.search(r"[.!]", body[act.end():about.start()]))):
         about = act
     if about and not ignore(about[1]):
@@ -362,14 +365,30 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     kind = _classify(lead, bool(titles))
     # A return to a particular gesture can omit the work noun. A
     # first-person contrast alone must never create a free-standing reading.
-    implicit_view = kind == "other" and bool(re.search(
-        r"\b(?:я иначе (?:услышала|увидела|поняла)|(?:а |но )?теперь (?:его|ее|их) (?:жест|поступок))\b", body,
+    named_work = bool(titles or _WORK.search(body))
+    implicit_view = kind == "other" and not named_work and bool(re.search(
+        r"\b(?:я иначе (?:услышала|увидела|поняла)|(?:а |но )?теперь (?:его|ее|их) (?:жест|поступок)|"
+        r"для меня|я (?:понимаю|вижу|читаю|слышу))\b", body,
     ))
     personal = (own_meaning(body) and not _IMAGINE.search(body) and not _RECOLLECTION.search(body)
                 and not _EDIT.search(body) and (kind != "create" or not _CREATE.search(lead))
-                and (bool(titles) or bool(_WORK.search(body)) or kind == "rethink" or implicit_view))
+                and (named_work or kind == "rethink" or implicit_view))
+    stance = reading_stance(body, work=named_work)
+    if _IMAGINE.search(body) or _RECOLLECTION.search(body) or kind == "create" or _EDIT.search(body):
+        # A hypothetical reading is not a stance. A guess about an edit
+        # cannot establish a delivered revision.
+        if stance == "factual" and kind == "edit" and not _IMAGINE.search(body):
+            kind = "recall"
+        stance = None
+    if stance == "factual":
+        personal = False
+        kind = "recall"
+    if stance in ("tentative", "unresolved"):
+        personal = True
     if personal:
         kind = "rethink"
+    else:
+        implicit_view = False
     renaming = _RENAME.search(lead) or re.search(r"\bдала .{0,50}другое название\b", body)
     if titles and renaming and kind not in ("imagine", "recall", "rethink"):
         return _rename(scope, text, body, titles)
@@ -382,6 +401,10 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     association = body
     if not titles and (personal or kind == "edit"):
         association = _scene(body, personal)
+    if not titles and (implicit_view or (personal and re.match(r"(?:теперь )?для меня ", association))):
+        # "For me the acorns in the case mean a memory of home."
+        # The object of the evaluation precedes the abstract explanation.
+        association = re.split(r"\b(?:означа\w*|значит|значат)\b| [—–] ", association, maxsplit=1)[0]
     if personal and not titles:
         # The explanation may introduce a different topic ("... о страхе").
         # Link through the clause naming the work, not the emotion that follows.
@@ -397,6 +420,7 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
         "replacement": bool(re.search(r"\b(?:заменила|поменяла)\b|[.!?] теперь\b", body)),
         "single_sentence": not re.search(r"[.!?] +\S", association),
         "personal": personal,
+        "stance": stance,
         "needs_context": bool(_ELLIPSIS.search(body) and not titles and not _WORK.search(body)),
         "needs_topic": implicit_view or (kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body))),
         "implicit_view": implicit_view,

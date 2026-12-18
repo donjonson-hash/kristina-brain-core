@@ -29,6 +29,8 @@ class Replay:
     previous_index: int | None = None
     meaning_quote: str | None = None
     previous_quote: str | None = None
+    latest_confidence: str | None = None
+    previous_confidence: str | None = None
 
 
 async def replay(lines: list[str], question: str) -> Replay:
@@ -108,6 +110,7 @@ async def replay(lines: list[str], question: str) -> Replay:
                     *events, "candidate", indices[result.first.source_id], quotation=first,
                     meaning_index=indices[target.source_id], previous_index=indices[prior.source_id] if prior else None,
                     meaning_quote=later, previous_quote=journal[prior] if prior else None,
+                    latest_confidence=result.latest_confidence, previous_confidence=result.previous_confidence,
                 )
             return Replay(*events, "candidate", indices[result.first.source_id], indices[target.source_id], first)
         finally:

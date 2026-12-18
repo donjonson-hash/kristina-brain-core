@@ -43,3 +43,5 @@ In the independent FN panel both baseline and first run had one partial reading.
 Across 460 histories the final replay returned 319 complete results out of 452 answerable questions, up from 295. It missed 131, and two returned only the latest reading. TV03 and TV08 contain tentative views that remain excluded. There were no wrong returns, no lost previous hits and no pairs on the 339 unsupported or 28 unrelated questions. Three spurious creations and two mismatched general references remain in the writing trace. These results do not establish reliability on live conversations.
 
 The next check should separate tentative personal interpretations from speculation about what actually happened. Test whether a later unresolved interpretation should block presenting an older assessment as current. Keep original wording and uncertainty available to the host.
+
+[Follow-up on tentative readings and unresolved interpretations](uncertainty.md)

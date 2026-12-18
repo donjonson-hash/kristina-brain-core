@@ -168,3 +168,29 @@ async def test_withdrawal_hides_latest_without_promoting_the_older_meaning(tmp_p
         await brain.clear_expectations("a")
         assert not await found.is_current(brain, "a")
         assert (await read()).latest is None
+
+
+async def test_doubt_invalidates_only_its_own_scope_and_breaks_the_sequence(tmp_path):
+    async with session(tmp_path / "pause.db") as brain:
+        async def read(scope):
+            return await authoring.recall_meaning(
+                brain, scope, observer_id="writer", question="Какой смысл ты видишь в рассказе «Маяк»?",
+            )
+
+        for scope in ("a", "b"):
+            await save(brain, scope, "open", OPENING)
+            await save(brain, scope, "one", "Теперь мне кажется, что «Маяк» для меня о море.")
+        previous = await read("a")
+        other = await read("b")
+        assert previous.latest_confidence == other.latest_confidence == "tentative"
+        await save(brain, "a", "two", "Я отказываюсь от прежнего понимания рассказа «Маяк».")
+        assert not await previous.is_current(brain, "a")
+        assert await other.is_current(brain, "b")
+        assert (await read("a")).status == "unresolved"
+        assert await read("b") == other
+        entry, = await brain.store.find_memory_entries("a", (), source_ids=["two"], limit=1)
+        assert "Маяк" not in str(entry) and "отказываюсь" not in str(entry)
+        latest, _ = await save(brain, "a", "three", "Я поняла, что «Маяк» для меня о семье.")
+        renewed = await read("a")
+        assert (renewed.latest, renewed.latest_confidence) == (latest, "stated")
+        assert renewed.previous is renewed.previous_confidence is None

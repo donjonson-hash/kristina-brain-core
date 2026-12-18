@@ -174,8 +174,12 @@ def _detail_match(keys: Row, rows: list[Row]) -> list[Row] | None:
     # in a lone work. Require independent support from the same original.
     declared = _values(best, "@draft.about.")
     if keys["about"] and declared and keys["about"] not in declared and not keys.get("part"):
-        if len(rows) == 1 and (len(covered) < 3 or "@draft.single" not in best["cues"]):
-            return None
+        same_subject = keys.get("about_detail") in _values(best, "@draft.focus.")
+        # A four-letter prefix can change with grammatical case. A
+        # matching subject stem still needs a second shared detail.
+        if not (keys.get("personal") and same_subject):
+            if len(rows) == 1 and (len(covered) < 3 or "@draft.single" not in best["cues"]):
+                return None
     return [best]
 
 
@@ -309,6 +313,8 @@ async def append_reading(
     """Prepare one tentative creative reading inside the source registration CAS loop."""
     kind = hints["kind"]
     basis = None
+    if hints.get("stance") == "factual":
+        cues.append("@authorship.doubt.fact")
     if kind == "create" and hints.get("needs_context"):
         # "I also wrote how ..." is elliptical. Require evidence of ongoing
         # writing in the same relationship, not just an ordinary message.
@@ -335,6 +341,8 @@ async def append_reading(
             cues.extend(("@draft.agent." + hints["deed"]["actor"], "@draft.deed." + hints["deed"]["action"]))
         cues.extend(_markers(hints, "draft", query=False))
         cues.extend(f"@draft.detail.{v}" for v in hints.get("details", ()))
+        if hints.get("about_detail"):
+            cues.append(f"@draft.focus.{hints['about_detail']}")
         if hints["about"]:
             cues.append(f"@draft.about.{hints['about']}")
     else:
@@ -369,7 +377,11 @@ async def append_reading(
                         cues.extend(("@authorship.rename", f"@draft.title.{alias['title']}", f"@draft.form.{alias['form']}"))
                         cues.extend((f"@mentioned.title.{alias['title']}", f"@mentioned.form.{alias['form']}"))
                 if kind == "rethink" and hints.get("personal"):
-                    cues.append("@meaning." + basis)
+                    if hints.get("stance") == "unresolved":
+                        cues.append("@suspended." + basis)
+                    else:
+                        cues.append("@meaning." + basis)
+                        cues.append("@stance.tentative" if hints.get("stance") == "tentative" else "@stance.stated")
                 if via and (kind == "edit" or hints.get("personal")):
                     cues.append("@via." + via["source_id"])
     if hints["needs_topic"] and basis is None:
@@ -387,7 +399,7 @@ async def append_reading(
 class _View:
     """A scoped candidate for host inspection. It never contains the host's prose."""
 
-    status: Literal["pass", "unavailable", "ambiguous", "stale", "candidate"]
+    status: Literal["pass", "unavailable", "ambiguous", "stale", "candidate", "unresolved"]
     scope_id: str
     revision: int
     first: MemorySource | None = None
@@ -405,6 +417,18 @@ class Opening(_View):
     via: MemorySource | None = None
 
 
+Confidence = Literal["stated", "tentative", "unmarked"]
+
+
+def _confidence(hit: Row) -> Confidence:
+    if "@stance.tentative" in hit["cues"]:
+        return "tentative"
+    if "@stance.stated" in hit["cues"]:
+        return "stated"
+    # Legacy rows carry no evidence about how the writer qualified the reading.
+    return "unmarked"
+
+
 @dataclass(frozen=True, slots=True)
 class Meaning(_View):
     """The writer's own delivered interpretations, independent of textual edits."""
@@ -412,6 +436,8 @@ class Meaning(_View):
     latest: MemorySource | None = None
     previous: MemorySource | None = None
     via: MemorySource | None = None
+    latest_confidence: Confidence | None = None
+    previous_confidence: Confidence | None = None
 
 
 async def _dependency(
@@ -458,7 +484,13 @@ async def _read(
     root = roots[0]["source"]
     via = roots[0].get("via")
     kind, index = ("rethink", "@meaning.") if personal else ("edit", "@edited.")
-    hits = await brain.store.find_memory_entries(scope_id, [index + root["source_id"]], limit=2 if personal else 1)
+    lookup = [index + root["source_id"]]
+    pause = "@suspended." + root["source_id"]
+    if personal:
+        # The keys are mutually exclusive. Newest delivery wins even
+        # when the latest interpretation is explicitly in doubt.
+        lookup.append(pause)
+    hits = await brain.store.find_memory_entries(scope_id, lookup, limit=2 if personal else 1)
     accepted: list[Row] = []
     for hit in hits:
         later = hit["source"]
@@ -466,11 +498,15 @@ async def _read(
             break
         if accepted and not _before(later, accepted[-1]):
             break
+        if personal and accepted and pause in hit["cues"]:
+            break
         if _values(hit, "@via."):
             rename = await _dependency(brain.store, scope_id, observer, root, hit)
             if not rename or (via and via != rename):
                 break
             via = rename
+        if personal and pause in hit["cues"]:
+            return Meaning("unresolved", scope_id, rev)
         accepted.append(later)
     # A withdrawal is a boundary. Never revive a previous meaning in its place.
     if not accepted:
@@ -483,7 +519,11 @@ async def _read(
     result: Opening | Meaning
     if personal:
         previous = ref(accepted[1]) if len(accepted) > 1 else None
-        result = Meaning("candidate", scope_id, rev, ref(root), ref(accepted[0]), previous, dependency)
+        result = Meaning(
+            "candidate", scope_id, rev, ref(root), ref(accepted[0]), previous, dependency,
+            latest_confidence=_confidence(hits[0]),
+            previous_confidence=_confidence(hits[1]) if previous else None,
+        )
     else:
         result = Opening("candidate", scope_id, rev, ref(root), ref(accepted[0]), dependency)
     return result if await result.is_current(brain, scope_id) else result_type("stale", scope_id, rev)

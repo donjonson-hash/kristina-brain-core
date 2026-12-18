@@ -187,6 +187,11 @@ def own_meaning(body: str) -> bool:
         return False
     if re.search(r"\b(?:перечитала|перечла)\b[^.!?]*[.!] (?:теперь|сегодня|сейчас) я (?:слышу|вижу) в\b", body):
         return True
+    if re.search(
+        r"\b(?:для меня\b[^.!?]{0,120}(?:означа\w*|знач\w*|[—–] )|"
+        r"я (?:читаю|понимаю)\b[^.!?]{0,100}\bкак (?:признание|попытку|вызов|символ|знак))", body,
+    ):
+        return True
     if _NEW_READING.search(body):
         return True
     # An earlier reading alone, or the fact of rereading, says nothing
@@ -228,11 +233,13 @@ def own_meaning(body: str) -> bool:
 
 
 def seeks_meaning(body: str) -> bool:
+    if re.search(r"\bдля (?:редактора|героини|героя|персонажа|читателя|меня|него|нее|них)\b", body):
+        return False
     # "What does the letter for the sailor mean to you?" names a recipient.
     # A second perspective marker referring to a critic is still a veto.
     if re.search(r"\b(?:редактор\w*|персонаж\w*|героини|героя) (?:считает|думает)\b", body):
         return False
-    if re.search(r"\bдля (?!тебя\b|себя\b)\w+", body) and not re.search(
+    if not re.search(r"\bкакой смысл ты\b", body) and re.search(r"\bдля (?!тебя\b|себя\b)\w+", body) and not re.search(
         r"\bдля тебя\b.+\b(?:про|о|об) \w+ для \w+", body,
     ):
         return False
