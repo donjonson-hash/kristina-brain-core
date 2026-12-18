@@ -50,12 +50,14 @@ def consolidate(state: Row) -> bool:
 
 def capture(
     state: Row, *, event_id: str, revision: int, source: str, cues: list[str], facts: list[Row],
-    channel: str = "observation",
+    channel: str = "observation", source_id: str | None = None,
 ) -> bool:
     entry = {
         "event_id": event_id, "revision": revision, "channel": channel, "source": source,
         "cues": cues, "facts": facts,
     }
+    if source_id is not None:
+        entry["source_id"] = source_id
     journal = state.get("episodes", {})
     recent = journal.get("recent", [])
     if channel == "reply":

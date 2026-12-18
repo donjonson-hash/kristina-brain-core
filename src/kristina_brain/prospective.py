@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from .episodes import tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
 from .goals import _integer
+from .provenance import projection
 from .scene import Row, evidence_index, requirements
 
 _MAX_PENDING = 32
@@ -52,6 +53,7 @@ def ready_prospects(state: Row, *, now: datetime, tick: int | None) -> Iterator[
             "zone": "prospective", "source": "intention", "channel": "reply",
             "intention_id": item["intention_id"], "event_id": item["reply_id"],
             "revision": item["revision"], "topic": item["topic"], "cues": list(item["cues"]),
+            **({"source_id": item["source_id"]} if "source_id" in item else {}),
         }
 
 
@@ -106,7 +108,8 @@ class ProspectiveMemory:
                     raise ExpectationConflict("a dream cannot establish an intention")
             if len(pending) >= _MAX_PENDING:
                 raise ExpectationConflict("intention capacity reached for this scope")
-            state["prospects"] = {"pending": [*pending, {**request, "revision": revision}], "history": history}
+            link = projection(state, "reply", reply_id, revision, "statement")
+            state["prospects"] = {"pending": [*pending, {**request, **link, "revision": revision}], "history": history}
             return True
 
         saved = await self.memory.transact(scope_id, apply)
@@ -140,6 +143,11 @@ class ProspectiveMemory:
             ):
                 raise ExpectationConflict("the current observation must confirm the target in the live scene")
             resolved = {**item, "outcome": outcome, "outcome_event_id": event_id, "outcome_revision": inbound}
+            evidence = state.get("source_heads", {}).get("observation", {})
+            if evidence.get("event_id") == event_id and evidence["revision"] == inbound:
+                if evidence["kind"] not in {"observed", "confirmed", "reported"}:
+                    raise ExpectationConflict("a speculative source cannot resolve an intention")
+                resolved["outcome_source_id"] = evidence["source_id"]
             state["prospects"] = {
                 "pending": [row for row in pending if row["intention_id"] != intention_id],
                 "history": [*history, resolved][-_HISTORY:],

@@ -33,6 +33,7 @@ from .packs import AI_COMPANION_PACK, B2B_CSM_PACK, GAME_NPC_PACK, VERTICAL_PACK
 from .postgres_store import AsyncPostgresStateStore, create_state_store
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, BigFiveTraits, ModeSpec, PersonaProfile
+from .provenance import MemoryInterpretation, MemorySource
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import DreamSeed, SleepConsolidationReport, SleepConsolidationWorker
 from .state_store import (
@@ -83,6 +84,8 @@ __all__ = [
     "evaluate_with_shadow",
     "AsyncShadowTelemetryStore",
     "BrainEngine",
+    "MemorySource",
+    "MemoryInterpretation",
     "ColdStartPrior",
     "DreamSeed",
     "NeuromodulatorField",

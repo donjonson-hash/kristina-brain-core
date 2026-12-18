@@ -16,7 +16,15 @@ from typing import Any
 
 from .artifacts import CreativeArtifact
 from .intentions import DurableIntention
-from .state_store import AsyncSQLiteStateStore, ProactiveScheduleRecord, StateStore
+from .state_store import (
+    _MEMORY_DDL,
+    _MEMORY_ENTRY_SQL,
+    AsyncSQLiteStateStore,
+    ProactiveScheduleRecord,
+    StateStore,
+    _decode_memory_entry,
+    _memory_insert,
+)
 from .world import WorldStateAnchor
 
 
@@ -221,6 +229,7 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    *_MEMORY_DDL,
     "CREATE INDEX IF NOT EXISTS idx_pg_shadow_observed ON shadow_decision_telemetry(observed_at DESC)",
 )
 
@@ -1169,6 +1178,12 @@ class AsyncPostgresStateStore:
                 return None
             return {**_loads_if_str(row["state_json"], {}), "rev": int(row["rev"])}
 
+    async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None:
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(_MEMORY_ENTRY_SQL.format("$1", "$2"), scope_id, source_id)
+        return _decode_memory_entry(rows)
+
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -1176,9 +1191,14 @@ class AsyncPostgresStateStore:
         *,
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
+        memory_write: Mapping[str, Any] | None = None,
+        clear_sources: bool = False,
     ) -> bool:
+        if clear_sources and memory_write is not None:
+            raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        insert = _memory_insert(scope_id, memory_write, postgres=True) if memory_write is not None else None
         pool = await self._ensure_pool()
         async with pool.acquire() as conn, conn.transaction():
             if expected_dialogue_revision is not None and not await self._check_dialogue_revision(
@@ -1206,7 +1226,22 @@ class AsyncPostgresStateStore:
                     serialized,
                     expected_rev,
                 )
-            return revision is not None
+            if revision is None:
+                return False
+            if clear_sources:
+                await conn.execute("DELETE FROM brain_memory_sources WHERE scope_id = $1", scope_id)
+            elif insert is not None:
+                sql, args = insert
+                try:
+                    await conn.execute(sql, *args)
+                except Exception as exc:
+                    # Keep asyncpg optional and avoid echoing duplicate keys in an API error.
+                    if getattr(exc, "sqlstate", None) not in ("23505", "23503", "23514", "23502"):
+                        raise
+                    from .expectations import ExpectationConflict
+
+                    raise ExpectationConflict("memory record conflicts with the source history") from None
+            return True
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
         pool = await self._ensure_pool()

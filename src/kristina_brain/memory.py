@@ -15,6 +15,7 @@ from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids
 from .memory_neurons import attend
 from .neuro import NeuromodulatorField
 from .prospective import has_prospect, ready_prospects
+from .provenance import projection
 from .scene import Row, Triple, prepare, requirements
 
 
@@ -43,6 +44,8 @@ def _facts(view: Row, *, zone: str, episode_id: str | None = None) -> Iterator[R
         })
         if episode_id is not None:
             group["episode_id"] = episode_id
+        if "source_id" in fact:
+            group["source_id"] = fact["source_id"]
         group["facts"].append({k: fact[k] for k in ("subject", "relation", "value")})
     yield from groups.values()
 
@@ -154,8 +157,9 @@ class UnifiedMemory:
                 raise ExpectationConflict("dream requires the latest accepted reply after reset")
             if has_prospect(state, reply_id):
                 raise ExpectationConflict("a reply with an intention cannot be recast as a dream")
+            link = projection(state, "reply", reply_id, revision, "dream")
             return capture(state, event_id=reply_id, revision=revision, channel="reply",
-                           source="dream", facts=batch, cues=labels)
+                           source="dream", facts=batch, cues=labels, **link)
 
         saved = await self.memory.transact(scope_id, apply)
         return {"applied": saved["applied"]}
