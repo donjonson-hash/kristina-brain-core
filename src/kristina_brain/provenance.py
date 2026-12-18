@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .clock import ClockProvider
 from .expectations import ExpectationConflict, _validate_ids
+from .routing import route
 from .state_store import StateStore
 
 Row = dict[str, Any]
@@ -141,13 +142,15 @@ class MemoryJournal:
             dialogue = await self.store.get_dialogue_state(scope_id) or {}
             revision = _anchor(state, dialogue, source)
             record = {**request, "schema_version": 1, "revision": revision}
+            notes, cues = route(record, dialogue, self.clock.now_utc())
+            options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}
             heads = {
                 **state.get("source_heads", {}), "observer_id": source.observer_id,
                 source.channel: {k: record[k] for k in ("source_id", "event_id", "kind", "revision")},
             }
             if await self.store.commit_expectation_state(
                 scope_id, {**state, "source_heads": heads}, expected_rev=state.get("rev", 0),
-                expected_dialogue_revision=dialogue["revision"], memory_write=record,
+                expected_dialogue_revision=dialogue["revision"], memory_write=record, **options,
             ):
                 return {"applied": True, "source": record}
         raise ExpectationConflict("concurrent changes while recording the source")
@@ -161,6 +164,8 @@ class MemoryJournal:
             if not entry or entry["source"]["revision"] != note.source_revision:
                 raise ExpectationConflict("missing or stale source in this relationship")
             history = entry["interpretations"]
+            if note.interpretation_id.startswith("auto.v1.") and any(n.get("router_version") for n in history):
+                raise ExpectationConflict("automatic interpretation IDs are reserved")
             for previous in history:
                 if previous["interpretation_id"] == note.interpretation_id:
                     if _same(previous, request):

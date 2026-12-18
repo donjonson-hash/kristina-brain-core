@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 
+from .clock import ClockProvider, SystemClock
 from .episodes import tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
 from .goals import _integer
@@ -58,8 +59,9 @@ def ready_prospects(state: Row, *, now: datetime, tick: int | None) -> Iterator[
 
 
 class ProspectiveMemory:
-    def __init__(self, memory: ExpectationMemory) -> None:
+    def __init__(self, memory: ExpectationMemory, clock: ClockProvider | None = None) -> None:
         self.memory = memory
+        self.clock = clock or SystemClock()
 
     async def remember(
         self,
@@ -112,7 +114,7 @@ class ProspectiveMemory:
             state["prospects"] = {"pending": [*pending, {**request, **link, "revision": revision}], "history": history}
             return True
 
-        saved = await self.memory.transact(scope_id, apply)
+        saved = await self.memory.transact(scope_id, apply, plan_at=self.clock.now_utc())
         return {"applied": saved["applied"]}
 
     async def resolve(self, scope_id: str, *, intention_id: str, event_id: str, outcome: str) -> Row:

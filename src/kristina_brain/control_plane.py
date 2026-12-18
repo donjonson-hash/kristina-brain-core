@@ -261,6 +261,7 @@ class ProfilePatchRequest(BaseModel):
     learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
     neural_gates_in_decisions: bool | None = None
     memory_neurons: StrictBool | None = None
+    memory_routing: StrictBool | None = None
     scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
@@ -329,6 +330,7 @@ class ReplyRequest(BaseModel):
 
     reply_id: str = Field(min_length=1, max_length=200)
     reply_text: str = Field(min_length=1, max_length=8000)
+    memory_cues: list[str] | None = Field(default=None, max_length=16)
     is_proactive: bool = False
     pause_hours: float | None = Field(default=None, gt=0.0, le=168.0)
 
@@ -674,6 +676,7 @@ def create_control_plane_app(
             "learning_max_outreach_shift": p.learning_max_outreach_shift,
             "neural_gates_in_decisions": p.neural_gates_in_decisions,
             "memory_neurons": p.memory_neurons,
+            "memory_routing": p.memory_routing,
             "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
@@ -1118,13 +1121,13 @@ def create_control_plane_app(
     async def reply_endpoint(scope_id: str, body: ReplyRequest) -> dict[str, Any]:
         """Фиксирует ход агента; повтор уже заданного вопроса не принимается (accepted=False)."""
         eng: BrainEngine = state_holder["engine"]
-        return await eng.record_assistant_reply(
-            scope_id=scope_id,
+        return await _expectation_call(eng.record_assistant_reply(
+            scope_id=scope_id, memory_cues=body.memory_cues,
             reply_id=body.reply_id.strip(),
             reply_text=body.reply_text,
             is_proactive=body.is_proactive,
             pause_hours=body.pause_hours,
-        )
+        ))
 
     @app.post("/v1/proactive/claim/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def proactive_claim_endpoint(

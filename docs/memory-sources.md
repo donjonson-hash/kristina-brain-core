@@ -49,7 +49,7 @@ Use the actual source revision from the previous response. This example assumes 
 
 Each zone has its own versions starting at 1. Use zero as the initial expected version. A subsequent reading needs a new interpretation ID and the current version in that zone. Optionally cite a later source in the same scope via `basis_source_id`. Explicit `meaning_id: null` withdraws the reading and preserves prior versions. `sequence` orders readings across all zones for one source.
 
-Available zones are `working`, `episodic`, `semantic`, `autobiographical`, `emotional`, `associative`, `prospective`, `procedural` and `creative`. The host chooses them explicitly in this version.
+Available zones are `working`, `episodic`, `semantic`, `autobiographical`, `emotional`, `associative`, `prospective`, `procedural` and `creative`. The host can choose them explicitly or enable [automatic routing](autonomous-memory.md) from 1.21.
 
 `POST /v1/memory/lookup/{scope_id}` · `memory_source(scope_id, source_id="line15")`
 
