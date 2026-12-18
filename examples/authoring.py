@@ -20,6 +20,7 @@ START = datetime(2026, 12, 18, tzinfo=UTC)
 class Replay:
     kinds: tuple[str, ...]
     bases: tuple[int | None, ...]
+    indexed: tuple[bool, ...]
     status: str
     first_index: int | None = None
     edit_index: int | None = None
@@ -36,6 +37,7 @@ async def replay(lines: list[str], question: str) -> Replay:
     indices: dict[str, int] = {}
     kinds: list[str] = []
     bases: list[int | None] = []
+    indexed: list[bool] = []
 
     def engine(path: Path) -> BrainEngine:
         return BrainEngine(AsyncSQLiteStateStore(path), clock=FixedClock(START),
@@ -63,11 +65,15 @@ async def replay(lines: list[str], question: str) -> Replay:
         try:
             for index, text in enumerate(lines):
                 source = await say(text)
-                entry = await brain.memory_source(SCOPE, source_id=source.source_id)
+                entry, = await brain.store.find_memory_entries(SCOPE, (), source_ids=[source.source_id], limit=1)
                 note = next((n for n in entry["interpretations"] if n["zone"] == "creative"), None)
                 kinds.append(note["meaning_id"].removeprefix("authorship.v1.") if note else "other")
                 basis = note.get("basis_source_id") if note else None
                 bases.append(indices[basis] if basis else None)
+                # A thematic link alone does not make a reading retrievable.
+                prefix = {"edit": "@edited.", "rethink": "@meaning."}.get(kinds[-1])
+                cue = prefix + basis if prefix and basis else "@authorship.opening" if kinds[-1] == "create" else None
+                indexed.append(bool(cue and cue in entry["cues"]))
                 indices[source.source_id] = index
             # All candidate texts fall outside the recent dialog window before the question.
             for turn in range(16):
@@ -84,7 +90,7 @@ async def replay(lines: list[str], question: str) -> Replay:
             result = await recall_authorship(brain, SCOPE, observer_id=AUTHOR, question=question)
             if before != await brain.store.get_expectation_state(SCOPE):
                 raise RuntimeError("The read changed memory")
-            events = (tuple(kinds), tuple(bases))
+            events = (tuple(kinds), tuple(bases), tuple(indexed))
             if result.status != "candidate" or not result.first:
                 return Replay(*events, result.status)
             # Receipt, observer, role, event and timestamp all participate in the journal key.

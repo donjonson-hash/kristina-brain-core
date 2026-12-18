@@ -303,3 +303,78 @@ async def test_similar_word_prefix_cannot_override_competing_location():
     ]
     assert (await PLAY(lines, "Что было в первой зарисовке о находке кладоискателя под лестницей?")).quotation is None
     assert (await PLAY(lines, "Что было в первой зарисовке о кладоискателе под мостом?")).quotation == lines[0]
+
+
+async def test_written_story_can_contain_a_dream_and_an_edit_by_a_character():
+    first = "Я написала историю «Сад» о том, как садовник засыпает в чужом саду и видит во сне море."
+    change = "Я переписала историю «Сад». Теперь он видит маяк."
+    q = "Что происходило в первой версии истории «Сад»?"
+    actual = await PLAY([first, change], q)
+    assert actual.quotation == first and actual.edit_index == 1
+    imagined = await PLAY(["Во сне я написала историю «Сад» о том, как садовник видит море.", change], q)
+    assert imagined.quotation is None
+    unrelated = await PLAY(["Я написала повесть «Сад», где Лена переписала чужое письмо."], q)
+    assert unrelated.kinds == ("create",) and unrelated.edit_index is None
+
+
+async def test_retelling_a_change_of_view_is_one_statement_with_its_own_source():
+    line = "Тогда я видела в «Дороге» просто отдых. Сейчас я читаю её как своё прощание с домом."
+    meaning = "Как ты переосмыслила рассказ «Дорога»?"
+    lines = [OPEN, EDIT, line, "Раньше я читала «Дорогу» сестре. Теперь я читаю её друзьям."]
+    answer = await PLAY(lines, meaning)
+    assert answer.meaning_quote == line and answer.previous_index is None
+    assert answer.indexed == (True, True, True, False)
+    assert (await PLAY(lines, Q)).edit_index == 1
+
+
+async def test_unspoken_or_borrowed_ideas_do_not_replace_a_personal_interpretation():
+    first = "Я поняла, что «Дорога» для меня о доме."
+    lines = [OPEN, first,
+             "Раньше я думала, что рассказ «Дорога» про страх.",
+             "По её мнению, теперь я читаю «Дорогу» как своё признание.",
+             "Если бы я переосмыслила «Дорогу», теперь я увидела бы в ней свой страх.",
+             "Теперь я читаю «Дорогу» в своей комнате.",
+             "Теперь я вижу в «Дороге» две опечатки.",
+             "Редактор пишет: теперь я вижу в «Дороге» свою молодость.",
+             "Рассказываю, что героиня поняла в «Дороге». Теперь я читаю главу детям."]
+    answer = await PLAY(lines, "Что для тебя значит рассказ «Дорога»?")
+    assert answer.meaning_quote == first and not any(answer.indexed[2:])
+
+
+async def test_an_elliptical_new_work_needs_recent_active_writing_context():
+    second = "Ещё я написала, как скрипач чинит старые часы у фонтана."
+    edit = "Я переделала рассказ о скрипаче. Теперь он чинит часы дома."
+    query = "Что было в первой версии рассказа о скрипаче?"
+    assert (await PLAY([second, edit], query)).quotation is None
+    assert (await PLAY([OPEN, second, edit], query)).quotation == second
+    assert (await PLAY([OPEN, *(["Слушаю."] * 5), second, edit], query)).quotation is None
+
+
+async def test_a_conditional_detail_does_not_restore_a_superseded_view():
+    earlier = "Сначала я поняла «Дорогу» как признание в тоске."
+    later = "Я поняла «Дорогу» иначе. Теперь она для меня о тех, кто поможет, если я упаду."
+    guess = "Если я переосмыслю «Дорогу», то я увижу в ней свою слабость."
+    view = await PLAY([OPEN, earlier, later, guess], "Как ты теперь понимаешь «Дорогу»?")
+    assert view.meaning_quote == later and view.previous_quote == earlier
+    assert not view.indexed[-1]
+
+
+async def test_changing_an_opinion_never_creates_a_textual_revision():
+    perspective = "Я пересмотрела своё отношение к рассказу «Дорога». Теперь я вижу в нём свой страх перемен."
+    lines = [OPEN, perspective]
+    read = await PLAY(lines, "Как изменилось твоё отношение к «Дороге»?")
+    assert read.meaning_quote == perspective and read.edit_index is None
+    assert (await PLAY(lines, Q)).quotation is None
+    versions = await PLAY([*lines, EDIT], "О чём ты писала в первом варианте «Дороги»?")
+    assert versions.quotation == OPEN and versions.edit_index == 2
+
+
+async def test_revisiting_a_character_and_changing_a_clue_do_not_cross_indices():
+    initial = "Я написала детектив «Снег». Я хотела передать тревогу."
+    later = "Я пересмотрела своё понимание героя. Теперь «Снег» для меня о прощении."
+    clue = "Я сменила улику в «Снеге». Для меня это по-прежнему история о прощении."
+    q = "Какой была первая версия детектива «Снег»?"
+    assert (await PLAY([initial, later], q)).first_index is None
+    sources = [initial, later, clue]
+    assert (await PLAY(sources, q)).edit_index == 2
+    assert (await PLAY(sources, "Что для тебя значит «Снег»?")).meaning_quote == later

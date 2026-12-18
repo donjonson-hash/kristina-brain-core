@@ -100,23 +100,72 @@ _OWN = re.compile(
     r"(?:(?<=^)|(?<=[.,!]))\s*(?:переосмыслила|поняла|осознала))\b"
 )
 _FOREIGN = re.compile(
-    r"\b(?:шепч\w*|отвеча\w*|прошепта\w*|произнес\w*|спросил\w*|сказал\w*|прочитал\w* мне|говори\w*|по словам|по мнению|считает|полагает|уверяет|"
+    r"\b(?:шепч\w*|отвеча(?:ла?|ет|ют|ли)|прошепта\w*|произнес\w*|спросил\w*|сказал\w*|прочитал\w* мне|говори\w*|по словам|по мнению|считает|полагает|уверяет|"
     r"как будто|собираюсь|предложил\w*|подсказал\w*|посоветовал\w*|планирую|хочу|хотела|буду|"
-    r"не (?:совсем |до конца )?(?:поняла|понимаю|знаю|осознала|уверена|могу)|"
-    r"(?:возможно|наверное|пожалуй|полусне)|не для меня)\b"
+    r"не (?:совсем |до конца )?(?:поняла|понимаю|знаю|осознала|уверена|могу|вижу|слышу|чувствую|переосмыслила)|"
+    r"(?:возможно|наверное|пожалуй|полусне)|не для меня|(?:она|подруга|мама|героиня|редактор) переосмыслила|по (?:его|ее|их) мнению|со слов|если бы|могла бы|кажется|хотелось бы)\b"
 )
 _MEANING = re.compile(
     r"\b(?:смысл\w*|значи\w*|означа\w*|важ\w*|про что|о чем|об этом|открылось|поня\w*|понима\w*|"
     r"переосмысл\w*|осозна\w*|видишь|увидел\w*|восприн\w*|воспринима\w*|"
-    r"смотришь|читаешь|слышишь|чувствуешь|отношени\w*|для тебя)\b"
+    r"смотришь|читаешь|вкладываешь|находишь|слышишь|чувствуешь|отношени\w*|для тебя)\b"
+)
+
+
+# The same speaker can contrast two readings in one utterance. Keep the
+# complete statement as evidence, without inventing a separate earlier event.
+_PAST_VIEW = re.compile(
+    r"\b(?:раньше|тогда|когда-то|поначалу|сперва|прежде|сначала|долго)\b"
+)
+_FRESH_VIEW = re.compile(
+    r"\b(?:теперь|сейчас|сегодня|впервые|вдруг|иначе|по-новому|по-другому|со временем|с годами)\b"
+)
+_SELF_READING = re.compile(
+    r"\b(?:я|для меня) (?:совсем |вдруг |заново |теперь |сейчас |впервые |иначе |снова |по-новому |по-другому ){0,3}"
+    r"(?:читаю|услышала|слышу|увидела|вижу|разглядела|узнала|понимаю|поняла|"
+    r"прочла|прочитала|перечитала|прочитываю|воспринимаю|чувствую|нашла|узнаю|переосмыслила)\b"
+)
+_INTERPRETATION = re.compile(
+    r"\b(?:смысл\w*|значи\w*|означа\w*|понима\w*|поняла|осознала|переосмысл\w*|"
+    r"как (?:сво\w*|собственн\w*|признание|попытк\w*)|свой|сво[еюяи]\w*|собственн\w*|для меня|в ней|в нем|в них)\b"
 )
 
 
 def own_meaning(body: str) -> bool:
-    if re.search(r"(?:^|\s)[–—-] (?:я|теперь|для меня)\b|\b(?:геро\w*|персонаж\w*|редактор\w*)[^.!?]{0,60}:", body):
+    if "?" in body or _FOREIGN.search(body) or re.search(
+        r"(?:^|\s)[–—-] (?:я|теперь|для меня)\b|\b(?:геро\w*|персонаж\w*|редактор\w*|читател\w*)[^.!?]{0,60}:"
+        r"|\b(?:она|он|сестра|подруга|мама|редактор\w*|героиня) (?:теперь |вдруг )?(?:поняла?|решила?|увидела?|счита\w*|пишет)\b",
+        body,
+    ):
         return False
+    # An earlier reading alone, or the fact of rereading, says nothing
+    # about what this work means to its author now.
+    past = _PAST_VIEW.search(body)
+    change = _FRESH_VIEW.search(body)
+    if past and not change and not re.search(r"\b(?:поняла|осознала|переосмыслила)\b", body):
+        # A new first-person reading can follow a past view in a second
+        # sentence without an explicit "now".
+        _, _, current = body[past.end():].partition(".")
+        return bool(_SELF_READING.search(current) and re.search(r"\b(?:собственн\w*|смысл\w*|для меня)\b", current))
+    if past and change and past.end() < change.start() and re.search(r"\bя\b", body[:change.start()]):
+        # The subject of a coordinated clause may remain implicit.
+        if re.match(r" (?:разглядела|увидела|услышала|вижу|читаю|слышу|понимаю)\b", body[change.end():]):
+            return bool(_INTERPRETATION.search(body[change.end():]))
+    # A condition in the story can follow a genuine change of view.
+    # Only a condition on the author's statement makes it hypothetical.
+    if re.match(r"^(?:а |но )?если (?:я|вдруг)\b", body) or re.search(
+        r"\b(?:опечатк\w*|пунктуаци\w*|орфограф\w*|по-прежнему|как и прежде)\b", body,
+    ):
+        return False
+    if re.search(r"\b(?:читаю|прочитала|прочла|перечитала)\b", body):
+        if not _INTERPRETATION.search(body) or not re.search(
+            r"\b(?:как|смысл\w*|значи\w*|увидела|услышала|узнала|поняла|осознала|иначе|по-новому|для меня)\b", body,
+        ):
+            return False
+    if _SELF_READING.search(body) and _INTERPRETATION.search(body) and change:
+        return True
     return bool(
-        _OWN.search(body) and not _FOREIGN.search(body) and "?" not in body
+        _OWN.search(body)
         and re.search(r"\b(?:понима\w*|поняла|переосмысл\w*|осознала|теперь|значи\w*|смысл\w*|"
                       r"вижу|увидел\w*|разглядела|иначе|по-другому|по-новому|дошло|открыл\w*|про|о|об)\b", body)
     )

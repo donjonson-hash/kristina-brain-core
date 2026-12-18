@@ -4,6 +4,8 @@
 
 Suppose the writer first described two cups, changed the text to twelve, later remembered twenty-three, and then said the story was about learning to belong. A question about the first draft and a question about what it means to her need different evidence. Neither answer can be established by counting mentions of a number.
 
+The [next evaluation](viewpoint.md) measures how many failures occur at registration, attribution and retrieval.
+
 ## Calling the reader
 
 Use the existing [opt-in reply and delivery flow](authoring.md) and an isolated test scope. No setting changes on existing profiles. After verifying the reader's authority for that relationship, call the Python reader with the actual question.

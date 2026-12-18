@@ -11,7 +11,7 @@ Kind = Literal["create", "edit", "recall", "rethink", "imagine", "other"]
 
 _TITLE = re.compile(r'«([^«»]{1,100})»|“([^“”]{1,100})”|"([^"]{1,100})"')
 _WORK = re.compile(
-    r"\b(?:роман|повест|рассказ|басн|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
+    r"\b(?:роман|повест|рассказ|истори(?:я|и|ю|ей|й)\b|скетч|юмореск|считалк|басн|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
     r"заметк|глав|эпизод|пролог|сборник|миниатюр|сценари|комикс|зарисовк|песн|баллад|финал|"
     r"эссе|чернов|вариант|наброс|эскиз|действи|абзац|рукопис|главк|верси|редакци|макет|"
     r"радиопьес|постановк|завязк|повествовани|вступлени|детектив|комеди|драм|притч|мультфильм|"
@@ -25,7 +25,7 @@ _EARLY = re.compile(
     r"когда (?:ты )?только (?:что )?(?:поделил\w*|написал\w*|начал\w*|придумал\w*|показал\w*|набросал\w*|сочинил\w*|рассказал\w*))\b"
 )
 _IMAGINE = re.compile(
-    r"\b(?:снил\w*|снится|снятся|присни\w*|во сне|сон|сон про|сном|сна|сне|привидел\w*|"
+    r"\b(?:снил\w*|снится|снятся|присни\w*|во сне|сон|сон про|(?<!перед )сном|сна|сне|привидел\w*|"
     r"вообраз\w*|воображ\w*|вот бы|размечтал\w*|представляю|представила|представь(?:те)?|помечта\w*|фантазир\w*|"
     r"а что если|а если бы|если бы|будь у меня|допустим|я бы|могла бы|\w+ла бы)\b"
 )
@@ -43,7 +43,7 @@ _RECALL = re.compile(
 )
 _EDIT = re.compile(
     r"\b(?:переписала|переработала|переделала|пересобрала|перерисовала|дорисовала|пересмотрела|"
-    r"села править|переименовала|переставила|перемонтировала|передвинула|переиначила|отредактировала|поправила|подправила|исправила|вычеркнула|зачеркнула|"
+    r"(?:закончила|завершила) (?:править|переписывать|редактировать)|села править|переименовала|переставила|перемонтировала|передвинула|переиначила|сменила|отредактировала|поправила|подправила|исправила|вычеркнула|зачеркнула|"
     r"сократила|поменяла|заменила|изменила|правила|вырезала|добавила|убрала|расширила|"
     r"перенесла|выкинула|вернула|вставила|дополнила|обновила|срезала|"
     r"сделала правк\w*|внесла правк\w*|заново (?:написала|нарисовала|сочинила|записала|создала|набросала)|после прав\w*|(?:поздн\w*|нов\w*|втор\w*) "
@@ -51,7 +51,7 @@ _EDIT = re.compile(
 )
 _CREATE = re.compile(
     r"\b(?:(?:до|на)печатала (?:еще од(?:ин|н[оу])|нов\w*|друг\w*)|написала|сочинила|набросала|придумала|наметила|начала|закончила|сделала|дописала|"
-    r"нарисовала|накидала|записала|набрала|создала|задумала|села писать|пишу|рисую|работаю над|"
+    r"нарисовала|накидала|записала|набрала|создала|задумала|завершила|успела (?:написать|сочинить|закончить)|сложила (?:еще одну |новую )?(?:стихи|басню|песню|балладу)|села писать|пишу|рисую|работаю над|"
     r"делаю|взялась за|затеяла|села за|сочиняю|появилась идея|родил\w*|готов\w*|завела)\b"
 )
 _REJECT = re.compile(
@@ -131,6 +131,7 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     if not about:
         about = re.search(r"\b(?:сцену|эпизод|главу) (?:в|на) ([а-яa-z]{4,})\b", body)
     return {
+        "about_detail": key(_detail(about[1])) if about and not ignore(about[1]) else None,
         "roles": event_roles(body, stem=lambda w: _ENDING.sub("", w), ignore=ignore, key=key),
         "part": part,
         "details": [key(x) for x in details][:16],
@@ -141,16 +142,35 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     }
 
 
+# Restrict evidence for authorship to the reporting clause. The plot may
+# contain dreams, recollections, dialogue or a character editing something.
+_STORY_START = re.compile(
+    r"[.!]|\b(?:про|о том|об этом)\b|,\s*(?:как|где|в котор\w*|котор\w*|что)\b"
+)
+_FINISHED = re.compile(
+    r"\b(?:написала|сочинила|набросала|закончила|создала|записала|завершила|сложила|придумала|успела (?:написать|сочинить|закончить))\b"
+)
+_ELLIPSIS = re.compile(r"^(?:а )?(?:еще я|я еще) (?:написала|сочинила), как\b")
+
+
+def _author_clause(body: str, titled: bool) -> str:
+    boundary = _STORY_START.search(body)
+    if not boundary:
+        return body
+    lead = body[:boundary.start()].strip()
+    plot = body[boundary.end():]
+    if not (_FINISHED.search(lead) and (titled or _WORK.search(lead))):
+        return body
+    # A later first-person qualification, or a question about a hypothetical
+    # work, cannot be discarded just to obtain a clean opening.
+    if "?" in body or re.search(
+        r"\b(?:я|мне|мы|мной|наш|наша|на самом деле|оказалось|только во сне|лишь во сне)\b", plot,
+    ):
+        return body
+    return lead
+
+
 def _classify(body: str, titled: bool) -> Kind:
-    # The author can introduce a new piece in one sentence and describe
-    # a character acting from memory in the next. Keep the actor distinct.
-    lead, _, scene = body.partition(".")
-    if ("по памяти" in scene and re.search(r"\b(?:написала|сочинила|набросала)\b", lead)
-            and re.search(r"\b(?:другую|другой|другое|новую|новый|новое|еще одну|еще один)\b", lead)
-            and (titled or _WORK.search(lead)) and not _REJECT.search(body)
-            and not _IMAGINE.search(body) and not _RECALL.search(lead)
-            and not re.search(r"\b(?:я|мне|мы|не)\b", scene.split("по памяти")[0])):
-        return "create"
     if re.search(r"\b(?:по памяти|насколько (?:я )?помню)\b", body) and not re.search(r"\b(?:сон|сне|снил\w*)\b", body):
         return "recall"
     if _IMAGINE.search(body):
@@ -176,7 +196,9 @@ def _classify(body: str, titled: bool) -> Kind:
         return "rethink"
     if _RECOLLECTION.search(body) or (_RECALL.search(body) and (creative or _EARLY.search(body))):
         return "recall"
-    if negated or _REJECT.search(body) or "?" in body:
+    if negated or _REJECT.search(body) or "?" in body or re.search(
+        r"\b(?:отложила|не дошли|не стала|передумала|хотела бы|(?:героиня|персонаж|читательница) (?:сама )?\w*ла)\b", body,
+    ):
         return "other"
     if re.search(r"\b(?:заменила|перенесла|сдвинула) .{1,50} (?:на|в|за|из|под) ", body):
         # With no writing vocabulary, require subject overlap before linking it.
@@ -189,6 +211,8 @@ def _classify(body: str, titled: bool) -> Kind:
         creative or _EDIT_ACTION.search(body) or re.search(r"\b(?:теперь|вместо|заново|стало|остал\w*)\b", body)
     ):
         return "edit"
+    if _ELLIPSIS.search(body):
+        return "create"
     if creative and (_CREATE.search(body) or _EARLY.search(body) or re.search(r"\bу меня нов\w* ", body)):
         return "create"
     if creative and re.search(r"\b(?:теперь|после изменений)\b", body):
@@ -240,18 +264,29 @@ def _rename(scope: str, text: str, body: str, titles: list[str]) -> dict[str, An
     }
 
 
+# The verb alone is ambiguous. Retain any independent edit elsewhere
+# in the message and normalize only changes that concern the author's view.
+_VIEW_CHANGE = re.compile(
+    r"\b(?:(?:пересмотрела|изменила|поменяла|сменила) (?:свое |свой |свои )?"
+    r"(?:отношение к|взгляд на|мнение о|взгляды на|понимание|прочтение|восприятие|трактовку)"
+    r"|мысленно (?:поменяла|изменила|пересмотрела))\b"
+)
+
+
 def infer(scope: str, text: str) -> dict[str, Any] | None:
     """Only hashes and closed-vocabulary tags survive the dialogue turn."""
     if not text.strip() or len(text) > 4096:
         return None
     body, titles = _split(text)
-    kind = _classify(body, bool(titles))
+    body = _VIEW_CHANGE.sub("переосмыслила", body)
+    lead = _author_clause(body, bool(titles))
+    kind = _classify(lead, bool(titles))
     personal = (own_meaning(body) and not _IMAGINE.search(body) and not _RECOLLECTION.search(body)
-                and not _EDIT.search(body) and kind != "create"
+                and not _EDIT.search(body) and (kind != "create" or not _CREATE.search(lead))
                 and (bool(titles) or bool(_WORK.search(body)) or kind == "rethink"))
     if personal:
         kind = "rethink"
-    renaming = _RENAME.search(body) or re.search(r"\bдала .{0,50}другое название\b", body)
+    renaming = _RENAME.search(lead) or re.search(r"\bдала .{0,50}другое название\b", body)
     if titles and renaming and kind not in ("imagine", "recall", "rethink"):
         return _rename(scope, text, body, titles)
     if kind == "other" or len(set(titles)) > 1:
@@ -261,12 +296,19 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     # Only use this directional shortcut for an unambiguous delimiter.
     previous = re.match(r"(.{0,160}?\b(?:заменила|поменяла)\b[^.?!]{1,100}?)\s+на\s+", body)
     association = body
+    if personal and not titles:
+        # The explanation may introduce a different topic ("... о страхе").
+        # Link through the clause naming the work, not the emotion that follows.
+        description, _, explanation = body.partition(".")
+        if explanation and _WORK.search(description) and re.search(r"\bсмысл\w*\b", description):
+            association = description
     if kind == "edit" and previous and not titles and len(re.findall(r"\bна\b", body.split(".")[0])) == 1:
         association = previous[1] + ". " + body[previous.end():].partition(".")[2]
     return {
         "personal": personal,
+        "needs_context": bool(_ELLIPSIS.search(body) and not titles and not _WORK.search(body)),
         "needs_topic": kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body)),
-        "kind": kind, "retrospective": bool(_EARLY.search(body)),
+        "kind": kind, "retrospective": bool(_EARLY.search(lead)),
         "implicit_edit": kind == "edit" and bool(_EDIT_ACTION.search(body)) and not _WORK.search(body),
         **_keys(scope, association, titles),
     }
@@ -291,6 +333,9 @@ def meaning_query(scope: str, question: str) -> dict[str, Any] | None:
     if len(question) > 512 or "?" not in question:
         return None
     body, titles = _split(question)
+    # Questions about what was written can also start with "о чём".
+    if _EARLY.search(body) and re.search(r"\b(?:о чем|про что) (?:ты )?(?:на)?писала\b", body):
+        return None
     if not seeks_meaning(body) or _IMAGINE.search(body):
         return None
     return {**_keys(scope, body, titles), "personal": True}

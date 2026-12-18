@@ -92,10 +92,14 @@ async def _by_details(store: StateStore, scope: str, keys: Row) -> list[Row]:
         return candidates
     best = scored[0][1]
     declared = _values(best, "@draft.about.")
+    # A reader may name a place or object rather than the protagonist.
+    # Require the longer subject stem and independent corroboration. A
+    # four-letter prefix on its own cannot overrule a different topic.
     if declared and keys["about"] and keys["about"] not in declared and not keys.get("part"):
         return []
     if keys["about"] and f"@draft.topic.{keys['about']}" not in best["cues"]:
-        return []
+        if keys.get("kind") or scored[0][0] < 3 or keys.get("about_detail") not in _values(best, "@draft.detail."):
+            return []
     return [best]
 
 
@@ -154,8 +158,12 @@ async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> lis
             detail_keys = [f"@draft.detail.{v}" for v in keys["details"]]
             rivals = await store.find_memory_entries(scope, detail_keys, limit=9)
             preferred = _contrast(keys, rivals)
-            if len(rivals) > 8 or (preferred and preferred["source"]["source_id"] != matches[0]["source"]["source_id"]):
+            if len(rivals) > 8:
                 return rivals
+            if preferred and preferred["source"]["source_id"] != matches[0]["source"]["source_id"]:
+                # Name inflection can make a short subject prefix match only
+                # the rival. A unique pair of additional details can resolve it.
+                return await _by_details(store, scope, keys) or rivals
         return matches
     # Compare like with like. A person mentioned as someone else's relative or
     # as the recipient of a gift must not get a second vote as the actor.
@@ -166,8 +174,12 @@ async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> lis
     actor = roles.get("actor")
     actors = [row for row in rows if actor and actor in row["cues"]]
     contrast = _contrast(keys, rows)
-    if contrast and keys.get("kind") == "edit" and keys["about"] and keys["about"] not in _values(contrast, "@draft.topic."):
-        contrast = None
+    if contrast and keys.get("kind") == "edit" and keys["about"]:
+        # Contrast already requires two originals, shared context and
+        # distinguishing evidence. Inflection may change the short prefix.
+        if (keys["about"] not in _values(contrast, "@draft.topic.")
+                and keys.get("about_detail") not in _values(contrast, "@draft.detail.")):
+            contrast = None
     if contrast and (not actors or contrast in actors):
         return [contrast]
     if actor and not actors:
@@ -211,6 +223,14 @@ async def append_reading(
     """Prepare one tentative creative reading inside the source registration CAS loop."""
     kind = hints["kind"]
     basis = None
+    if kind == "create" and hints.get("needs_context"):
+        # "I also wrote how ..." is elliptical. Require evidence of ongoing
+        # writing in the same relationship, not just an ordinary message.
+        recent = await store.find_memory_entries(scope, ["@authorship.opening"], limit=1)
+        if (not recent or not _active(recent[0], source["observer_id"], "create")
+                or not _before(recent[0]["source"], source)
+                or source["revision"] - recent[0]["source"]["revision"] > 4):
+            return
     if kind == "create" and hints["retrospective"]:
         # A later account of the first version cannot replace a prior mention of that work.
         prior = _markers(hints, "mentioned", query=True)
