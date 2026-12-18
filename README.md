@@ -134,6 +134,8 @@ Link a conversation event to the original kept by the host. A single delivered p
 
 Enable `memory_routing=True` to classify newly registered sources across nine zones and bring related memories back on input or heartbeat. [See the routing rules and host integration](docs/autonomous-memory.md). Run `python examples/autonomous_memory.py` to retrieve the first words of each speaker after sleep and a restart.
 
+The experimental [source monitor](docs/source-monitor.md) checks which delivered statement preceded a revision. It runs only when called explicitly.
+
 ## MCP server configuration
 
 ```yaml
