@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -100,21 +101,22 @@ async def prepare_forecast(
     return ForecastTicket(branch.strategy, branch.forecast, tuple(cues))
 
 
-def _inspect(
-    rows: list[Row], scope: str, group: str, observer: str, partner: str, scene: str, receipt: str, revision: int,
-) -> ForecastReview:
+def _reviews(
+    rows: list[Row], scope: str, group: str, observer: str, partner: str, revision: int,
+    *, receipt: str | None = None, wanted: set[str] | None = None,
+) -> Iterator[tuple[str, str, ForecastReview]]:
+    """Replay once per strategy, yielding sealed prefixes for the requested observations."""
     sources = {row["source"]["source_id"]: row for row in rows}
-    missing = ForecastReview("unverified")
     for strategy, pairs in _pairs(rows, scope, group, observer, partner).items():
         if strategy == "override":
             continue
-        target = next((i for i, pair in enumerate(pairs)
-                       if sources[pair.reply_source_id]["source"]["delivery_id"] == receipt), None)
-        if target is None:
+        if receipt is not None and not any(
+            sources[p.reply_source_id]["source"]["delivery_id"] == receipt for p in pairs
+        ):
             continue
         model = _model()
         steps = []
-        for i, pair in enumerate(pairs[:target + 1]):
+        for i, pair in enumerate(pairs):
             row = sources[pair.reply_source_id]
             source = row["source"]
             predicted = _predict(model, i)
@@ -129,15 +131,13 @@ def _inspect(
             else:
                 # Legacy observations inform the old predictor but cannot be scored as prior forecasts.
                 steps.clear()
-            if i == target:
-                if not verified or scene_key != _key(scope, scene):
-                    return missing
-                return ForecastReview(
+            if (verified and (receipt is None or source["delivery_id"] == receipt)
+                    and (wanted is None or pair.response_source_id in wanted)):
+                yield scene_key, condition, ForecastReview(
                     "ok", cast(Strategy, strategy), predicted, _loss(predicted, pair.response) if predicted else None,
                     diagnose(tuple(steps)), tuple(pairs[:i + 1]), len(steps), revision, seal,
                 )
             model.observe("partner", pair.response)
-    return missing
 
 
 async def review_forecast(
@@ -153,7 +153,9 @@ async def review_forecast(
     rows = await brain.store.find_memory_entries(scope_id, [group], limit=_LIMIT + 1)
     if len(rows) > _LIMIT:
         return ForecastReview("incomplete")
-    result = _inspect(rows, scope_id, group, observer_id, partner_id, scene_id, delivery_id, revision)
+    reviews = _reviews(rows, scope_id, group, observer_id, partner_id, revision, receipt=delivery_id)
+    result = next((view for scene, _, view in reviews if scene == _key(scope_id, scene_id)),
+                  ForecastReview("unverified"))
     if (revision != (await brain.store.get_expectation_state(scope_id) or {}).get("rev", 0)
             or not (await brain.profile_for(scope_id)).memory_routing):
         return ForecastReview("stale")

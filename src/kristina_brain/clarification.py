@@ -120,7 +120,7 @@ def _latest(row: Row, dialogue: Row) -> bool:
 
 async def _read(
     brain: BrainEngine, scope: str, observer: str, partner: str, scene: str, receipt: str,
-    review: ForecastReview, dialogue: Row,
+    review: ForecastReview, dialogue: Row, *, history: bool = False,
 ) -> Clarification:
     turn = int(dialogue.get("revision", 0))
     identity = (review.revision, turn)
@@ -140,7 +140,7 @@ async def _read(
         return skip
     binding = _key(scope, "/".join((scene, review.binding, origin, str(anchor["revision"]), _QUESTION)))
     if value != "open":
-        if not _latest(anchor, dialogue):
+        if not history and not _latest(anchor, dialogue):
             return expired
         reading = cast(Reading, value)
         return Clarification("direct", *identity, (origin,), reading, _NEXT[reading], scene=scene, binding=binding)
@@ -150,6 +150,8 @@ async def _read(
         return skip
     questions = await brain.store.find_memory_entries(scope, [_SCENE + scene], limit=2)
     if not questions:
+        if history:
+            return skip
         if not _latest(anchor, dialogue):
             return expired
         if await brain.store.find_memory_entries(scope, [_CLOSED + scene], limit=1):
@@ -170,15 +172,18 @@ async def _read(
     sources = (origin, sent["source_id"])
     if turn == sent["revision"] and dialogue.get("last_reply_id") == sent["event_id"]:
         return Clarification("waiting", *identity, sources, scene=scene, binding=binding)
-    if turn != sent["revision"] + 1:
+    if not history and turn != sent["revision"] + 1:
         return expired
     answers = await brain.store.find_memory_entries(scope, [_REPLY + link], limit=2)
+    if history and not answers:
+        return skip
     if len(answers) != 1 or not _observed(answers[0], observer, partner):
         return invalid
     answer = answers[0]
     incoming = answer["source"]
     value = _value(answer, link, scene)
-    if (not value or not _latest(incoming, dialogue) or not _before(sent, incoming)
+    if (not value or incoming["revision"] != sent["revision"] + 1 or not _before(sent, incoming)
+            or (not history and not _latest(incoming, dialogue))
             or _values(answer, "cf1.g.")):
         return invalid
     reading = cast(Reading, value if value != "open" else "unclear")
