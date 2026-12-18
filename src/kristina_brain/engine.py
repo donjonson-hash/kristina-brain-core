@@ -18,6 +18,7 @@ from typing import Any
 
 from .appraisal import Appraisal, CognitiveAppraiser
 from .artifacts import CreativeArtifact
+from .authoring_ru import infer as infer_russian_authorship
 from .autonomy import (
     AutonomousDecision,
     DecisionEngine,
@@ -1448,6 +1449,7 @@ class BrainEngine:
         is_proactive: bool = False,
         pause_hours: float | None = None,
         memory_cues: list[str] | None = None,
+        infer_authorship: bool = False,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1471,7 +1473,12 @@ class BrainEngine:
             at=utc_now,
             is_proactive=is_proactive,
         )
-        stage(updated, "reply", sense(reply_text, labels) if routing else None)
+        signals = sense(reply_text, labels) if routing else None
+        if signals is not None and infer_authorship:
+            hints = infer_russian_authorship(scope_id, reply_text)
+            if hints:
+                signals["authorship"] = hints
+        stage(updated, "reply", signals)
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
         if not await self._commit_dialogue(scope_id, updated):

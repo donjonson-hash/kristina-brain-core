@@ -11,6 +11,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .authoring import append_reading
 from .clock import ClockProvider
 from .expectations import ExpectationConflict, _validate_ids
 from .routing import route, work_cue
@@ -199,7 +200,13 @@ class MemoryJournal:
             record = {**request, "schema_version": 1, "revision": revision}
             if link is not None:
                 record["work_revision"] = link
-            notes, cues = route(record, dialogue, self.clock.now_utc())
+            now = self.clock.now_utc()
+            notes, cues = route(record, dialogue, now)
+            # route() returns notes only for signals from this exact channel and dialogue revision.
+            if notes and source.kind == "statement" and work_revision is None:
+                hints = dialogue.get("_memory_signals", {}).get("reply", {}).get("authorship")
+                if hints:
+                    await append_reading(self.store, scope_id, record, hints, notes, cues, now)
             if work_revision is not None and not notes:
                 raise ExpectationConflict("work revisions require a routed turn")
             options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}

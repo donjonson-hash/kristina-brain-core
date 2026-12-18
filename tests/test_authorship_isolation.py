@@ -1,0 +1,100 @@
+"""Inferred openings stay local to their relationship and separate from witnessed revisions."""
+
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from kristina_brain import (
+    DEFAULT_PROFILE,
+    AsyncSQLiteStateStore,
+    BrainEngine,
+    FixedClock,
+    MemoryInterpretation,
+    MemorySource,
+    WorkRevision,
+    authoring,
+)
+
+NOW = datetime(2026, 12, 18, 1, tzinfo=UTC)
+OPENING = "Я написала новый рассказ «Маяк». В гавани две лодки."
+EDIT = "Я переписала рассказ «Маяк». В гавани теперь пять лодок."
+QUESTION = "Сколько лодок было в первой версии рассказа «Маяк»?"
+
+
+@asynccontextmanager
+async def session(path):
+    brain = BrainEngine(
+        AsyncSQLiteStateStore(path), clock=FixedClock(NOW), profile=replace(DEFAULT_PROFILE, memory_routing=True),
+    )
+    await brain.start()
+    try:
+        yield brain
+    finally:
+        await brain.shutdown()
+
+
+async def save(brain, scope, key, text, when=NOW, *, work_revision=None):
+    reply = await brain.record_assistant_reply(
+        scope_id=scope, reply_id=key, reply_text=text, infer_authorship=work_revision is None,
+    )
+    assert reply["accepted"]
+    source = MemorySource(
+        source_id=key, observer_id="writer", author_id="writer", channel="reply", event_id=key,
+        kind="statement", delivery_id=f"receipt.{key}", occurred_at=when,
+    )
+    saved = await brain.record_memory_source(scope, source=source, work_revision=work_revision)
+    assert saved["applied"]
+    if work_revision is None:
+        assert "work_revision" not in saved["source"]
+    return source, saved["source"]["revision"]
+
+
+async def recall(brain, scope, observer="writer"):
+    return await authoring.recall_opening(brain, scope, observer_id=observer, question=QUESTION)
+
+
+@pytest.mark.parametrize("action", ["withdraw", "clear"])
+async def test_identical_ids_survive_restart_and_changes_stay_local(tmp_path, action):
+    path = tmp_path / "openings.db"
+    async with session(path) as brain:
+        # Only the timestamps distinguish the two deliveries. Even the receipt IDs coincide.
+        earlier = NOW - timedelta(minutes=1)
+        first, revision = await save(brain, "a", "first", OPENING, earlier)
+        edit, _ = await save(brain, "a", "edit", EDIT, earlier)
+        other_first, _ = await save(brain, "b", "first", OPENING)
+        other_edit, _ = await save(brain, "b", "edit", EDIT)
+
+    async with session(path) as brain:
+        result = await recall(brain, "a")
+        assert result.status == "candidate"
+        assert (result.first, result.edit) == (first, edit)
+        other = await recall(brain, "a", observer="reader")
+        assert other.first is other.edit is None
+
+        if action == "withdraw":
+            await brain.interpret_memory("a", interpretation=MemoryInterpretation(
+                source_id="first", source_revision=revision, interpretation_id="withdraw",
+                zone="creative", meaning_id=None, expected_version=1,
+            ))
+        else:
+            await brain.clear_expectations("a")
+        hidden = await recall(brain, "a")
+        assert hidden.first is hidden.edit is None
+        intact = await recall(brain, "b")
+        assert intact.status == "candidate"
+        assert (intact.first, intact.edit) == (other_first, other_edit)
+
+
+async def test_inferred_edits_cannot_advance_a_witnessed_work(tmp_path):
+    async with session(tmp_path / "work.db") as brain:
+        work = WorkRevision(work_id="lighthouse", previous=None)
+        original, _ = await save(brain, "a", "confirmed", OPENING, work_revision=work)
+        before = await brain.work_versions("a", observer_id="writer", work_id=work.work_id)
+        assert before.first.source == original
+
+        await save(brain, "a", "first", OPENING)
+        await save(brain, "a", "edit", EDIT)
+        after = await brain.work_versions("a", observer_id="writer", work_id=work.work_id)
+        assert after.first == after.latest == before.first

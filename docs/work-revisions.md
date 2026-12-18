@@ -16,6 +16,8 @@ The host authenticates the relationship and observer, verifies delivery and supp
 
 Explicit null declares a witnessed original. Omitting the entire argument leaves the source unlinked. The core cannot distinguish an unmarked retelling from a genuine draft if a caller falsely labels the event. Never infer an original by default, including on upgrade or reset.
 
+See [inferring creative events from replies](authoring.md) for a separate offline experiment when authoring events are unavailable. Its tentative readings never supply a witnessed revision.
+
 ## Recording and reading
 
 Enable `memory_routing=True` before the relevant turns. After each accepted, delivered assistant reply, register its [source](memory-sources.md) before making other projections. The following calls occur at separate points in the host workflow.
