@@ -5,7 +5,7 @@ import hashlib
 import re
 from typing import Any, Literal
 
-from .event_roles_ru import event_roles, own_meaning, seeks_meaning
+from .event_roles_ru import deed_keys, event_roles, own_meaning, seeks_meaning
 
 Kind = Literal["create", "edit", "recall", "rethink", "imagine", "other"]
 
@@ -158,6 +158,12 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     focus: list[str] = []
     if about and (_WORK.fullmatch(about[1]) or about[1] in {"него", "ней", "них", "нем"}):
         about = None
+    # "I reconsidered the driver's act. For me it is about freedom."
+    # The named doer precedes the appraisal. Keep both sentences for
+    # corroboration, but do not seek a story about "freedom".
+    act = re.search(r"\bпоступ(?:ок|ке|к[ау]) ([а-я]{4,})\b", body)
+    if act and (not about or (act.end() < about.start() and re.search(r"[.!]", body[act.end():about.start()]))):
+        about = act
     if about and not ignore(about[1]):
         focus.append(key(_detail(about[1])))
         if _MODIFIER.search(about[1]) or about[1].endswith(("ние", "нии", "ке")):
@@ -169,6 +175,7 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
         "genre": key(next(iter(genres))) if len(genres) == 1 else None,
         "focus": focus,
         "about_detail": key(_detail(about[1])) if about and not ignore(about[1]) else None,
+        "deed": deed_keys(body, lambda w: _ENDING.sub("", w), key) if not titles else {},
         "roles": event_roles(body, stem=lambda w: _ENDING.sub("", w), ignore=ignore, key=key),
         "part": part,
         "details": [key(x) for x in details][:16],
@@ -198,6 +205,10 @@ def _author_clause(body: str, titled: bool) -> str:
     plot = body[boundary.end():]
     if not (_FINISHED.search(lead) and (titled or _WORK.search(lead))):
         return body
+    # A past reaction after an explicit first draft is commentary on it.
+    # It does not make the entire delivery a recollection.
+    if not _IMAGINE.search(plot):
+        plot = re.sub(r"(?:^|[.!] )я тогда (?:думала|считала|завидовала|восхищалась|верила)\b[^.!?]*[.!]?$", "", plot)
     # A later first-person qualification, or a question about a hypothetical
     # work, cannot be discarded just to obtain a clean opening.
     if "?" in body or re.search(
@@ -252,6 +263,9 @@ def _classify(body: str, titled: bool) -> Kind:
         return "create"
     if creative and (_CREATE.search(body) or _EARLY.search(body) or re.search(r"\bу меня нов\w* ", body)):
         return "create"
+    # An editor's comment containing "now" cannot establish a revision.
+    if re.search(r"\b(?:редактор\w*|сестра|подруга|критик\w*|читател\w*) (?:мне )?(?:отвеча\w*|пишет|думает|считает|говорит)\b", body):
+        return "other"
     if creative and re.search(r"\b(?:теперь|после изменений)\b", body):
         return "edit"
     return "other"
@@ -310,20 +324,50 @@ _VIEW_CHANGE = re.compile(
 )
 
 
+# A refusal to make an edit must not mask an independently expressed
+# interpretation. Other edits in the same turn keep their normal priority.
+_UNCHANGED = re.compile(
+    r"\bне (?:поправила|переписала|исправила|изменила|поменяла|заменила|вычеркнула|добавила)\b"
+    r"|\b(?:в точности )?как (?:я )?написала\b"
+)
+_APPRAISAL = re.compile(
+    r"[.!] (?=(?:а |но )?(?:(?:для меня|мне|я|сама|теперь|сейчас|вдруг|сегодня|перечитала|прочитала|"
+    r"поняла|осознала|ни одной|ни строчки)\b))"
+)
+
+
+def _scene(body: str, personal: bool) -> str:
+    """Prefer the passage naming the work when the next sentence evaluates it."""
+    for boundary in _APPRAISAL.finditer(body):
+        scene, rest = body[:boundary.start()], body[boundary.end():]
+        if not _WORK.search(scene) or not re.search(r"\b(?:с|со|где|в котором|в которой|про|о|об|как) \w+", scene):
+            continue
+        if personal or re.search(r"\b(?:по-прежнему|все так же|как и прежде)\b", rest):
+            return scene
+    return body
+
+
 def infer(scope: str, text: str) -> dict[str, Any] | None:
     """Only hashes and closed-vocabulary tags survive the dialogue turn."""
     if not text.strip() or len(text) > 4096:
         return None
     body, titles = _split(text)
     body = _VIEW_CHANGE.sub("переосмыслила", body)
+    if _UNCHANGED.search(body) and own_meaning(body) and not _IMAGINE.search(body):
+        body = _UNCHANGED.sub("без изменений", body)
     lead = _author_clause(body, bool(titles))
     if not titles and _FINISHED.search(lead):
         # "I wrote a story, I haven't chosen a title" only negates naming.
         lead = _UNNAMED.sub("", lead)
     kind = _classify(lead, bool(titles))
+    # A return to a particular gesture can omit the work noun. A
+    # first-person contrast alone must never create a free-standing reading.
+    implicit_view = kind == "other" and bool(re.search(
+        r"\b(?:я иначе (?:услышала|увидела|поняла)|(?:а |но )?теперь (?:его|ее|их) (?:жест|поступок))\b", body,
+    ))
     personal = (own_meaning(body) and not _IMAGINE.search(body) and not _RECOLLECTION.search(body)
                 and not _EDIT.search(body) and (kind != "create" or not _CREATE.search(lead))
-                and (bool(titles) or bool(_WORK.search(body)) or kind == "rethink"))
+                and (bool(titles) or bool(_WORK.search(body)) or kind == "rethink" or implicit_view))
     if personal:
         kind = "rethink"
     renaming = _RENAME.search(lead) or re.search(r"\bдала .{0,50}другое название\b", body)
@@ -336,6 +380,8 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     # Only use this directional shortcut for an unambiguous delimiter.
     previous = re.match(r"(.{0,160}?\b(?:заменила|поменяла)\b[^.?!]{1,100}?)\s+на\s+", body)
     association = body
+    if not titles and (personal or kind == "edit"):
+        association = _scene(body, personal)
     if personal and not titles:
         # The explanation may introduce a different topic ("... о страхе").
         # Link through the clause naming the work, not the emotion that follows.
@@ -347,11 +393,13 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
             and not re.match(r"\w+(?:е|ах|ях) в (?:рассказ|текст|новелл|повест|сцен)\w*", body[previous.end():])):
         association = previous[1] + ". " + body[previous.end():].partition(".")[2]
     return {
+        "scene": association != body and (personal or kind == "edit"),
         "replacement": bool(re.search(r"\b(?:заменила|поменяла)\b|[.!?] теперь\b", body)),
         "single_sentence": not re.search(r"[.!?] +\S", association),
         "personal": personal,
         "needs_context": bool(_ELLIPSIS.search(body) and not titles and not _WORK.search(body)),
-        "needs_topic": kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body)),
+        "needs_topic": implicit_view or (kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body))),
+        "implicit_view": implicit_view,
         "kind": kind, "retrospective": bool(_EARLY.search(lead)),
         "implicit_edit": kind == "edit" and bool(_EDIT_ACTION.search(body)) and not _WORK.search(body),
         **_keys(scope, association, titles),

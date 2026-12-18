@@ -402,3 +402,79 @@ async def test_a_prop_shared_by_two_genres_cannot_redirect_a_revision():
     assert result.bases[-1] == 1 and result.quotation == tale
     other = await PLAY([poem, tale, edit], "Что чинил моряк в первой версии стихотворения?")
     assert other.quotation is None
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+async def test_two_readings_of_the_same_deed_stay_with_the_correct_draft(reverse):
+    opening = "Я написала рассказ без названия. Смотритель открывает калитку у реки."
+    closing = "Я сочинила рассказ. Смотритель закрывает калитку у реки."
+    works = [closing, opening] if reverse else [opening, closing]
+    lines = [
+        *works,
+        "Теперь я вижу в рассказе, где смотритель открывал калитку, попытку кого-то отпустить.",
+        "Теперь я понимаю рассказ, где смотритель открывает калитку, иначе. Для меня это доверие.",
+        "Редактор говорит, что рассказ, где смотритель открывает калитку, для меня про страх.",
+    ]
+    question = "Как ты теперь понимаешь рассказ, где смотритель открывает калитку?"
+    view = await PLAY(lines, question)
+    assert (view.quotation, view.previous_quote, view.meaning_quote) == (opening, lines[2], lines[3])
+    assert view.edit_index is None
+    for verb in ("закрывает", "не открывает", "никогда не открывает", "больше не открывает", "ремонтирует"):
+        assert (await PLAY(lines, question.replace("открывает", verb))).quotation is None
+    assert (await PLAY(lines, "Какой смысл ты видишь в рассказе про смотрителя у калитки?")).quotation is None
+    assert (await PLAY(lines, "Что было в первом варианте рассказа про смотрителя?")).quotation is None
+
+
+async def test_a_later_interpretation_is_not_a_new_subject_or_a_revision():
+    first = "Я сочинила басню про гордость. В мельнице висит касса из панциря."
+    other = "Я написала басню про бедность. Воробей ищет ночлег."
+    view = "В басне с кассой из панциря я ни строчки не поправила. Теперь для меня она про бедность."
+    question = "Что для тебя теперь значит басня про гордость?"
+    lines = [first, other, view]
+    result = await PLAY(lines, question)
+    assert result.kinds[-1] == "rethink"
+    assert result.quotation == first and result.meaning_quote == view
+    assert (await PLAY(lines, question.replace("гордость", "бедность"))).quotation is None
+    assert (await PLAY(lines, "Что было в первой версии басни про гордость?")).quotation is None
+
+
+async def test_a_denial_on_one_clause_does_not_hide_a_real_edit():
+    lines = [
+        OPEN,
+        "В рассказе «Дорога» я не переписала финал, но заменила яхты на паромы. Для меня это теперь про разлуку.",
+    ]
+    view = await PLAY(lines, "Что было в первом варианте рассказа «Дорога»?")
+    assert view.quotation == OPEN and view.edit_index == 1
+    assert (await PLAY(lines, "Что для тебя значит рассказ «Дорога»?")).meaning_quote is None
+
+
+async def test_a_third_party_rereading_does_not_replace_the_writers_view():
+    earlier = "Сейчас для меня «Дорога» про тоску."
+    sibling = "Моя сестра перечитала и поняла, что «Дорога» про страх."
+    question = "Как ты теперь понимаешь рассказ «Дорога»?"
+    result = await PLAY([OPEN, earlier, sibling], question)
+    assert result.meaning_quote == earlier and not result.indexed[-1]
+    current = "Перечитала и поняла, что «Дорога» для меня о доверии. В тексте всё по-прежнему."
+    result = await PLAY([OPEN, earlier, sibling, current], question)
+    assert result.meaning_quote == current and result.previous_quote == earlier
+
+
+async def test_speech_in_the_scene_and_the_speaker_of_the_reading_stay_distinct():
+    start = "Я сочинила рассказ о певице. Она поёт у окна, и из сада ей отвечает соловей."
+    old = "Для меня рассказ про певицу теперь о радости возвращения."
+    new = "Я вернулась к рассказу о певице. Теперь я слышу в пении у окна тоску той, которой отвечает соловей."
+    guest = "Редактор отвечает, что рассказ о певице для меня теперь про страх."
+    result = await PLAY([start, old, new, guest], "Что для тебя значит рассказ про певицу?")
+    assert result.quotation == start and result.meaning_quote == new and result.previous_quote == old
+    assert not result.indexed[-1]
+
+
+async def test_act_named_before_an_abstract_explanation_keeps_the_latest_view():
+    opening = "Я написала пьесу о продавщице. Она отдала пассажиру письмо."
+    other = "Я написала пьесу про ожидание. Сосед дожидается сына на остановке."
+    first = "Теперь я понимаю пьесу о продавщице иначе. Для меня это нежность."
+    later = "Я иначе понимаю поступок продавщицы. Для меня вернуть письмо теперь значит сказать об ожидании."
+    lines = [opening, other, first, later]
+    view = await PLAY(lines, "Что для тебя значит поступок продавщицы с письмом?")
+    assert (view.quotation, view.previous_quote, view.meaning_quote) == (opening, first, later)
+    assert (await PLAY(lines, "Что для тебя значит пьеса про ожидание?")).quotation is None

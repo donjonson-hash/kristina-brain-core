@@ -179,19 +179,54 @@ def _detail_match(keys: Row, rows: list[Row]) -> list[Row] | None:
     return [best]
 
 
+def _by_deed(keys: Row, rows: list[Row]) -> list[Row] | None:
+    """Distinguish actions by the same character only on compatible evidence."""
+    deed = keys.get("deed")
+    if not deed or not keys.get("personal") or any(_values(row, "@draft.title.") for row in rows):
+        return None
+    actor = [row for row in rows if deed["actor"] in _values(row, "@draft.agent.")]
+    same = [row for row in actor if deed["action"] in _values(row, "@draft.deed.")]
+    if not same:
+        if actor and (len(actor) == len(rows) or any(
+            deed["opposite"] in _values(row, "@draft.deed.") for row in actor
+        )):
+            return []
+        return None
+    if len(same) != 1:
+        return None
+    known = _values(same[0], "@draft.detail.")
+    # The character may belong to one work but the object to another.
+    others = set().union(*(_values(r, "@draft.detail.") for r in rows if r != same[0]))
+    if others.difference(known).intersection(keys["details"]):
+        return rows
+    if keys.get("about") and known.isdisjoint(keys["focus"]):
+        return None
+    return same
+
+
 async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
     matches = await _by_subject(store, scope, keys, observer)
     roles = _role_keys(keys)
-    if keys["titles"] or keys.get("alias") or not roles or keys.get("kind") in ("recall", "imagine"):
+    if keys["titles"] or keys.get("alias") or keys.get("kind") in ("recall", "imagine"):
+        return matches
+    if not roles and not (keys.get("scene") or keys.get("personal")):
         return matches
     if len(matches) > 8:
         return matches
     # Consider the full union even after a unique short-prefix hit. The
     # other details can belong to a rival that prefix lookup never examined.
     lookup = list(roles.values()) + [f"@draft.detail.{v}" for v in keys["details"]]
-    rows = await store.find_memory_entries(scope, lookup, limit=9)
+    if keys.get("personal") and keys.get("deed"):
+        lookup.append("@draft.agent." + keys["deed"]["actor"])
+    rows = await store.find_memory_entries(scope, lookup, limit=9) if lookup else []
     if not rows or len(rows) > 8:
         return rows or matches
+    if keys.get("implicit_view"):
+        # Unnamed references require corroboration even for a single draft.
+        return _detail_match(keys, rows) or []
+    by_deed = _by_deed(keys, rows)
+    if by_deed is not None:
+        return by_deed
     actor = roles.get("actor")
     actors = [row for row in rows if actor and actor in row["cues"]]
     shifted = _detail_match(keys, rows)
@@ -296,6 +331,8 @@ async def append_reading(
         if hints.get("single_sentence"):
             cues.append("@draft.single")
         cues.extend(_role_keys(hints).values())
+        if hints.get("deed"):
+            cues.extend(("@draft.agent." + hints["deed"]["actor"], "@draft.deed." + hints["deed"]["action"]))
         cues.extend(_markers(hints, "draft", query=False))
         cues.extend(f"@draft.detail.{v}" for v in hints.get("details", ()))
         if hints["about"]:

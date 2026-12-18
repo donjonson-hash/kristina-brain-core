@@ -90,6 +90,32 @@ def event_roles(
     return {slot: key(value) for slot, value in slots.items()}
 
 
+# For a recurring character, the direction and polarity of a concrete
+# action matter. Accept only an adjacent actor and a finite verb or a
+# relative clause. Never combine an actor and an action across sentences.
+_DEED = re.compile(
+    r"\b(?P<who>[а-я]{3,})(?:,? котор(?:ый|ая|ые))? (?P<no>(?:(?:никогда|больше|так и|вовсе|уже) )?не )?"
+    r"(?P<verb>[а-я]{3,}?)(?:ает|ают|ал[аи]?|ит|ят|ил[аи]?|яет|ял[аи]?|ует|овал[аи]?)\b"
+)
+
+
+def deed_keys(body: str, stem: Callable[[str], str], key: Callable[[str], str]) -> dict[str, str]:
+    """One unambiguous subject-action pair for comparing untitled works."""
+    pairs = set()
+    for match in _DEED.finditer(body):
+        who = stem(match["who"])
+        if match["who"] in _SKIP or not (_PERSON.search(who) or _PERSON.search(match["who"])):
+            continue
+        pairs.add((who, bool(match["no"]), match["verb"]))
+    if len(pairs) != 1:
+        return {}
+    actor, negative, verb = pairs.pop()
+    return {
+        "actor": key(actor), "action": key(f"{actor}:{int(negative)}:{verb}"),
+        "opposite": key(f"{actor}:{int(not negative)}:{verb}"),
+    }
+
+
 # Do not promote an interpretation from a character, a reader or an editor
 # to an autobiographical statement just because the work's title matches.
 _OWN = re.compile(
@@ -108,7 +134,7 @@ _FOREIGN = re.compile(
 _MEANING = re.compile(
     r"\b(?:смысл\w*|значи\w*|означа\w*|важ\w*|про что|о чем|об этом|открылось|поня\w*|понима\w*|"
     r"переосмысл\w*|осозна\w*|видишь|увидел\w*|восприн\w*|воспринима\w*|"
-    r"смотришь|читаешь|вкладываешь|находишь|слышишь|чувствуешь|отношени\w*|для тебя)\b"
+    r"думаешь (?:о|об)|оцениваешь|относишься к|смотришь|читаешь|вкладываешь|находишь|слышишь|чувствуешь|отношени\w*|для тебя)\b"
 )
 
 
@@ -131,17 +157,48 @@ _INTERPRETATION = re.compile(
 )
 
 
+# "Nothing changed in the text" is compatible with a different
+# interpretation. Keep the veto for "my opinion is still the same".
+_STABLE_TEXT = re.compile(
+    r"\b(?:в (?:самом )?тексте (?:все )?|(?:текст|слова|строки|строчки) )по-прежнему\b"
+    r"|\bпо-прежнему (?:описан\w*|написан\w*|напечатан\w*)\b"
+)
+_NEW_READING = re.compile(
+    r"\b(?:(?:сейчас|сегодня|теперь) для меня|для меня (?:теперь|сейчас)|"
+    r"(?:^|(?<=[.!] ))(?:я )?(?:перечитала|перечла|прочитала|прочла) и (?:я )?(?:поняла|осознала))\b"
+)
+
+
 def own_meaning(body: str) -> bool:
-    if "?" in body or _FOREIGN.search(body) or re.search(
+    # A reply inside the described event is different from a reply
+    # introducing the evaluation. Retain every other attribution guard.
+    voice = body
+    if re.search(r"\b(?:теперь|сейчас|сегодня) я (?:слышу|вижу) в\b", body) and ":" not in body:
+        voice = re.sub(r", котор(?:ому|ой|ым) отвечает [а-я ]+[.!]?$", "", body)
+    if "?" in body or _FOREIGN.search(voice) or re.search(
         r"(?:^|\s)[–—-] (?:я|теперь|для меня)\b|\b(?:геро\w*|персонаж\w*|редактор\w*|читател\w*)[^.!?]{0,60}:"
         r"|\b(?:она|он|сестра|подруга|мама|редактор\w*|героиня) (?:теперь |вдруг )?(?:поняла?|решила?|увидела?|счита\w*|пишет)\b",
         body,
     ):
         return False
+    if re.match(r"^(?:а |но )?если (?:я|вдруг)\b", body) or re.search(
+        r"\b(?:опечатк\w*|пунктуаци\w*|орфограф\w*|по-прежнему|как и прежде)\b", _STABLE_TEXT.sub("", body),
+    ):
+        return False
+    if re.search(r"\b(?:перечитала|перечла)\b[^.!?]*[.!] (?:теперь|сегодня|сейчас) я (?:слышу|вижу) в\b", body):
+        return True
+    if _NEW_READING.search(body):
+        return True
     # An earlier reading alone, or the fact of rereading, says nothing
     # about what this work means to its author now.
     past = _PAST_VIEW.search(body)
     change = _FRESH_VIEW.search(body)
+    # "I heard ... in ..." can be literal. Require a contrast with the
+    # writer's own earlier understanding when no explicit meaning is stated.
+    if past and change and re.search(
+        r"\bя (?:впервые|теперь|вдруг|сейчас) (?:услышала|увидела) в \w+ \w+", body,
+    ) and re.match(r" я (?:видела|слышала|думала|считала|понимала)\b", body[past.end():]):
+        return True
     if past and not change and not re.search(r"\b(?:поняла|осознала|переосмыслила)\b", body):
         # A new first-person reading can follow a past view in a second
         # sentence without an explicit "now".
@@ -151,17 +208,16 @@ def own_meaning(body: str) -> bool:
         # The subject of a coordinated clause may remain implicit.
         if re.match(r" (?:разглядела|увидела|услышала|вижу|читаю|слышу|понимаю)\b", body[change.end():]):
             return bool(_INTERPRETATION.search(body[change.end():]))
-    # A condition in the story can follow a genuine change of view.
-    # Only a condition on the author's statement makes it hypothetical.
-    if re.match(r"^(?:а |но )?если (?:я|вдруг)\b", body) or re.search(
-        r"\b(?:опечатк\w*|пунктуаци\w*|орфограф\w*|по-прежнему|как и прежде)\b", body,
-    ):
-        return False
     if re.search(r"\b(?:читаю|прочитала|прочла|перечитала)\b", body):
         if not _INTERPRETATION.search(body) or not re.search(
             r"\b(?:как|смысл\w*|значи\w*|увидела|услышала|узнала|поняла|осознала|иначе|по-новому|для меня)\b", body,
         ):
             return False
+    if re.search(
+        r"(?:^|[.!] )(?:сама )?(?:вдруг|теперь|сейчас) (?:вижу|увидела|слышу|услышала) "
+        r"в (?:ней|нем|них|этом) (?:сво\w*|собственн\w*|попытк\w*)\b", body,
+    ) and re.search(r"\b(?:я|мне|сама)\b", body):
+        return True
     if _SELF_READING.search(body) and _INTERPRETATION.search(body) and change:
         return True
     return bool(
@@ -172,7 +228,13 @@ def own_meaning(body: str) -> bool:
 
 
 def seeks_meaning(body: str) -> bool:
-    if re.search(r"\bдля (?!тебя\b|себя\b)\w+|\b(?:редактор\w*|персонаж\w*|героини|героя) (?:считает|думает)\b", body):
+    # "What does the letter for the sailor mean to you?" names a recipient.
+    # A second perspective marker referring to a critic is still a veto.
+    if re.search(r"\b(?:редактор\w*|персонаж\w*|героини|героя) (?:считает|думает)\b", body):
+        return False
+    if re.search(r"\bдля (?!тебя\b|себя\b)\w+", body) and not re.search(
+        r"\bдля тебя\b.+\b(?:про|о|об) \w+ для \w+", body,
+    ):
         return False
     return bool(
         _MEANING.search(body) and re.search(r"\b(?:ты|тебя|тебе|твой|твоя|твое|тво[ие]\w*|теперь|сейчас|лично)\b", body)
