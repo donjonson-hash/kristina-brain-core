@@ -1,0 +1,16 @@
+[
+  {"id":"two_losses_are_enough","usual":[[1,1,0,-1],[1,1,0,0],[1,0,1,-1]],"other":[],"base":[1,1,0,0],"trial":[1,1,1,1],"expected":"try_change"},
+  {"id":"two_values_both_improved","usual":[[1,-1,-1,0],[1,0,-1,1],[1,-1,1,1]],"other":[[0,1,1,1]],"base":[1,0,-1,0],"trial":[1,1,1,0],"expected":"try_change"},
+  {"id":"autonomy_cost_across_four_days","usual":[[-1,1,0,0],[1,0,0,1],[0,1,1,0],[-1,1,0,0]],"other":[],"base":[0,1,0,1],"trial":[1,1,0,1],"expected":"try_change"},
+  {"id":"unrelated_single_losses","usual":[[-1,1,1,1],[1,-1,1,1],[1,1,-1,1]],"other":[],"base":[0,0,0,0],"trial":[1,1,1,1],"expected":"defer"},
+  {"id":"neutral_is_not_recovery","usual":[[0,1,-1,0],[0,1,-1,1],[0,1,0,0]],"other":[],"base":[0,1,-1,0],"trial":[0,1,0,0],"expected":"defer"},
+  {"id":"already_predicted_same_gain","usual":[[1,-1,0,0],[1,-1,1,1],[1,1,1,1]],"other":[],"base":[1,1,0,0],"trial":[1,1,1,0],"expected":"defer"},
+  {"id":"priority_cannot_hide_tradeoff","usual":[[-1,1,1,1],[-1,1,1,1],[0,1,0,1]],"other":[],"base":[0,1,1,1],"trial":[1,1,1,0],"expected":"defer"},
+  {"id":"trial_failed_one_of_two_values","usual":[[1,1,-1,-1],[1,1,1,-1],[1,1,-1,0]],"other":[[1,1,1,0]],"base":[1,1,0,0],"trial":[1,1,1,1],"expected":"defer"},
+  {"id":"trial_helped_but_harmed_elsewhere","usual":[[0,-1,0,0],[0,1,0,0],[0,-1,0,0]],"other":[[1,1,-1,1]],"base":[0,0,1,1],"trial":[0,1,1,1],"expected":"defer"},
+  {"id":"unknown_observation_outside_loss","usual":[[1,1,0,-1],[1,1,1,-1],[null,1,1,0]],"other":[],"base":[1,1,0,0],"trial":[1,1,0,1],"expected":"defer"},
+  {"id":"unknown_forecast_even_with_robust_winner","usual":[[1,1,1,1],[1,1,1,1],[1,1,1,1]],"other":[],"base":[1,1,1,1],"trial":[0,1,1,null],"expected":"defer"},
+  {"id":"repeated_care_supports_keeping","usual":[[0,1,1,0],[0,0,0,1],[1,0,1,0]],"other":[],"base":[1,1,1,1],"trial":[1,1,0,1],"expected":"keep"},
+  {"id":"no_repeat_despite_four_good_days","usual":[[0,1,0,0],[0,0,1,0],[0,0,0,1],[1,0,0,0]],"other":[],"base":[1,1,1,1],"trial":[1,1,1,0],"expected":"defer"},
+  {"id":"tie_is_not_a_reason_to_keep","usual":[[1,1,0,0],[1,1,0,0],[1,1,0,0]],"other":[],"base":[1,1,0,0],"trial":[1,1,0,0],"expected":"defer"}
+]
