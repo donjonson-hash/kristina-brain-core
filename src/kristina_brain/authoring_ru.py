@@ -378,8 +378,8 @@ def _rename(scope: str, text: str, body: str, titles: list[str]) -> dict[str, An
 # The verb alone is ambiguous. Retain any independent edit elsewhere
 # in the message and normalize only changes that concern the author's view.
 _VIEW_CHANGE = re.compile(
-    r"\b(?:(?:пересмотрела|изменила|поменяла|сменила) (?:свое |свой |свои )?"
-    r"(?:отношение к|взгляд на|мнение о|взгляды на|понимание|прочтение|восприятие|трактовку)"
+    r"\b(?:(?:пересмотрела|изменила|поменяла|сменила) (?:свое |свой |свои |мой |мое )?"
+    r"(?:отношение к|взгляд(?: на)?|мнение(?: о)?|взгляды на|понимание|прочтение|восприятие|трактовку)"
     r"|мысленно (?:поменяла|изменила|пересмотрела))\b"
 )
 
@@ -412,6 +412,14 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     if not text.strip() or len(text) > 4096:
         return None
     body, titles = _split(text)
+    # A writer can assert a new reading while withholding its cause.
+    # Retain the complete delivery as evidence, including the qualification.
+    head, sep, tail = body.partition(". ")
+    if (sep and titles and own_meaning(head) and re.fullmatch(
+        r"(?:я (?:пока )?не (?:понимаю|знаю),? почему (?:я )?(?:изменила|поменяла|пересмотрела) (?:свое )?мнение"
+        r"|может быть,? причина в [^.!?]+, но я не уверена)[.!]?", tail,
+    )):
+        body = head
     body = _VIEW_CHANGE.sub("переосмыслила", body)
     if _UNCHANGED.search(body) and own_meaning(body) and not _IMAGINE.search(body):
         body = _UNCHANGED.sub("без изменений", body)

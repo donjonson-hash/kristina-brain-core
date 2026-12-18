@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 from kristina_brain import DEFAULT_PROFILE, AsyncSQLiteStateStore, BrainEngine, FixedClock, MemorySource
 from kristina_brain.authoring import Meaning, recall_authorship
+from kristina_brain.reading_change import ReadingChange
 
 AUTHOR = "writer"
 SCOPE = "offline"
@@ -31,9 +32,11 @@ class Replay:
     previous_quote: str | None = None
     latest_confidence: str | None = None
     previous_confidence: str | None = None
+    experience_index: int | None = None
+    experience_quote: str | None = None
 
 
-async def replay(lines: list[str], question: str) -> Replay:
+async def replay(lines: list[str], question: str, *, infer_reading_change: bool = False) -> Replay:
     """One isolated relationship. No prior labels, work IDs, editor events or expected answer."""
     journal: dict[MemorySource, str] = {}
     indices: dict[str, int] = {}
@@ -49,6 +52,7 @@ async def replay(lines: list[str], question: str) -> Replay:
         key = hashlib.sha256(str(len(journal)).encode()).hexdigest()
         accepted = await brain.record_assistant_reply(
             scope_id=SCOPE, reply_id=key, reply_text=text, infer_authorship=True,
+            infer_reading_change=infer_reading_change,
         )
         if not accepted["accepted"]:
             raise RuntimeError(accepted["reason"])
@@ -96,9 +100,10 @@ async def replay(lines: list[str], question: str) -> Replay:
             if result.status != "candidate" or not result.first:
                 return Replay(*events, result.status)
             # Receipt, observer, role, event and timestamp all participate in the journal key.
+            experience = result.experience if isinstance(result, ReadingChange) else None
             prior = result.previous if isinstance(result, Meaning) else None
             target = result.latest if isinstance(result, Meaning) else result.edit
-            if target is None or not all(journal.get(src) for src in (result.via, prior) if src):
+            if target is None or not all(journal.get(src) for src in (result.via, prior, experience) if src):
                 return Replay(*events, "stale")
             first, later = journal.get(result.first), journal.get(target)
             if not first or not later or not await result.is_current(brain, SCOPE):
@@ -111,6 +116,8 @@ async def replay(lines: list[str], question: str) -> Replay:
                     meaning_index=indices[target.source_id], previous_index=indices[prior.source_id] if prior else None,
                     meaning_quote=later, previous_quote=journal[prior] if prior else None,
                     latest_confidence=result.latest_confidence, previous_confidence=result.previous_confidence,
+                    experience_index=indices[experience.source_id] if experience else None,
+                    experience_quote=journal[experience] if experience else None,
                 )
             return Replay(*events, "candidate", indices[result.first.source_id], indices[target.source_id], first)
         finally:

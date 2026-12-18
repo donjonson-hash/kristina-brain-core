@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .authoring import append_reading
 from .clock import ClockProvider
 from .expectations import ExpectationConflict, _validate_ids
+from .reading_change import attach as attach_reading_change
 from .routing import route, work_cue
 from .state_store import StateStore
 
@@ -204,9 +205,12 @@ class MemoryJournal:
             notes, cues = route(record, dialogue, now)
             # route() returns notes only for signals from this exact channel and dialogue revision.
             if notes and source.kind == "statement" and work_revision is None:
-                hints = dialogue.get("_memory_signals", {}).get("reply", {}).get("authorship")
+                signals = dialogue.get("_memory_signals", {}).get("reply", {})
+                hints = signals.get("authorship")
                 if hints:
                     await append_reading(self.store, scope_id, record, hints, notes, cues, now)
+                if signals.get("reading_change"):
+                    await attach_reading_change(self.store, scope_id, record, signals["reading_change"], cues, notes, now)
             if work_revision is not None and not notes:
                 raise ExpectationConflict("work revisions require a routed turn")
             options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}

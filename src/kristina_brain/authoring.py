@@ -559,5 +559,9 @@ async def recall_authorship(
     brain: BrainEngine, scope_id: str, *, observer_id: str, question: str,
 ) -> Opening | Meaning:
     """Route the reader's question without requiring the host to label its intent."""
+    from .reading_change import asks_why, recall_reading_change
+
+    if asks_why(question):
+        return await recall_reading_change(brain, scope_id, observer_id=observer_id, question=question)
     personal = meaning_query(scope_id, question) is not None
     return await _read(brain, scope_id, observer_id, question, personal=personal)

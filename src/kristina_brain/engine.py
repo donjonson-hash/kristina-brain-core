@@ -71,6 +71,7 @@ from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource, WorkRevision
+from .reading_change import signals as reading_change_signals
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -1452,6 +1453,7 @@ class BrainEngine:
         memory_cues: list[str] | None = None,
         infer_authorship: bool = False,
         infer_episode: bool = False,
+        infer_reading_change: bool = False,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1476,10 +1478,14 @@ class BrainEngine:
             is_proactive=is_proactive,
         )
         signals = sense(reply_text, labels) if routing else None
-        if signals is not None and infer_authorship:
+        if signals is not None and (infer_authorship or infer_reading_change):
             hints = infer_russian_authorship(scope_id, reply_text)
             if hints:
                 signals["authorship"] = hints
+            if infer_reading_change:
+                change = reading_change_signals(scope_id, reply_text, hints)
+                if change:
+                    signals["reading_change"] = change
         if signals is not None and infer_episode and "authorship" not in signals:
             signals["episode_details"] = episode_cues(scope_id, reply_text)
         stage(updated, "reply", signals)
