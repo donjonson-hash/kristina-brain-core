@@ -120,3 +120,51 @@ async def test_withdrawing_a_rename_invalidates_dependent_edits_even_under_the_o
         assert not await view.is_current(brain, "a")
         assert (await recall(brain, "a")).first is None
         assert (await authoring.recall_opening(brain, "a", observer_id="writer", question=new_q)).first is None
+
+
+async def test_rethinking_depends_on_active_rename_and_cannot_cross_scopes(tmp_path):
+    path = tmp_path / "reflection.db"
+    async with session(path) as brain:
+        first, _ = await save(brain, "a", "first", OPENING)
+        mid, revision = await save(brain, "a", "rename", "Переименовала «Маяк» в «Сигнал».")
+        latest, _ = await save(brain, "a", "view", "Теперь я поняла, что «Сигнал» для меня про семью.")
+        await save(brain, "b", "first", OPENING)
+    async with session(path) as brain:
+        async def read(scope="a", writer="writer", name="Маяк"):
+            return await authoring.recall_meaning(
+                brain, scope, observer_id=writer, question=f"Что для тебя значит рассказ «{name}»?",
+            )
+        found = await read()
+        assert (found.first, found.via, found.latest) == (first, mid, latest)
+        assert (await read("b")).latest is None and (await read(writer="other")).latest is None
+        await brain.interpret_memory("a", interpretation=MemoryInterpretation(
+            source_id="rename", source_revision=revision, interpretation_id="withdraw",
+            zone="creative", meaning_id=None, expected_version=1,
+        ))
+        assert not await found.is_current(brain, "a")
+        assert (await read()).latest is None and (await read(name="Сигнал")).latest is None
+
+
+async def test_withdrawal_hides_latest_without_promoting_the_older_meaning(tmp_path):
+    async with session(tmp_path / "views.db") as brain:
+        async def read():
+            return await authoring.recall_meaning(
+                brain, "a", observer_id="writer", question="Какой смысл ты видишь в рассказе «Маяк»?",
+            )
+        await save(brain, "a", "open", OPENING)
+        prior, _ = await save(brain, "a", "one", "Теперь я понимаю «Маяк» иначе. Он о море.")
+        latest, rev = await save(brain, "a", "two", "Теперь «Маяк» для меня о доме.")
+        view = await read()
+        assert (view.previous, view.latest) == (prior, latest)
+        await brain.interpret_memory("a", interpretation=MemoryInterpretation(
+            source_id="two", source_revision=rev, interpretation_id="withdraw",
+            zone="creative", meaning_id=None, expected_version=1,
+        ))
+        assert not await view.is_current(brain, "a")
+        assert (await read()).latest is None
+        newest, _ = await save(brain, "a", "three", "Я поняла, что «Маяк» для меня о семье.")
+        found = await read()
+        assert found.latest == newest and found.previous is None
+        await brain.clear_expectations("a")
+        assert not await found.is_current(brain, "a")
+        assert (await read()).latest is None

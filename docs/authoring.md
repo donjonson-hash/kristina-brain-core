@@ -4,6 +4,8 @@
 
 A writer can remember the first draft incorrectly, picture a different ending, or change her mind about a story without changing its text. This experiment infers one tentative reading of a delivered reply at a time. It keeps these readings separate from [witnessed revisions](work-revisions.md), scene facts and delivery decisions.
 
+For event roles and questions about how the writer interprets her work, see [Story events and personal interpretations](meaning.md).
+
 ## Local Python use
 
 Enable memory routing on a test profile. Set `infer_authorship=True` on each reply you want to analyze. The default is off. Supply the usual authenticated scope, immutable source and delivery receipt. There is no new HTTP surface.

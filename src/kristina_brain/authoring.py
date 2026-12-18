@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from .authoring_ru import opening_query
+from .authoring_ru import meaning_query, opening_query
 from .expectations import _validate_ids
 from .routing import _reading, active_zones
 from .state_store import StateStore
@@ -99,7 +99,7 @@ async def _by_details(store: StateStore, scope: str, keys: Row) -> list[Row]:
     return [best]
 
 
-async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
+async def _by_subject(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
     if keys["titles"]:
         return await _named(store, scope, keys, observer)
     # A previously unseen name needs both an explicit change of name and independent details.
@@ -119,6 +119,92 @@ async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> lis
     return matches
 
 
+def _role_keys(hints: Row) -> dict[str, str]:
+    return {role: f"@draft.role.{role}.{value}" for role, value in hints.get("roles", {}).items()}
+
+
+def _contrast(keys: Row, matches: list[Row]) -> Row | None:
+    """Separate two untitled works by a distinctive detail in a shared context."""
+    if len(matches) != 2 or any(_values(row, "@draft.title.") for row in matches):
+        return None
+    query = set(keys.get("details", ()))
+    left, right = (query & _values(row, "@draft.detail.") for row in matches)
+    if not left & right:
+        return None
+    # Neither recency nor a single word is sufficient. A detail exclusive to
+    # each side signals conflicting evidence, even if one side has more votes.
+    if left > right:
+        return matches[0]
+    if right > left:
+        return matches[1]
+    return None
+
+
+async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
+    matches = await _by_subject(store, scope, keys, observer)
+    roles = _role_keys(keys)
+    if keys["titles"] or keys.get("alias") or not roles or keys.get("kind") in ("recall", "imagine"):
+        return matches
+    if len(matches) > 8:
+        return matches
+    if len(matches) == 1:
+        # An explicit subject can match just four letters of an unrelated
+        # verb. Do not certify it if a second draft better fits the details.
+        if keys["about"] and not keys.get("kind") and len(keys["details"]) >= 2:
+            detail_keys = [f"@draft.detail.{v}" for v in keys["details"]]
+            rivals = await store.find_memory_entries(scope, detail_keys, limit=9)
+            preferred = _contrast(keys, rivals)
+            if len(rivals) > 8 or (preferred and preferred["source"]["source_id"] != matches[0]["source"]["source_id"]):
+                return rivals
+        return matches
+    # Compare like with like. A person mentioned as someone else's relative or
+    # as the recipient of a gift must not get a second vote as the actor.
+    lookup = list(roles.values()) + [f"@draft.detail.{v}" for v in keys["details"]]
+    rows = await store.find_memory_entries(scope, lookup, limit=9)
+    if not rows or len(rows) > 8:
+        return rows or matches
+    actor = roles.get("actor")
+    actors = [row for row in rows if actor and actor in row["cues"]]
+    contrast = _contrast(keys, rows)
+    if contrast and keys.get("kind") == "edit" and keys["about"] and keys["about"] not in _values(contrast, "@draft.topic."):
+        contrast = None
+    if contrast and (not actors or contrast in actors):
+        return [contrast]
+    if actor and not actors:
+        return matches
+    if not actor and len(roles) < 2:
+        return matches
+    candidates = actors or rows
+    ranked = [(sum(v in row["cues"] for v in roles.values()), row) for row in candidates]
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    hits, best = ranked[0]
+    if len(ranked) > 1 and hits <= ranked[1][0]:
+        return candidates
+    if len(matches) > 1:
+        # Identical objects or settings can be parsed in different orders. Do
+        # not turn that accident into a tie-breaker between neighbouring works.
+        distinct = _values(best, "@draft.detail.").intersection(keys["details"])
+        for rival in matches:
+            if rival["source"]["source_id"] != best["source"]["source_id"]:
+                distinct.difference_update(_values(rival, "@draft.detail."))
+        directed = len(actors) == 1 and "item" in roles and roles["item"] in best["cues"]
+        if not distinct and not directed and not (len(actors) == 1 and _values(best, "@draft.about.")):
+            return matches
+    if not actor and hits < 2:
+        return matches
+    if keys.get("kind") == "edit" and keys["about"] and f"@draft.topic.{keys['about']}" not in best["cues"]:
+        # An explicit competing setting or work is stronger than a shared actor.
+        if not actor or keys["about"] not in _values(best, "@draft.about."):
+            return matches
+    if actor and hits == 1 and len(actors) == 1:
+        # A bare actor is useful for two adjacent works, but cannot overrule
+        # a different declared topic, e.g. two settings with the same courier.
+        declared = _values(best, "@draft.about.")
+        if declared and declared.isdisjoint(keys["subjects"]):
+            return matches
+    return [best]
+
+
 async def append_reading(
     store: StateStore, scope: str, source: Row, hints: Row, notes: list[Row], cues: list[str], now: datetime,
 ) -> None:
@@ -134,6 +220,7 @@ async def append_reading(
             kind = "recall"
     if kind == "create":
         cues.append("@authorship.opening")
+        cues.extend(_role_keys(hints).values())
         cues.extend(_markers(hints, "draft", query=False))
         cues.extend(f"@draft.detail.{v}" for v in hints.get("details", ()))
         if hints["about"]:
@@ -169,8 +256,10 @@ async def append_reading(
                     if alias:
                         cues.extend(("@authorship.rename", f"@draft.title.{alias['title']}", f"@draft.form.{alias['form']}"))
                         cues.extend((f"@mentioned.title.{alias['title']}", f"@mentioned.form.{alias['form']}"))
-                    if via:
-                        cues.append("@via." + via["source_id"])
+                if kind == "rethink" and hints.get("personal"):
+                    cues.append("@meaning." + basis)
+                if via and (kind == "edit" or hints.get("personal")):
+                    cues.append("@via." + via["source_id"])
     if hints["needs_topic"] and basis is None:
         return
     if kind in {"create", "edit"}:
@@ -183,15 +272,13 @@ async def append_reading(
 
 
 @dataclass(frozen=True, slots=True)
-class Opening:
+class _View:
     """A scoped candidate for host inspection. It never contains the host's prose."""
 
     status: Literal["pass", "unavailable", "ambiguous", "stale", "candidate"]
     scope_id: str
     revision: int
     first: MemorySource | None = None
-    edit: MemorySource | None = None
-    via: MemorySource | None = None
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
         if self.status != "candidate" or self.scope_id != scope_id or not (await brain.profile_for(scope_id)).memory_routing:
@@ -200,58 +287,117 @@ class Opening:
         return bool(state.get("rev", 0) == self.revision)
 
 
-async def recall_opening(brain: BrainEngine, scope_id: str, *, observer_id: str, question: str) -> Opening:
-    """Resolve one author's likely original and an observed later statement about an edit.
+@dataclass(frozen=True, slots=True)
+class Opening(_View):
+    edit: MemorySource | None = None
+    via: MemorySource | None = None
 
-    Require the same scope after resolving both sources. The caller still has to verify
-    the host's exact words, original roles and delivery receipts before displaying them.
-    """
+
+@dataclass(frozen=True, slots=True)
+class Meaning(_View):
+    """The writer's own delivered interpretations, independent of textual edits."""
+
+    latest: MemorySource | None = None
+    previous: MemorySource | None = None
+    via: MemorySource | None = None
+
+
+async def _dependency(
+    store: StateStore, scope: str, observer: str, root: Row, entry: Row,
+) -> Row | None:
+    """Validate a recorded name change even on a lookup under the old title."""
+    ids = _values(entry, "@via.")
+    if len(ids) != 1:
+        return None
+    rows = await store.find_memory_entries(scope, (), source_ids=sorted(ids), limit=1)
+    if (not rows or "@authorship.rename" not in rows[0]["cues"]
+            or not _active(rows[0], observer, "edit", root["source_id"])):
+        return None
+    rename: Row = rows[0]["source"]
+    if not _before(root, rename) or not _before(rename, entry["source"]):
+        return None
+    return rename
+
+
+async def _read(
+    brain: BrainEngine, scope_id: str, observer: str, question: str, *, personal: bool,
+) -> Opening | Meaning:
     from .provenance import MemorySource
 
     if not isinstance(scope_id, str) or not scope_id.strip():
         raise ValueError("scope_id must be non-empty")
-    _validate_ids(observer_id=observer_id)
-    keys = opening_query(scope_id, question)
+    _validate_ids(observer_id=observer)
+    result_type = Meaning if personal else Opening
+    keys = (meaning_query if personal else opening_query)(scope_id, question)
     if keys is None or not (await brain.profile_for(scope_id)).memory_routing:
-        return Opening("pass", scope_id, 0)
+        return result_type("pass", scope_id, 0)
     state = await brain.store.get_expectation_state(scope_id) or {}
     rev = state.get("rev", 0)
-    unavailable = Opening("unavailable", scope_id, rev)
-    if state.get("source_heads", {}).get("observer_id") != observer_id:
+    unavailable = result_type("unavailable", scope_id, rev)
+    if state.get("source_heads", {}).get("observer_id") != observer:
         return unavailable
     if len(keys["titles"]) > 1:
-        return Opening("ambiguous", scope_id, rev)
-    roots = await _roots(brain.store, scope_id, keys, observer_id)
+        return result_type("ambiguous", scope_id, rev)
+    roots = await _roots(brain.store, scope_id, keys, observer)
     if len(roots) > 1:
-        return Opening("ambiguous", scope_id, rev)
-    if not roots or not _active(roots[0], observer_id, "create"):
+        return result_type("ambiguous", scope_id, rev)
+    if not roots or not _active(roots[0], observer, "create"):
         return unavailable
     root = roots[0]["source"]
-    hits = await brain.store.find_memory_entries(scope_id, ["@edited." + root["source_id"]], limit=1)
-    if not hits or not _active(hits[0], observer_id, "edit", root["source_id"]):
-        return unavailable
-    later = hits[0]["source"]
-    if not _before(root, later):
-        return unavailable
     via = roots[0].get("via")
-    # A later edit may depend on a rename even when the question uses the old title.
-    dependencies = _values(hits[0], "@via.")
-    if dependencies:
-        if len(dependencies) != 1:
-            return unavailable
-        rows = await brain.store.find_memory_entries(scope_id, (), source_ids=sorted(dependencies), limit=1)
-        if (not rows or "@authorship.rename" not in rows[0]["cues"]
-                or not _active(rows[0], observer_id, "edit", root["source_id"])):
-            return unavailable
-        dependency = rows[0]["source"]
-        if not _before(root, dependency) or not _before(dependency, later):
-            return unavailable
-        if via and via != dependency:
-            return unavailable
-        via = dependency
+    kind, index = ("rethink", "@meaning.") if personal else ("edit", "@edited.")
+    hits = await brain.store.find_memory_entries(scope_id, [index + root["source_id"]], limit=2 if personal else 1)
+    accepted: list[Row] = []
+    for hit in hits:
+        later = hit["source"]
+        if not _active(hit, observer, kind, root["source_id"]) or not _before(root, later):
+            break
+        if accepted and not _before(later, accepted[-1]):
+            break
+        if _values(hit, "@via."):
+            rename = await _dependency(brain.store, scope_id, observer, root, hit)
+            if not rename or (via and via != rename):
+                break
+            via = rename
+        accepted.append(later)
+    # A withdrawal is a boundary. Never revive a previous meaning in its place.
+    if not accepted:
+        return unavailable
 
     def ref(record: Row) -> MemorySource:
         return MemorySource.model_validate({k: record.get(k) for k in MemorySource.model_fields})
 
-    result = Opening("candidate", scope_id, rev, ref(root), ref(later), ref(via) if via and via != later else None)
-    return result if await result.is_current(brain, scope_id) else Opening("stale", scope_id, rev)
+    dependency = ref(via) if via and via != accepted[0] else None
+    result: Opening | Meaning
+    if personal:
+        previous = ref(accepted[1]) if len(accepted) > 1 else None
+        result = Meaning("candidate", scope_id, rev, ref(root), ref(accepted[0]), previous, dependency)
+    else:
+        result = Opening("candidate", scope_id, rev, ref(root), ref(accepted[0]), dependency)
+    return result if await result.is_current(brain, scope_id) else result_type("stale", scope_id, rev)
+
+
+async def recall_opening(brain: BrainEngine, scope_id: str, *, observer_id: str, question: str) -> Opening:
+    """Resolve a likely original and a later edit for host inspection."""
+    result = await _read(brain, scope_id, observer_id, question, personal=False)
+    assert isinstance(result, Opening)
+    return result
+
+
+async def recall_meaning(brain: BrainEngine, scope_id: str, *, observer_id: str, question: str) -> Meaning:
+    """Return references to what the author said a work meant to her. No edit is required.
+
+    Resolve the exact host records, including any intermediate rename, check access
+    and delivery, then call is_current before using the result.
+    """
+    result = await _read(brain, scope_id, observer_id, question, personal=True)
+    assert isinstance(result, Meaning)
+    return result
+
+
+async def recall_authorship(
+    brain: BrainEngine, scope_id: str, *, observer_id: str, question: str,
+) -> Opening | Meaning:
+    """Route the reader's question without requiring the host to label its intent."""
+    personal = meaning_query(scope_id, question) is not None
+    return await _read(brain, scope_id, observer_id, question, personal=personal)

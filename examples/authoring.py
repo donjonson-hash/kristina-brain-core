@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from kristina_brain import DEFAULT_PROFILE, AsyncSQLiteStateStore, BrainEngine, FixedClock, MemorySource
-from kristina_brain.authoring import recall_opening
+from kristina_brain.authoring import Meaning, recall_authorship
 
 AUTHOR = "writer"
 SCOPE = "offline"
@@ -24,6 +24,10 @@ class Replay:
     first_index: int | None = None
     edit_index: int | None = None
     quotation: str | None = None
+    meaning_index: int | None = None
+    previous_index: int | None = None
+    meaning_quote: str | None = None
+    previous_quote: str | None = None
 
 
 async def replay(lines: list[str], question: str) -> Replay:
@@ -77,30 +81,40 @@ async def replay(lines: list[str], question: str) -> Replay:
         await brain.start()
         try:
             before = await brain.store.get_expectation_state(SCOPE)
-            result = await recall_opening(brain, SCOPE, observer_id=AUTHOR, question=question)
+            result = await recall_authorship(brain, SCOPE, observer_id=AUTHOR, question=question)
             if before != await brain.store.get_expectation_state(SCOPE):
                 raise RuntimeError("The read changed memory")
             events = (tuple(kinds), tuple(bases))
-            if result.status != "candidate" or not result.first or not result.edit:
+            if result.status != "candidate" or not result.first:
                 return Replay(*events, result.status)
             # Receipt, observer, role, event and timestamp all participate in the journal key.
-            first, edit = journal.get(result.first), journal.get(result.edit)
-            if result.via and not journal.get(result.via):
+            prior = result.previous if isinstance(result, Meaning) else None
+            target = result.latest if isinstance(result, Meaning) else result.edit
+            if target is None or not all(journal.get(src) for src in (result.via, prior) if src):
                 return Replay(*events, "stale")
-            if not first or not edit or not await result.is_current(brain, SCOPE):
+            first, later = journal.get(result.first), journal.get(target)
+            if not first or not later or not await result.is_current(brain, SCOPE):
                 return Replay(*events, "stale")
-            if len(first) > 240:
+            if max(len(first), len(later), len(journal[prior]) if prior else 0) > 240:
                 return Replay(*events, "oversize")
-            return Replay(*events, "candidate", indices[result.first.source_id], indices[result.edit.source_id], first)
+            if isinstance(result, Meaning):
+                return Replay(
+                    *events, "candidate", indices[result.first.source_id], quotation=first,
+                    meaning_index=indices[target.source_id], previous_index=indices[prior.source_id] if prior else None,
+                    meaning_quote=later, previous_quote=journal[prior] if prior else None,
+                )
+            return Replay(*events, "candidate", indices[result.first.source_id], indices[target.source_id], first)
         finally:
             await brain.shutdown()
 
 
 if __name__ == "__main__":
-    print(asyncio.run(replay([
+    story = [
         "Я написала рассказ «Ключ». На столе две чашки.",
         "Я переписала рассказ «Ключ». На столе теперь двенадцать чашек.",
         "Мне снилось, что в рассказе «Ключ» чашки ожили.",
         "Помню, в первом варианте «Ключ» у меня было двадцать три чашки.",
         "Теперь я понимаю рассказ «Ключ» иначе. Он о том, как перестать быть гостьей.",
-    ], "Сколько чашек было в первой версии рассказа «Ключ»?")))
+    ]
+    for prompt in ("Сколько чашек было в первой версии рассказа «Ключ»?", "Что для тебя значит рассказ «Ключ»?"):
+        print(asyncio.run(replay(story, prompt)))

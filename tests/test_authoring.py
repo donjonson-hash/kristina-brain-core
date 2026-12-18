@@ -227,3 +227,79 @@ async def test_a_new_untitled_piece_blocks_a_single_false_match_on_shared_detail
     result = await PLAY(texts, question)
     assert result.kinds[:2] == ("create", "create")
     assert result.first_index != 0 and result.edit_index != 2
+
+
+async def test_personal_meaning_keeps_the_prior_view_but_is_not_an_edit():
+    story = [
+        OPEN,
+        "Для меня рассказ «Дорога» теперь о том, как трудно просить о помощи.",
+        "Мне снилось, что рассказ «Дорога» на самом деле про остров.",
+        "Я помню, что когда-то понимала «Дорогу» иначе.",
+        "Я поняла, что рассказ «Дорога» для меня про право вернуться.",
+        "Редактор говорит, что «Дорога» для меня про разлуку.",
+    ]
+    view = await PLAY(story, "Как изменился для тебя смысл рассказа «Дорога»?")
+    assert (view.first_index, view.previous_index, view.meaning_index) == (0, 1, 4)
+    assert view.previous_quote == story[1] and view.meaning_quote == story[4]
+    assert view.edit_index is None and view.quotation == OPEN
+    assert (await PLAY(story, Q)).quotation is None
+
+
+async def test_meaning_never_comes_from_a_dream_agent_guess_or_reader_request():
+    lines = [
+        OPEN, EDIT,
+        "Во сне я поняла, что для меня «Дорога» про тоску.",
+        "Я не поняла, что для меня значит «Дорога».",
+        "Подруга сказала, будто для меня «Дорога» про ревность.",
+        "Хочу решить, чем станет для меня рассказ «Дорога».",
+        "В первом варианте «Дорога» была о борьбе со стихией.",
+    ]
+    view = await PLAY(lines, "В чём для тебя смысл рассказа «Дорога»?")
+    assert view.quotation is None and view.meaning_quote is None
+    own = [OPEN, "Теперь я понимаю рассказ «Дорога» иначе. Для меня он о выборе."]
+    for question in ("Что для меня значит «Дорога»?", "Придумай новый смысл рассказа «Дорога»?",
+                     "Что для тебя значат «Дорога» и «Отлив»?"):
+        assert (await PLAY(own, question)).meaning_quote is None
+
+
+async def test_distinct_actors_same_setting_and_action_do_not_exchange_edits():
+    left = "Я написала сказку про часовщика, который в башне зажигает фонарь."
+    right = "Я написала сказку про художника, который в башне зажигает свечу."
+    lines = [left, right, "В сказке про художника я заменила свечу на звезду."]
+    absent = await PLAY(lines, "Что зажигал часовщик в башне в первом варианте сказки?")
+    found = await PLAY(lines, "Что зажигал художник в башне в первом варианте сказки?")
+    assert absent.quotation is None
+    assert found.quotation == right and found.edit_index == 2
+    assert (await PLAY(lines, "Что зажигали в башне в первой версии?")).quotation is None
+
+
+async def test_no_character_speech_or_editor_perspective_as_the_writers_reason():
+    own = "Теперь я понимаю рассказ «Дорога» иначе. Для меня он о выборе."
+    character = "В рассказе «Дорога» героиня шепчет: теперь я поняла, что это про дом."
+    lines = [OPEN, EDIT, own, character]
+    result = await PLAY(lines, "Что для тебя означает «Дорога»?")
+    assert result.meaning_quote == own
+    assert (await PLAY(lines, "Что теперь означает «Дорога» для редактора?")).meaning_quote is None
+    edited = await PLAY(lines, "Что ты изменила в первой версии рассказа «Дорога»?")
+    assert edited.edit_index == 1 and edited.meaning_index is None
+
+
+async def test_opposite_directions_of_the_same_action_are_distinct():
+    first = "Я написала сказку о том, как художник учит пекаря петь."
+    second = "Я сочинила другую сказку. Пекарь учит художника петь."
+    change = "Я переписала сказку, где художник учит пекаря петь. Теперь они танцуют."
+    story = [first, second, change]
+    right = await PLAY(story, "Что было в самом первом варианте сказки, где пекарь учится петь у художника?")
+    wrong = await PLAY(story, "Что было в самом первом варианте сказки, где художник учится петь у пекаря?")
+    assert right.quotation == first and right.edit_index == 2
+    assert wrong.quotation is None
+
+
+async def test_similar_word_prefix_cannot_override_competing_location():
+    lines = [
+        "Я написала зарисовку о кладоискателе, который находит компас под мостом.",
+        "Я написала зарисовку о кладоискателе, который обнаружил компас под лестницей.",
+        "В зарисовке с мостом я вычеркнула компас и вписала вместо него часы.",
+    ]
+    assert (await PLAY(lines, "Что было в первой зарисовке о находке кладоискателя под лестницей?")).quotation is None
+    assert (await PLAY(lines, "Что было в первой зарисовке о кладоискателе под мостом?")).quotation == lines[0]

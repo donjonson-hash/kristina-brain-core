@@ -5,11 +5,13 @@ import hashlib
 import re
 from typing import Any, Literal
 
+from .event_roles_ru import event_roles, own_meaning, seeks_meaning
+
 Kind = Literal["create", "edit", "recall", "rethink", "imagine", "other"]
 
 _TITLE = re.compile(r'«([^«»]{1,100})»|“([^“”]{1,100})”|"([^"]{1,100})"')
 _WORK = re.compile(
-    r"\b(?:роман|повест|рассказ|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
+    r"\b(?:роман|повест|рассказ|басн|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
     r"заметк|глав|эпизод|пролог|сборник|миниатюр|сценари|комикс|зарисовк|песн|баллад|финал|"
     r"эссе|чернов|вариант|наброс|эскиз|действи|абзац|рукопис|главк|верси|редакци|макет|"
     r"радиопьес|постановк|завязк|повествовани|вступлени|детектив|комеди|драм|притч|мультфильм|"
@@ -69,7 +71,7 @@ _COMMON = re.compile(
     r"како|кака|каки|скол|вспо|помн|сейчас|тепе|очен|само|самы|был|мне|свои|этом|этой|этот|"
     r"меня|тебя|тебе|мое|тво|сво|писа|напи|сказ|гово|начи|пере|пока|когда|стоя|оста|ново|"
     r"колич|числ|вмес|прид|страниц|запи|назв|преж|друг|дела|стал|тако|сдел|спер|один|одна|"
-    r"две|три|четы|пять|шест|семь|восе|девя|деся|двад|боль|мень|снов|вече|почт|знак|очен)"
+    r"две|три|четы|пять|шест|семь|восе|девя|деся|двад|боль|мень|снов|вече|почти|знак|очен)"
 )
 
 
@@ -98,7 +100,7 @@ _LIGHT = re.compile(
     r"^(?:(?:после|вместо|почти|пока|потом|если|чтобы|всего|года|году|годы|куда|даже|котор\w*|"
     r"сво\w*|наш\w*|больше|всегда|опять|назад|снова|уже|сразу|только|наконец|там|еще|"
     r"сдела\w*|теперь|тоже|тогда|вчера|немного|сегодня|сейчас|младш\w*|старш\w*|нов\w*|"
-    r"сам\w*|весь|кажд\w*|так\w*|двух|трех|четыр\w*|несколько|правк\w*|конец|конц\w*|"
+    r"сам\w*|весь|кажд\w*|так\w*|двух|трех|четыр\w*|несколько|правк\w*|конец|конц(?:а|у|е|ом|ы|ов|ах)?|последн\w*|"
     r"строк\w*|строч\w*|назв\w*|загол\w*|поряд\w*|назвал\w*)|\w+(?:ется|ются|лась|лись|ает|ают|ит|ят|ить|ать))$"
 )
 
@@ -113,10 +115,13 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     def key(word: str) -> str:
         return hashlib.sha256((scope + "\0" + word).encode()).hexdigest()[:32]
 
+    def ignore(word: str) -> bool:
+        return any(p.match(word) for p in (_COMMON, _WORK, _CREATE, _EDIT))
+
     tokens = [
         w
         for w in re.findall(r"[а-яa-z]{4,}", body)
-        if not any(p.match(w) for p in (_COMMON, _WORK, _CREATE, _EDIT))
+        if not ignore(w)
     ]
     words = [re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", w)[:4] for w in tokens]
     details = dict.fromkeys(_detail(w) for w in tokens if not _LIGHT.match(w))
@@ -126,6 +131,7 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
     if not about:
         about = re.search(r"\b(?:сцену|эпизод|главу) (?:в|на) ([а-яa-z]{4,})\b", body)
     return {
+        "roles": event_roles(body, stem=lambda w: _ENDING.sub("", w), ignore=ignore, key=key),
         "part": part,
         "details": [key(x) for x in details][:16],
         "about": key(about[1][:4]) if about and not _COMMON.match(about[1]) else None,
@@ -153,6 +159,11 @@ def _classify(body: str, titled: bool) -> Kind:
     negated = any(
         re.search(r"\bне (?:\w+ ){0,2}$", body[:m.start()]) for rule in (_CREATE, _EDIT) for m in rule.finditer(body)
     )
+    # A guess about the original is still a recollection, even if it starts
+    # like a personal interpretation ("сейчас мне кажется ...").
+    if (re.search(r"\bмне (?:сейчас |теперь )?кажется\b", body)
+            and (_EARLY.search(body) or re.search(r"\bс (?:самого )?начала\b", body))):
+        return "recall"
     # Rereading is evidence of a new interpretation only when there is a change of view.
     if creative and not _EDIT.search(body) and re.search(
         r"\b(?:перечитала|перечла|прочла|прочитала|перечитыва\w*)\b", body,
@@ -170,6 +181,10 @@ def _classify(body: str, titled: bool) -> Kind:
     if re.search(r"\b(?:заменила|перенесла|сдвинула) .{1,50} (?:на|в|за|из|под) ", body):
         # With no writing vocabulary, require subject overlap before linking it.
         return "edit"
+    if creative and re.search(r"\bдописала (?:\w+ ){0,2}(?:строфу|абзац|сцену|строку|главу) к\b", body):
+        return "edit"
+    if creative and re.search(r"\b(?:в другом|в другой|в еще одном|в еще одной) \w+ (?:я )?описала\b", body):
+        return "create"
     if _EDIT.search(body) and (
         creative or _EDIT_ACTION.search(body) or re.search(r"\b(?:теперь|вместо|заново|стало|остал\w*)\b", body)
     ):
@@ -231,6 +246,11 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
         return None
     body, titles = _split(text)
     kind = _classify(body, bool(titles))
+    personal = (own_meaning(body) and not _IMAGINE.search(body) and not _RECOLLECTION.search(body)
+                and not _EDIT.search(body) and kind != "create"
+                and (bool(titles) or bool(_WORK.search(body)) or kind == "rethink"))
+    if personal:
+        kind = "rethink"
     renaming = _RENAME.search(body) or re.search(r"\bдала .{0,50}другое название\b", body)
     if titles and renaming and kind not in ("imagine", "recall", "rethink"):
         return _rename(scope, text, body, titles)
@@ -244,6 +264,7 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     if kind == "edit" and previous and not titles and len(re.findall(r"\bна\b", body.split(".")[0])) == 1:
         association = previous[1] + ". " + body[previous.end():].partition(".")[2]
     return {
+        "personal": personal,
         "needs_topic": kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body)),
         "kind": kind, "retrospective": bool(_EARLY.search(body)),
         "implicit_edit": kind == "edit" and bool(_EDIT_ACTION.search(body)) and not _WORK.search(body),
@@ -263,3 +284,13 @@ def opening_query(scope: str, question: str) -> dict[str, Any] | None:
     ):
         return None
     return _keys(scope, body, titles)
+
+
+def meaning_query(scope: str, question: str) -> dict[str, Any] | None:
+    """Only accept a reader asking how the author interprets her own work."""
+    if len(question) > 512 or "?" not in question:
+        return None
+    body, titles = _split(question)
+    if not seeks_meaning(body) or _IMAGINE.search(body):
+        return None
+    return {**_keys(scope, body, titles), "personal": True}
