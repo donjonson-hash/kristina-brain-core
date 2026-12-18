@@ -5,6 +5,7 @@ this boundary. An interpretation never writes a scene fact or schedules work.
 """
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, Self
 
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from .clock import ClockProvider
 from .expectations import ExpectationConflict, _validate_ids
-from .routing import route
+from .routing import route, work_cue
 from .state_store import StateStore
 
 Row = dict[str, Any]
@@ -64,6 +65,46 @@ class MemorySource(_Record):
         elif self.author_id == self.observer_id or self.delivery_id is not None or self.kind == "statement":
             raise ValueError("observations require an external author and no reply receipt")
         return self
+
+
+class RevisionRef(_Record):
+    """Identify a delivered source at a specific dialogue revision, even across resets."""
+
+    source_id: OpaqueId
+    revision: int = Field(ge=1)
+    scope_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @classmethod
+    def in_scope(cls, scope_id: str, *, source_id: str, revision: int) -> RevisionRef:
+        """Disambiguate coincident local identifiers. The host still authenticates scope_id."""
+        return cls(source_id=source_id, revision=revision, scope_hash=hashlib.sha256(scope_id.encode()).hexdigest())
+
+
+class WorkRevision(_Record):
+    """An explicit authoring event. Null means the host witnessed the original."""
+
+    work_id: OpaqueId
+    previous: RevisionRef | None  # Required. Missing metadata never creates a first version.
+
+    async def check_parent(
+        self, store: StateStore, scope_id: str, source: MemorySource, revision: int,
+    ) -> None:
+        if source.channel != "reply" or source.kind != "statement":
+            raise ExpectationConflict("only a delivered author's statement can record a work revision")
+        heads = await store.find_memory_entries(scope_id, [work_cue(self.work_id)], limit=1)
+        if not heads and self.previous is None:
+            return
+        if not heads or self.previous is None:
+            raise ExpectationConflict("work has no matching predecessor in this relationship")
+        head = heads[0]["source"]
+        if (
+            self.previous != RevisionRef.in_scope(scope_id, source_id=head["source_id"], revision=head["revision"])
+            or head.get("work_revision", {}).get("work_id") != self.work_id
+            or head["channel"] != "reply" or head["kind"] != "statement" or not head.get("delivery_id")
+            or head["observer_id"] != source.observer_id or head["author_id"] != source.author_id
+            or self.previous.revision >= revision or datetime.fromisoformat(head["occurred_at"]) > source.occurred_at
+        ):
+            raise ExpectationConflict("expected the current version of this work by the same author")
 
 
 class MemoryInterpretation(_Record):
@@ -129,20 +170,38 @@ class MemoryJournal:
             raise ValueError("scope_id must be non-empty")
         return await self.store.get_expectation_state(scope_id) or {}
 
-    async def record(self, scope_id: str, source: MemorySource) -> Row:
+    async def record(
+        self, scope_id: str, source: MemorySource, *, work_revision: WorkRevision | None = None,
+    ) -> Row:
         source = MemorySource.model_validate(source)
         request = source.model_dump(mode="json")
+        if work_revision is not None:
+            work_revision = WorkRevision.model_validate(work_revision)
+        link = work_revision.model_dump(mode="json") if work_revision else None
         for _ in range(8):
             state = await self._state(scope_id)
             entry = await self.store.get_memory_entry(scope_id, source.source_id)
             if entry:
-                if _same(entry["source"], request):
+                if _same(entry["source"], request) and entry["source"].get("work_revision") == link:
                     return {"applied": False, "source": entry["source"]}
                 raise ExpectationConflict("source_id already identifies a different event")
             dialogue = await self.store.get_dialogue_state(scope_id) or {}
-            revision = _anchor(state, dialogue, source)
+            try:
+                revision = _anchor(state, dialogue, source)
+                if work_revision is not None:
+                    # Re-read the head inside every CAS attempt. Do not rebase a losing edit.
+                    await work_revision.check_parent(self.store, scope_id, source, revision)
+            except ExpectationConflict:
+                # A concurrent retry may have committed and advanced the conversation.
+                if (await self._state(scope_id)).get("rev") != state.get("rev"):
+                    continue
+                raise
             record = {**request, "schema_version": 1, "revision": revision}
+            if link is not None:
+                record["work_revision"] = link
             notes, cues = route(record, dialogue, self.clock.now_utc())
+            if work_revision is not None and not notes:
+                raise ExpectationConflict("work revisions require a routed turn")
             options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}
             heads = {
                 **state.get("source_heads", {}), "observer_id": source.observer_id,

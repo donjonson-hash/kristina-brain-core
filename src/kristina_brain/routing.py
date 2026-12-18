@@ -102,6 +102,11 @@ def _reading(source: Row, zone: str, reason: str, sequence: int, now: datetime) 
     }
 
 
+def work_cue(work_id: str, *, first: bool = False) -> str:
+    """Private index namespaces. Neither is accepted as a public memory cue."""
+    return ("@work-first:" if first else "@work:") + work_id
+
+
 def route(source: Row, dialogue: Row, now: datetime) -> tuple[list[Row], list[str]]:
     """Apply independent rules. The trusted source type gates every inference."""
     channel, kind = source["channel"], source["kind"]
@@ -127,6 +132,11 @@ def route(source: Row, dialogue: Row, now: datetime) -> tuple[list[Row], list[st
                 zones["procedural"] = "observed-sequence"
         if own:
             zones["autobiographical"] = "delivered-statement"
+            link = source.get("work_revision")
+            if link is not None:
+                labels.add(work_cue(link["work_id"]))
+                if link["previous"] is None:
+                    labels.add(work_cue(link["work_id"], first=True))
             if signals.get("future"):
                 zones["prospective"] = "possible-plan"
         if kind in {"fiction", "dream"}:

@@ -68,13 +68,14 @@ from .pacing import ResponsePacingEngine
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
-from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
+from .provenance import MemoryInterpretation, MemoryJournal, MemorySource, WorkRevision
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import ProactiveScheduleRecord, StateStore
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
+from .work_revisions import WorkVersions, read_work_versions
 from .world import WorldStateAnchor
 
 logger = logging.getLogger(__name__)
@@ -1358,9 +1359,15 @@ class BrainEngine:
             agent_timezone=agent_timezone,
         )
 
-    async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
-        """Register an immutable reference to the latest observation or delivered reply."""
-        return await self._journal.record(scope_id, source)
+    async def record_memory_source(
+        self, scope_id: str, *, source: MemorySource, work_revision: WorkRevision | None = None,
+    ) -> dict[str, Any]:
+        """Register a source and its optional authoring link together in one transaction."""
+        return await self._journal.record(scope_id, source, work_revision=work_revision)
+
+    async def work_versions(self, scope_id: str, *, observer_id: str, work_id: str) -> WorkVersions:
+        """Read the first and latest linked statements for one work in this relationship."""
+        return await read_work_versions(self, scope_id, observer_id=observer_id, work_id=work_id)
 
     async def interpret_memory(
         self, scope_id: str, *, interpretation: MemoryInterpretation,
