@@ -103,6 +103,62 @@ _ENDING = re.compile(
 )
 
 
+# These families expand lookup only. Keep the existing stored form, including
+# older aliases and conflict markers. Never apply this to a character or a prop.
+_TITLE_FAMILIES = (
+    "один одна одно одни одного одной одному одну одним одних одними одном",
+    "два две двух двум двумя",
+    "три трех трем тремя",
+    "четыре четырех четырем четырьмя",
+    "пять пяти пятью",
+    "шесть шести шестью",
+    "семь семи",  # семью may also refer to a family
+    "восемь восьми восемью восьмью",
+    "девять девяти девятью",
+    "десять десяти десятью",
+    "алый алая алое алые алого алому алым алом алой алую алых алыми",
+    "злой злая злое злые злого злому злым злом злую злых злыми",
+    "лед льда льду льдом льде",
+    "сон сна сну сном сне сны снов снам снами снах",
+    "день дня дню днем дне дни дней дням днями днях",
+    "огонь огня огню огнем огне огни огней огням огнями огнях",
+    "ветер ветра ветру ветром ветре ветры ветров ветрам ветрами ветрах",
+    "камень камня камню камнем камне камни камней камням камнями камнях",
+    "орел орла орлу орлом орле орлы орлов орлам орлами орлах",
+    "окно окна окну окном окне окон окнам окнами окнах",
+    "письмо письма письму письмом письме писем письмам письмами письмах",
+    "сердце сердца сердцу сердцем сердец сердцам сердцами сердцах",
+    # Only attested alternations. In e.g. поток the vowel is stable.
+    *(
+        f"{noun} " + " ".join(noun[:-2] + ending for ending in ("ка", "ку", "ком", "ке", "ки", "ков", "кам", "ками", "ках"))
+        for noun in (
+            "переулок", "замок", "островок", "лепесток", "песок", "листок", "горшок", "платок", "узелок",
+            "цветок", "замочек", "листочек", "цветочек", "платочек",
+        )
+    ),
+)
+_MAX_TITLE_FORMS = 64
+_TITLE_VARIANTS = {
+    word: tuple(dict.fromkeys(_ENDING.sub("", variant) for variant in family.split()))
+    for family in _TITLE_FAMILIES for word in family.split()
+}
+
+
+def _title_forms(title: str) -> list[str]:
+    """Enumerate whole legacy keys, keeping punctuation, order and other words intact."""
+    forms = [""]
+    for token in re.split(r"(\b[а-я]+\b)", title):
+        variants = _TITLE_VARIANTS.get(token)
+        if not variants:
+            stem = _ENDING.sub("", token)
+            variants = (stem, token[:-3]) if re.fullmatch(r"[а-я]{3,}[ая]ми", token) else (stem,)
+        if len(forms) * len(variants) > _MAX_TITLE_FORMS:
+            # Don't select from a truncated shortlist.
+            return []
+        forms = [prefix + part for prefix in forms for part in variants]
+    return forms
+
+
 # A second, stricter channel than four-letter subject prefixes. Drop common
 # connective words and verb forms. Repeated variants of one detail count once.
 _LIGHT = re.compile(
@@ -185,6 +241,7 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
         "about": key(about[1][:4]) if about and not _COMMON.match(about[1]) else None,
         "titles": sorted({key(x) for x in titles})[:2],
         "form": key(_ENDING.sub("", titles[0])) if titles else None,
+        "forms": [key(x) for x in _title_forms(titles[0])] if titles else [],
         "subjects": [key(x) for x in dict.fromkeys(words)][:16],
     }
 
@@ -313,7 +370,7 @@ def _rename(scope: str, text: str, body: str, titles: list[str]) -> dict[str, An
     old = _keys(scope, body, titles[:-1])
     new = _keys(scope, "", titles[-1:])
     return {
-        **old, "alias": {"title": new["titles"][0], "form": new["form"]},
+        **old, "alias": {"title": new["titles"][0], "form": new["form"], "forms": new["forms"]},
         "kind": "edit", "needs_topic": False, "retrospective": False, "implicit_edit": False,
     }
 

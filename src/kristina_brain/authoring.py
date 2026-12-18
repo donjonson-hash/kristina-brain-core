@@ -19,7 +19,7 @@ _PREFIX = "authorship.v1."
 
 
 def _markers(keys: Row, index: str, *, query: bool) -> list[str]:
-    """An explicit title must match exactly. An untitled mention can match by topic."""
+    """Check exact titles before inflections. An untitled mention can match by topic."""
     title = [f"@{index}.title.{key}" for key in keys["titles"]]
     if title and query:
         return title
@@ -57,13 +57,19 @@ def _values(entry: Row, prefix: str) -> set[str]:
     return {cue.removeprefix(prefix) for cue in entry["cues"] if cue.startswith(prefix)}
 
 
+def _forms(keys: Row) -> list[str]:
+    # A pending hint written by the earlier reader has only its single form.
+    return list(keys.get("forms", [keys["form"]] if keys["form"] else []))
+
+
 async def _named(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
     # Titles and renames share a namespace. A second match always vetoes the choice.
     cues = _markers(keys, "draft", query=True)
-    cues.append(f"@draft.conflict.{keys['form']}")
+    forms = _forms(keys)
+    cues.extend(f"@draft.conflict.{form}" for form in forms or [keys["form"]])
     matches = await store.find_memory_entries(scope, cues, limit=2)
-    if not matches and keys["form"]:
-        matches = await store.find_memory_entries(scope, [f"@draft.form.{keys['form']}"], limit=2)
+    if not matches and forms:
+        matches = await store.find_memory_entries(scope, [f"@draft.form.{form}" for form in forms], limit=2)
     if len(matches) != 1 or "@authorship.rename" not in matches[0]["cues"]:
         return matches
     rename = matches[0]
@@ -326,8 +332,9 @@ async def append_reading(
     if kind == "create" and hints["retrospective"]:
         # A later account of the first version cannot replace a prior mention of that work.
         prior = _markers(hints, "mentioned", query=True)
-        if hints["form"]:
-            prior.append(f"@mentioned.form.{hints['form']}")
+        if hints["form"] and not _forms(hints):
+            return
+        prior.extend(f"@mentioned.form.{form}" for form in _forms(hints))
         if prior and await store.find_memory_entries(scope, prior, limit=1):
             kind = "recall"
     if kind == "create":
@@ -351,11 +358,12 @@ async def append_reading(
         alias = hints.get("alias")
         if alias and len(roots) == 1:
             # Do not chain renames or turn a second project's title into an alias.
-            occupied = [f"@draft.{field}.{alias[field]}" for field in ("title", "form")]
-            occupied.append(f"@draft.conflict.{alias['form']}")
-            if await store.find_memory_entries(scope, occupied, limit=1):
+            forms = _forms(alias)
+            occupied = [f"@draft.title.{alias['title']}"]
+            occupied.extend(f"@draft.{field}.{form}" for form in forms for field in ("form", "conflict"))
+            if not forms or await store.find_memory_entries(scope, occupied, limit=1):
                 # Keep a veto so the next turn cannot silently edit the other work.
-                cues.append(f"@draft.conflict.{alias['form']}")
+                cues.extend(f"@draft.conflict.{form}" for form in forms or [alias["form"]])
                 roots = []
             elif "via" in roots[0]:
                 roots = []
