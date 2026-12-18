@@ -28,6 +28,7 @@ from .autonomy import (
 )
 from .characters import compose_profile, is_default_id, profile_to_dict, tenant_default_id, validate_sheet
 from .clock import ClockProvider, SystemClock
+from .convictions import infer as infer_conviction
 from .detail_recall import episode_cues
 from .dialogue import (
     apply_assistant_turn,
@@ -1454,6 +1455,7 @@ class BrainEngine:
         infer_authorship: bool = False,
         infer_episode: bool = False,
         infer_reading_change: bool = False,
+        infer_convictions: bool = False,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1486,6 +1488,10 @@ class BrainEngine:
                 change = reading_change_signals(scope_id, reply_text, hints)
                 if change:
                     signals["reading_change"] = change
+        if signals is not None and infer_convictions:
+            conviction = infer_conviction(scope_id, reply_text)
+            if conviction:
+                signals["conviction"] = conviction
         if signals is not None and infer_episode and "authorship" not in signals:
             signals["episode_details"] = episode_cues(scope_id, reply_text)
         stage(updated, "reply", signals)
