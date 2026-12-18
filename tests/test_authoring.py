@@ -378,3 +378,27 @@ async def test_revisiting_a_character_and_changing_a_clue_do_not_cross_indices()
     sources = [initial, later, clue]
     assert (await PLAY(sources, q)).edit_index == 2
     assert (await PLAY(sources, "Что для тебя значит «Снег»?")).meaning_quote == later
+
+
+async def test_a_new_focus_can_identify_an_untitled_work_but_mixed_evidence_cannot():
+    first = "Я написала рассказ про Марию, которая в метель нашла в ангаре потерянную брошку у кабины пилота."
+    second = "Я написала другой рассказ про Катю, которая на перроне потеряла чемодан."
+    edit = "В рассказе про ангар я перенесла находку брошки из кабины в карман пилота."
+    mixed = "В рассказе про ангар я переделала сцену с чемоданом на перроне."
+    question = "Что было в изначальной версии рассказа про Марию?"
+    for texts in ([first], [second, first], [first, second]):
+        hit = await PLAY([*texts, edit], question)
+        assert hit.quotation == first and hit.bases[-1] == texts.index(first)
+    conflict = await PLAY([first, second, mixed], question)
+    assert conflict.quotation is None and conflict.bases[-1] is None
+
+
+async def test_a_prop_shared_by_two_genres_cannot_redirect_a_revision():
+    poem = "Я написала стихотворение. В порту моряк чинит алый зонт у лодки в память о матери."
+    tale = "Я сочинила легенду, ещё не придумала названия. На пляже девочка с алым зонтом машет матери в лодке."
+    edit = "Я изменила в легенде сигнал девочки. Теперь она раскрывает алый зонт, чтобы мать увидела его из лодки."
+    result = await PLAY([poem, tale, edit], "Что в первой версии твоей легенды делала девочка на пляже?")
+    assert result.kinds == ("create", "create", "edit")
+    assert result.bases[-1] == 1 and result.quotation == tale
+    other = await PLAY([poem, tale, edit], "Что чинил моряк в первой версии стихотворения?")
+    assert other.quotation is None

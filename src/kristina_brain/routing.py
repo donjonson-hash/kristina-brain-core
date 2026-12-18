@@ -137,6 +137,8 @@ def route(source: Row, dialogue: Row, now: datetime) -> tuple[list[Row], list[st
                 labels.add(work_cue(link["work_id"]))
                 if link["previous"] is None:
                     labels.add(work_cue(link["work_id"], first=True))
+            else:
+                labels.update(signals.get("episode_details", ()))
             if signals.get("future"):
                 zones["prospective"] = "possible-plan"
         if kind in {"fiction", "dream"}:

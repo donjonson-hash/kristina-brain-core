@@ -28,6 +28,7 @@ from .autonomy import (
 )
 from .characters import compose_profile, is_default_id, profile_to_dict, tenant_default_id, validate_sheet
 from .clock import ClockProvider, SystemClock
+from .detail_recall import episode_cues
 from .dialogue import (
     apply_assistant_turn,
     apply_user_turn,
@@ -1450,6 +1451,7 @@ class BrainEngine:
         pause_hours: float | None = None,
         memory_cues: list[str] | None = None,
         infer_authorship: bool = False,
+        infer_episode: bool = False,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1478,6 +1480,8 @@ class BrainEngine:
             hints = infer_russian_authorship(scope_id, reply_text)
             if hints:
                 signals["authorship"] = hints
+        if signals is not None and infer_episode and "authorship" not in signals:
+            signals["episode_details"] = episode_cues(scope_id, reply_text)
         stage(updated, "reply", signals)
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()

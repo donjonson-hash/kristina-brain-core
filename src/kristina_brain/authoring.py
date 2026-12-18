@@ -144,6 +144,41 @@ def _contrast(keys: Row, matches: list[Row]) -> Row | None:
     return None
 
 
+def _detail_match(keys: Row, rows: list[Row]) -> list[Row] | None:
+    """Check the whole shortlist before accepting a change of subject.
+
+    A single draft must account for all overlapping details. Two exclusive
+    details belonging to different drafts are a veto, even when one wins a
+    majority. A topic and its inflected form are one piece of evidence.
+    """
+    if not rows or any(_values(row, "@draft.title.") for row in rows):
+        return None
+    wanted = set(keys["details"])
+    overlaps = [wanted & _values(row, "@draft.detail.") for row in rows]
+    covered = set().union(*overlaps)
+    if len(covered) < 2:
+        return None
+    winners = [i for i, overlap in enumerate(overlaps) if overlap == covered]
+    if not winners:
+        return rows
+    if len(winners) != 1:
+        return None
+    index = winners[0]
+    best = rows[index]
+    unique = covered.difference(*(hits for i, hits in enumerate(overlaps) if i != index))
+    if not unique:
+        return None
+    if keys["about"] and set(keys.get("focus", ())).isdisjoint(covered):
+        return None
+    # An incidental setting is not sufficient to displace a declared topic
+    # in a lone work. Require independent support from the same original.
+    declared = _values(best, "@draft.about.")
+    if keys["about"] and declared and keys["about"] not in declared and not keys.get("part"):
+        if len(rows) == 1 and (len(covered) < 3 or "@draft.single" not in best["cues"]):
+            return None
+    return [best]
+
+
 async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> list[Row]:
     matches = await _by_subject(store, scope, keys, observer)
     roles = _role_keys(keys)
@@ -151,32 +186,48 @@ async def _roots(store: StateStore, scope: str, keys: Row, observer: str) -> lis
         return matches
     if len(matches) > 8:
         return matches
-    if len(matches) == 1:
-        # An explicit subject can match just four letters of an unrelated
-        # verb. Do not certify it if a second draft better fits the details.
-        if keys["about"] and not keys.get("kind") and len(keys["details"]) >= 2:
-            detail_keys = [f"@draft.detail.{v}" for v in keys["details"]]
-            rivals = await store.find_memory_entries(scope, detail_keys, limit=9)
-            preferred = _contrast(keys, rivals)
-            if len(rivals) > 8:
-                return rivals
-            if preferred and preferred["source"]["source_id"] != matches[0]["source"]["source_id"]:
-                # Name inflection can make a short subject prefix match only
-                # the rival. A unique pair of additional details can resolve it.
-                return await _by_details(store, scope, keys) or rivals
-        return matches
-    # Compare like with like. A person mentioned as someone else's relative or
-    # as the recipient of a gift must not get a second vote as the actor.
+    # Consider the full union even after a unique short-prefix hit. The
+    # other details can belong to a rival that prefix lookup never examined.
     lookup = list(roles.values()) + [f"@draft.detail.{v}" for v in keys["details"]]
     rows = await store.find_memory_entries(scope, lookup, limit=9)
     if not rows or len(rows) > 8:
         return rows or matches
     actor = roles.get("actor")
     actors = [row for row in rows if actor and actor in row["cues"]]
+    shifted = _detail_match(keys, rows)
+    # A character in the edited scene may also be present in another
+    # work. Prefer the explicitly named genre only with independent support.
+    if (keys.get("kind") == "edit" and keys.get("genre") and not keys["about"]
+            and len(rows) > 1 and all(_values(row, "@draft.genre.") for row in rows)):
+        same = [row for row in rows if keys["genre"] in _values(row, "@draft.genre.")]
+        if len(same) == 1:
+            details = _values(same[0], "@draft.detail.").intersection(keys["details"])
+            exclusive = details.difference(*(_values(r, "@draft.detail.") for r in rows if r != same[0]))
+            if len(details) >= 2 and exclusive and (not shifted or same[0] in shifted):
+                return same
+            return rows
+        if not same:
+            return []
+    if shifted and len(shifted) > 1:
+        # An explicit authorial edit can introduce a new object from
+        # another draft. Require the full subject plus corroboration.
+        if len(matches) == 1 and keys.get("kind") == "edit" and keys.get("replacement"):
+            known = _values(matches[0], "@draft.detail.")
+            if keys.get("about_detail") in known and len(known.intersection(keys["details"])) >= 2:
+                return matches
+        if not keys.get("kind") and not keys.get("about") and len(actors) == 1:
+            # A named actor outranks a secondary prop in a reader question.
+            if _values(actors[0], "@draft.about.").intersection(keys["subjects"]):
+                return actors
+        return shifted
+    if len(matches) == 1:
+        if shifted and shifted[0]["source"]["source_id"] != matches[0]["source"]["source_id"]:
+            return await _by_details(store, scope, keys) or rows
+        return matches
+    if shifted and (not actors or shifted[0] in actors):
+        return shifted
     contrast = _contrast(keys, rows)
     if contrast and keys.get("kind") == "edit" and keys["about"]:
-        # Contrast already requires two originals, shared context and
-        # distinguishing evidence. Inflection may change the short prefix.
         if (keys["about"] not in _values(contrast, "@draft.topic.")
                 and keys.get("about_detail") not in _values(contrast, "@draft.detail.")):
             contrast = None
@@ -240,6 +291,10 @@ async def append_reading(
             kind = "recall"
     if kind == "create":
         cues.append("@authorship.opening")
+        if hints.get("genre") and not hints["titles"]:
+            cues.append(f"@draft.genre.{hints['genre']}")
+        if hints.get("single_sentence"):
+            cues.append("@draft.single")
         cues.extend(_role_keys(hints).values())
         cues.extend(_markers(hints, "draft", query=False))
         cues.extend(f"@draft.detail.{v}" for v in hints.get("details", ()))

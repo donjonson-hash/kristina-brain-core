@@ -11,13 +11,21 @@ Kind = Literal["create", "edit", "recall", "rethink", "imagine", "other"]
 
 _TITLE = re.compile(r'«([^«»]{1,100})»|“([^“”]{1,100})”|"([^"]{1,100})"')
 _WORK = re.compile(
-    r"\b(?:роман|повест|рассказ|истори(?:я|и|ю|ей|й)\b|скетч|юмореск|считалк|басн|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
+    r"\b(?:роман|повест|рассказ|истори(?:я|и|ю|ей|й)\b|скетч|юмореск|считалк|басн|легенд|текст|сюжет|сцен|пьес|новелл|очерк|стих|поэм|сказк|сказоч|"
     r"заметк|глав|эпизод|пролог|сборник|миниатюр|сценари|комикс|зарисовк|песн|баллад|финал|"
     r"эссе|чернов|вариант|наброс|эскиз|действи|абзац|рукопис|главк|верси|редакци|макет|"
     r"радиопьес|постановк|завязк|повествовани|вступлени|детектив|комеди|драм|притч|мультфильм|"
     r"фильм|проект|спектакл|либретто|квест|раскадровк|диалог|книг|книжк|геро[йя]|"
     r"рисунк|рисунок|иллюстрац|картин|серии|сериал|открытк|обложк|плакат|монолог|афиш|портрет)\w*\b"
 )
+# Only use the reporting clause. A genre mentioned in the plot can
+# describe something a character reads.
+_GENRE = re.compile(
+    r"\b(рассказ|очерк|роман|басн|сказк|легенд|стих|притч|пьес|новелл|поэм|повест|миниатюр|баллад)\w*\b"
+)
+_UNNAMED = re.compile(r", (?:(?:пока|еще) )?не (?:придумала|выбрала|подобрала) (?:названи[ея]|заголовок)(?=[.!?]|$)")
+
+
 _EARLY = re.compile(
     r"\b(?:перв\w*|изначал\w*|вначале|сначала|сперва|поначалу|исходн\w*|первоначал\w*|"
     r"начальн\w*|начинал\w*|ранн\w*|впервые|в самом начале|до (?:того|прав\w*|передел\w*|"
@@ -69,7 +77,7 @@ _RECOLLECTION = re.compile(r"\b(?:помню|помнится|припомн\w*|
 _COMMON = re.compile(
     r"^(?:перв|изна|снач|нача|рань|впер|исхо|реда|тогд|позд|пото|нако|кото|сего|толь|"
     r"како|кака|каки|скол|вспо|помн|сейчас|тепе|очен|само|самы|был|мне|свои|этом|этой|этот|"
-    r"меня|тебя|тебе|мое|тво|сво|писа|напи|сказ|гово|начи|пере|пока|когда|стоя|оста|ново|"
+    r"меня|тебя|тебе|мое|тво|сво|писа|напи|сказ|гово|начи|пере(?!прав\w*|ул\w*|езд\w*)|пока|когда|стоя|оста|ново|"
     r"колич|числ|вмес|прид|страниц|запи|назв|преж|друг|дела|стал|тако|сдел|спер|один|одна|"
     r"две|три|четы|пять|шест|семь|восе|девя|деся|двад|боль|мень|снов|вече|почти|знак|очен)"
 )
@@ -100,14 +108,23 @@ _LIGHT = re.compile(
     r"^(?:(?:после|вместо|почти|пока|потом|если|чтобы|всего|года|году|годы|куда|даже|котор\w*|"
     r"сво\w*|наш\w*|больше|всегда|опять|назад|снова|уже|сразу|только|наконец|там|еще|"
     r"сдела\w*|теперь|тоже|тогда|вчера|немного|сегодня|сейчас|младш\w*|старш\w*|нов\w*|"
-    r"сам\w*|весь|кажд\w*|так\w*|двух|трех|четыр\w*|несколько|правк\w*|конец|конц(?:а|у|е|ом|ы|ов|ах)?|последн\w*|"
+    r"сам\w*|одн(?:ой|ою|у|ом|им|ого)|весь|кажд\w*|так\w*|двух|трех|четыр\w*|несколько|правк\w*|конец|конц(?:а|у|е|ом|ы|ов|ах)?|последн\w*|"
     r"строк\w*|строч\w*|назв\w*|загол\w*|поряд\w*|назвал\w*)|\w+(?:ется|ются|лась|лись|ает|ают|ит|ят|ить|ать))$"
 )
 
 
+_SHORT_STOP = frozenset((
+    "она они это его ему нее ней нем эту вам нам вот мой моя мое сам раз еще что где тут как был над под "
+    "две два три кто тот тем тех так для про все чем без при лет или уже нет оно нас вас там эти "
+    "даю дам той том обе них изо вне обо ими всю наш ваш"
+).split())
+_PLURAL = re.compile(r"(?<=[а-я]{3})(?:ами|ями)$")
+_MODIFIER = re.compile(r"(?:ой|ый|ий|ая|ое|ую|юю|ом|ем|ей|ых|их|ого|его|ые|ие)$")
+
+
 def _detail(word: str) -> str:
     # Preserve a longer stem so near-identical prefixes need not denote one detail.
-    stem = _ENDING.sub("", word)
+    stem = _PLURAL.sub("", word) if _PLURAL.search(word) else _ENDING.sub("", word)
     return re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", stem)[:7]
 
 
@@ -124,13 +141,33 @@ def _keys(scope: str, body: str, titles: list[str]) -> dict[str, Any]:
         if not ignore(w)
     ]
     words = [re.sub(r"(?<=[бвгджзклмнпрстфхцчшщ])[ео]к$", "к", w)[:4] for w in tokens]
-    details = dict.fromkeys(_detail(w) for w in tokens if not _LIGHT.match(w))
+    # Index a short noun only as a detail. Pronouns and conjunctions
+    # must not create subject votes, especially when two works overlap.
+    details = dict.fromkeys(
+        _detail(w) for w in re.findall(r"[а-яa-z]{3,}", body)
+        if not ignore(w) and not _LIGHT.match(w)
+        and (len(w) >= 4 or w not in _SHORT_STOP)
+    )
     # An explicit subject is stronger than shared incidental words like "pages".
     about = re.search(r"\b(?:про|о|об) ([а-яa-z]{4,})\b", body)
     part = bool(about and re.search(r"\b(?:ремарк|строк|строф|абзац|фрагмент|сцен)\w* $", body[:about.start()]))
     if not about:
         about = re.search(r"\b(?:сцену|эпизод|главу) (?:в|на) ([а-яa-z]{4,})\b", body)
+    # A modifier can precede the distinguishing noun. Keep both as
+    # alternatives for the same subject, never as two votes for it.
+    focus: list[str] = []
+    if about and (_WORK.fullmatch(about[1]) or about[1] in {"него", "ней", "них", "нем"}):
+        about = None
+    if about and not ignore(about[1]):
+        focus.append(key(_detail(about[1])))
+        if _MODIFIER.search(about[1]) or about[1].endswith(("ние", "нии", "ке")):
+            following = re.match(r" ([а-я]{3,})\b", body[about.end():])
+            if following and following[1] not in _SHORT_STOP and not ignore(following[1]):
+                focus.append(key(_detail(following[1])))
+    genres = set(_GENRE.findall(re.split(r"[.!?]", body, maxsplit=1)[0]))
     return {
+        "genre": key(next(iter(genres))) if len(genres) == 1 else None,
+        "focus": focus,
         "about_detail": key(_detail(about[1])) if about and not ignore(about[1]) else None,
         "roles": event_roles(body, stem=lambda w: _ENDING.sub("", w), ignore=ignore, key=key),
         "part": part,
@@ -280,6 +317,9 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
     body, titles = _split(text)
     body = _VIEW_CHANGE.sub("переосмыслила", body)
     lead = _author_clause(body, bool(titles))
+    if not titles and _FINISHED.search(lead):
+        # "I wrote a story, I haven't chosen a title" only negates naming.
+        lead = _UNNAMED.sub("", lead)
     kind = _classify(lead, bool(titles))
     personal = (own_meaning(body) and not _IMAGINE.search(body) and not _RECOLLECTION.search(body)
                 and not _EDIT.search(body) and (kind != "create" or not _CREATE.search(lead))
@@ -302,9 +342,13 @@ def infer(scope: str, text: str) -> dict[str, Any] | None:
         description, _, explanation = body.partition(".")
         if explanation and _WORK.search(description) and re.search(r"\bсмысл\w*\b", description):
             association = description
-    if kind == "edit" and previous and not titles and len(re.findall(r"\bна\b", body.split(".")[0])) == 1:
+    if (kind == "edit" and previous and not titles
+            and len(re.findall(r"\bна\b", body.split(".")[0])) == 1
+            and not re.match(r"\w+(?:е|ах|ях) в (?:рассказ|текст|новелл|повест|сцен)\w*", body[previous.end():])):
         association = previous[1] + ". " + body[previous.end():].partition(".")[2]
     return {
+        "replacement": bool(re.search(r"\b(?:заменила|поменяла)\b|[.!?] теперь\b", body)),
+        "single_sentence": not re.search(r"[.!?] +\S", association),
         "personal": personal,
         "needs_context": bool(_ELLIPSIS.search(body) and not titles and not _WORK.search(body)),
         "needs_topic": kind == "edit" and not (titles or _WORK.search(body) or _EDIT_ACTION.search(body)),
