@@ -102,6 +102,43 @@ def test_source_lookup_is_read_only_and_keeps_identical_ids_tenant_local(client:
     assert client.post(LOOKUP, headers=b, json=SOURCE_ID).json()["source"]["author_id"] == "other"
 
 
+def test_routing_reuses_ingest_signals_only_for_the_enabled_tenant(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    enabled = client.put("/v1/characters/__default__", headers=a, json={"memory_routing": True})
+    assert enabled.status_code == 200, enabled.text
+    event = {
+        "scope_id": SCOPE, "event_id": "e1", "user_input": "Private letter.",
+        "memory_cues": ["paper"], "reaction": "warmth", "intensity": 0.9,
+    }
+    for tenant, author in ((a, "guest"), (b, "other")):
+        ingested = client.post("/v1/ingest", headers=tenant, json=event)
+        assert ingested.status_code == 200 and ingested.json()["event_applied"], ingested.text
+        assert "_memory_signals" not in ingested.text
+        saved = client.post(SOURCE, headers=tenant, json={**REPORT, "author_id": author})
+        assert saved.status_code == 200 and saved.json()["applied"], saved.text
+
+    lookup = client.post(LOOKUP, headers=a, json=SOURCE_ID).json()
+    zones = {note["zone"] for note in lookup["interpretations"]}
+    assert {"emotional", "associative"} <= zones
+    query = {"cues": ["paper"]}
+    recalled = client.post(RECALL, headers=a, json=query)
+    assert recalled.status_code == 200, recalled.text
+    assert "Private" not in recalled.text and "t$" not in recalled.text
+    (row,) = recalled.json()["working"]
+    assert row["source_id"] == "src1" and set(row["zones"]) == zones
+    assert row["origin"]["author_id"] == "guest" and row["origin"]["kind"] == "reported"
+
+    # The profile enables attention without a second switch or manual interpretations.
+    again = client.post("/v1/ingest", headers=a, json={**event, "event_id": "e2", "user_input": "Paper?"})
+    assert "_memory_signals" not in again.text
+    assert [item["source_id"] for item in again.json()["memory"]["working"]] == ["src1"]
+    assert client.post(RECALL, headers=b, json=query).json()["working"] == []
+    assert client.delete(f"/v1/expectations/{SCOPE}", headers=a).json()["applied"]
+    assert client.post(RECALL, headers=a, json=query).json()["working"] == []
+    other = client.post(LOOKUP, headers=b, json=SOURCE_ID).json()
+    assert other["source"]["author_id"] == "other" and other["interpretations"] == []
+
+
 def test_source_contract_rejects_stale_or_malformed_annotations(client: TestClient) -> None:
     assert client.post(SOURCE, headers=OP, json=REPORT).status_code == 409
     for path, malformed in [
@@ -261,8 +298,13 @@ def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_web
         webhook_url="https://example.com/hook", webhook_secret="test-secret",
     )
     with TestClient(app) as client:
+        assert client.get("/v1/profile", headers=OP).json()["memory_routing"] is False
+        assert client.put("/v1/profile", headers=OP, json={"memory_routing": "false"}).status_code == 422
+        enabled = client.put("/v1/profile", headers=OP, json={"memory_routing": True}).json()
+        assert enabled["memory_routing"] and not enabled["memory_neurons"]
         profile = client.put("/v1/profile", headers=OP, json={"memory_neurons": True}).json()
         assert profile["memory_neurons"] and profile["clock"] == "game" and profile["game_day_minutes"] == 30
+        assert client.get("/v1/profile", headers=OP).json()["memory_routing"] is True
         result = {"effective_decision": {"action": "message"}, "memory": {"working": [{"topic": "private"}]}}
         with (
             patch.object(BrainEngine, "heartbeat_tick", AsyncMock(return_value=result)),

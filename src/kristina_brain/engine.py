@@ -69,6 +69,7 @@ from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
+from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
@@ -147,7 +148,7 @@ class BrainEngine:
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
         self._memory = UnifiedMemory(self._expectation_memory, self.clock)
         self._journal = MemoryJournal(store, self.clock)
-        self._prospective = ProspectiveMemory(self._expectation_memory)
+        self._prospective = ProspectiveMemory(self._expectation_memory, self.clock)
         self.llm = llm
 
         self.emotions = AsyncEmotionalCore(store, profile=profile, clock=self.clock)
@@ -473,11 +474,12 @@ class BrainEngine:
         )
 
     async def _record_observation(
-        self, scope_id: str, event_id: str, user_input: str, at: datetime,
+        self, scope_id: str, event_id: str, user_input: str, at: datetime, signals: dict[str, Any] | None,
     ) -> dict[str, Any]:
         for _ in range(8):
             state = await self.store.get_dialogue_state(scope_id)
             updated = apply_user_turn(state, event_id=event_id, user_input=user_input, at=at)
+            stage(updated, "observation", signals)
             if await self._commit_dialogue(scope_id, updated):
                 return updated
         raise RuntimeError("Could not commit observation after concurrent dialogue changes")
@@ -758,16 +760,20 @@ class BrainEngine:
                 "governance": governance,
             }
             # Cues trigger recall of prior knowledge, never evidence about the new input.
-            if profile.memory_neurons and _event_applied:
+            routing = profile.memory_routing
+            if (profile.memory_neurons or routing) and _event_applied:
                 result["memory"] = await self._memory.recall(
                     scope_id, cues=labels, tick=memory_tick, automatic=True, chem=chem,
+                    routing=routing, inferred=question_cues(user_input) if routing else None,
                 )
             # Only a completed ingest can become evidence. Publish it as the final write.
-            result["dialogue_state"] = (
-                await self._record_observation(scope_id, event_id, user_input, utc_now)
+            signals = sense(user_input, labels, reaction=reaction) if routing else None
+            dialogue = (
+                await self._record_observation(scope_id, event_id, user_input, utc_now, signals)
                 if _event_applied
                 else await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
             )
+            result["dialogue_state"] = {k: v for k, v in dialogue.items() if k != "_memory_signals"}
             return result
         except BaseException:
             # BaseException + shield: asyncio.CancelledError во время ожидания
@@ -899,7 +905,7 @@ class BrainEngine:
         # Attention can wake up on a quiet tick. It has no permission to send a
         # message, consume a slot or confer eligibility on a world action.
         memory: dict[str, Any] | None = None
-        if profile.memory_neurons:
+        if profile.memory_neurons or profile.memory_routing:
             modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
             field = NeuromodulatorField.from_brain_state(
                 fast_state, modes, is_quiet_hours=bool(ctx["is_night"] or ctx["counterparty_is_night"]),
@@ -907,7 +913,7 @@ class BrainEngine:
             energy = (await self.homeostasis.load_state(scope_id)).energy
             field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
             memory = await self._memory.recall(
-                scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field,
+                scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
             )
 
         report: ShadowDecisionReport = evaluate_with_shadow(
@@ -1374,6 +1380,7 @@ class BrainEngine:
         """Retrieve a bounded working set and independently check facts about a single encounter."""
         return await self._memory.recall(
             scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id, tick=tick,
+            routing=(await self.profile_for(scope_id)).memory_routing,
         )
 
     async def remember_intention(
@@ -1433,6 +1440,7 @@ class BrainEngine:
         reply_text: str,
         is_proactive: bool = False,
         pause_hours: float | None = None,
+        memory_cues: list[str] | None = None,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1447,6 +1455,8 @@ class BrainEngine:
                 "reason": "repeated_question",
                 "pending_question": state.get("pending_question"),
             }
+        labels = tags(memory_cues)
+        routing = (await self.profile_for(scope_id)).memory_routing
         updated = apply_assistant_turn(
             state,
             reply_id=reply_id,
@@ -1454,6 +1464,7 @@ class BrainEngine:
             at=utc_now,
             is_proactive=is_proactive,
         )
+        stage(updated, "reply", sense(reply_text, labels) if routing else None)
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
         if not await self._commit_dialogue(scope_id, updated):

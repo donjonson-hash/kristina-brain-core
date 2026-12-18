@@ -32,6 +32,7 @@ _CAUSAL_TARGETS = {"scene", "episode", "outcome"}
 
 def _signals(row: Row) -> set[str]:
     keys = set(row["cues"])
+    keys.update(row.get("route_matches", []))
     if "episode_id" in row:
         keys.add(row["episode_id"])
     for fact in row.get("facts", []):

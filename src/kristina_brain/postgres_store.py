@@ -23,7 +23,10 @@ from .state_store import (
     ProactiveScheduleRecord,
     StateStore,
     _decode_memory_entry,
-    _memory_insert,
+    _decode_memory_search,
+    _inherits_signals,
+    _memory_batches,
+    _memory_search,
 )
 from .world import WorldStateAnchor
 
@@ -644,20 +647,25 @@ class AsyncPostgresStateStore:
             return res
 
     @staticmethod
-    async def _check_dialogue_revision(conn: Any, scope_id: str, expected_revision: int | None) -> bool:
+    async def _check_dialogue_revision(
+        conn: Any, scope_id: str, expected_revision: int | None, *, require_signals: bool = False,
+    ) -> bool:
         # FOR UPDATE не блокирует отсутствующую строку. Сериализуем возможное
         # создание диалога и проверку нулевой ревизии для этой пары.
         if expected_revision is None or expected_revision == 0:
             await conn.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended('brain_dialogue:' || $1::text, 0))", scope_id
             )
-        if expected_revision is None:
-            return True
         revision = await conn.fetchval(
-            "SELECT (state_json->>'revision')::bigint FROM brain_dialogue_states WHERE scope_id = $1 FOR UPDATE",
-            scope_id,
+            """
+            SELECT (state_json->>'revision')::bigint FROM brain_dialogue_states
+            WHERE scope_id = $1 AND (NOT $2::boolean OR state_json ? '_memory_signals') FOR UPDATE
+            """,
+            scope_id, require_signals,
         )
-        return int(revision or 0) == expected_revision
+        if require_signals and revision is None:
+            return False
+        return expected_revision is None or int(revision or 0) == expected_revision
 
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None:
         await self._write_dialogue_state(scope_id, state, expected_revision=None)
@@ -675,7 +683,9 @@ class AsyncPostgresStateStore:
         pool = await self._ensure_pool()
         payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
         async with pool.acquire() as conn, conn.transaction():
-            if not await self._check_dialogue_revision(conn, scope_id, expected_revision):
+            if not await self._check_dialogue_revision(
+                conn, scope_id, expected_revision, require_signals=expected_revision is not None and _inherits_signals(state),
+            ):
                 return False
             await conn.execute(
                 """
@@ -1184,6 +1194,17 @@ class AsyncPostgresStateStore:
             rows = await conn.fetch(_MEMORY_ENTRY_SQL.format("$1", "$2"), scope_id, source_id)
         return _decode_memory_entry(rows)
 
+    async def find_memory_entries(
+        self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        if not (source_ids or cues) or limit < 1:
+            return []
+        sql, args = _memory_search(scope_id, cues, limit, source_ids, postgres=True)
+        pool = await self._ensure_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, *args)
+        return _decode_memory_search(rows)
+
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -1192,16 +1213,18 @@ class AsyncPostgresStateStore:
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
         memory_write: Mapping[str, Any] | None = None,
+        memory_notes: Sequence[Mapping[str, Any]] = (),
+        memory_cues: Sequence[str] = (),
         clear_sources: bool = False,
     ) -> bool:
-        if clear_sources and memory_write is not None:
+        if clear_sources and (memory_write is not None or memory_notes or memory_cues):
             raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        insert = _memory_insert(scope_id, memory_write, postgres=True) if memory_write is not None else None
+        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues, postgres=True)
         pool = await self._ensure_pool()
         async with pool.acquire() as conn, conn.transaction():
-            if expected_dialogue_revision is not None and not await self._check_dialogue_revision(
+            if (expected_dialogue_revision is not None or clear_sources) and not await self._check_dialogue_revision(
                 conn, scope_id, expected_dialogue_revision
             ):
                 return False
@@ -1230,10 +1253,17 @@ class AsyncPostgresStateStore:
                 return False
             if clear_sources:
                 await conn.execute("DELETE FROM brain_memory_sources WHERE scope_id = $1", scope_id)
-            elif insert is not None:
-                sql, args = insert
+                await conn.execute(
+                    """
+                    UPDATE brain_dialogue_states SET state_json = state_json - '_memory_signals'
+                    WHERE scope_id = $1 AND state_json ? '_memory_signals'
+                    """,
+                    scope_id,
+                )
+            elif batches:
                 try:
-                    await conn.execute(sql, *args)
+                    for sql, batch in batches.items():
+                        await conn.executemany(sql, batch)
                 except Exception as exc:
                     # Keep asyncpg optional and avoid echoing duplicate keys in an API error.
                     if getattr(exc, "sqlstate", None) not in ("23505", "23503", "23514", "23502"):

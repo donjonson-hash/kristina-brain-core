@@ -180,6 +180,9 @@ class StateStore(Protocol):
     # Ожидания привязаны к конкретным отношениям и имеют независимую ревизию.
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None: ...
     async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None: ...
+    async def find_memory_entries(
+        self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]: ...
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -188,6 +191,8 @@ class StateStore(Protocol):
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
         memory_write: Mapping[str, Any] | None = None,
+        memory_notes: Sequence[Mapping[str, Any]] = (),
+        memory_cues: Sequence[str] = (),
         clear_sources: bool = False,
     ) -> bool:
         """Атомарно сверяет ревизии и при необходимости дописывает запись памяти или очищает архив пары."""
@@ -245,6 +250,19 @@ _MEMORY_DDL = (
             REFERENCES brain_memory_sources (scope_id, source_id) ON DELETE CASCADE
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_cues (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        cue TEXT NOT NULL,
+        revision BIGINT NOT NULL,
+        PRIMARY KEY (scope_id, source_id, cue),
+        FOREIGN KEY (scope_id, source_id)
+            REFERENCES brain_memory_sources (scope_id, source_id) ON DELETE CASCADE
+    )
+    """,
+    """CREATE INDEX IF NOT EXISTS idx_brain_memory_cues_lookup
+       ON brain_memory_cues(scope_id, cue, revision DESC, source_id)""",
 )
 
 _MEMORY_ENTRY_SQL = """
@@ -268,6 +286,67 @@ def _decode_memory_entry(rows: Sequence[Any]) -> dict[str, Any] | None:
     }
 
 
+def _memory_search(
+    scope_id: str, cues: Sequence[str], limit: int, source_ids: Sequence[str], *, postgres: bool = False,
+) -> tuple[str, tuple[Any, ...]]:
+    # Select sources before expanding either child collection. UNION ALL
+    # returns one row per cue or interpretation, avoiding their cross product.
+    keys = sorted(set(source_ids or cues))
+    markers = [f"${i}" if postgres else "?" for i in range(1, len(keys) + 3)]
+    placeholders = ", ".join(markers[1:-1])
+    if source_ids:
+        # Enrich already selected projections, including sources without indexed cues.
+        candidates = f"""
+            SELECT scope_id, source_id, 0 AS revision, 0 AS hits
+            FROM brain_memory_sources
+            WHERE scope_id = {markers[0]} AND source_id IN ({placeholders})
+        """
+    else:
+        candidates = f"""
+            SELECT scope_id, source_id, revision, COUNT(*) AS hits
+            FROM brain_memory_cues
+            WHERE scope_id = {markers[0]} AND cue IN ({placeholders})
+            GROUP BY scope_id, source_id, revision
+        """
+    latest = """
+        WHERE NOT EXISTS (
+            SELECT 1 FROM brain_memory_interpretations n
+            WHERE n.scope_id = i.scope_id AND n.source_id = i.source_id
+              AND n.zone = i.zone AND n.version > i.version
+        )
+    """
+    sql = f"""
+        WITH chosen AS (
+            {candidates}
+            ORDER BY hits DESC, revision DESC, source_id
+            LIMIT {markers[-1]}
+        )
+        SELECT m.*, 0 AS part, 0 AS ordinal, s.record_json AS data
+        FROM chosen m JOIN brain_memory_sources s USING (scope_id, source_id)
+        UNION ALL
+        SELECT m.*, 1, i.sequence_no, i.record_json
+        FROM chosen m JOIN brain_memory_interpretations i USING (scope_id, source_id)
+        {latest}
+        UNION ALL
+        SELECT m.*, 2, 0, c.cue
+        FROM chosen m JOIN brain_memory_cues c USING (scope_id, source_id)
+        ORDER BY hits DESC, revision DESC, source_id, part, ordinal, data
+    """
+    return sql, (scope_id, *keys, limit)
+
+
+def _decode_memory_search(rows: Sequence[Any]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        if row["part"] == 0:
+            results.append({"source": json.loads(row["data"]), "interpretations": [], "cues": []})
+        elif row["part"] == 1:
+            results[-1]["interpretations"].append(json.loads(row["data"]))
+        else:
+            results[-1]["cues"].append(row["data"])
+    return results
+
+
 def _memory_insert(
     scope_id: str, record: Mapping[str, Any], *, postgres: bool = False,
 ) -> tuple[str, tuple[Any, ...]]:
@@ -286,6 +365,41 @@ def _memory_insert(
                 payload.get("delivery_id"), encoded)
     markers = ", ".join(f"${i}" if postgres else "?" for i in range(1, len(args) + 1))
     return f"{sql} VALUES ({markers})", args
+
+
+def _memory_batches(
+    scope_id: str, record: Mapping[str, Any] | None, notes: Sequence[Mapping[str, Any]],
+    cues: Sequence[str], *, postgres: bool = False,
+) -> dict[str, list[tuple[Any, ...]]]:
+    """Insert in dependency order, batching identical statements for asyncpg."""
+    batches: dict[str, list[tuple[Any, ...]]] = {}
+    if record is not None:
+        sql, args = _memory_insert(scope_id, record, postgres=postgres)
+        batches[sql] = [args]
+    for note in notes:
+        if "interpretation_id" not in note:
+            raise ValueError("memory_notes must be interpretations")
+        sql, args = _memory_insert(scope_id, note, postgres=postgres)
+        batches.setdefault(sql, []).append(args)
+    if cues:
+        if record is not None and "interpretation_id" not in record:
+            source_id, revision = record["source_id"], record["revision"]
+        elif record is None and notes:
+            source_id, revision = notes[0]["source_id"], notes[0]["source_revision"]
+        else:
+            raise ValueError("memory cues require a source or linked readings")
+        if any(n["source_id"] != source_id or n["source_revision"] != revision for n in notes):
+            raise ValueError("indexed readings must identify the same source revision")
+        markers = "$1, $2, $3, $4" if postgres else "?, ?, ?, ?"
+        sql = f"INSERT INTO brain_memory_cues(scope_id, source_id, cue, revision) VALUES ({markers})"
+        batches[sql] = [(scope_id, source_id, cue, revision) for cue in sorted(set(cues))]
+    return batches
+
+
+def _inherits_signals(state: Mapping[str, Any]) -> bool:
+    # Clearing a scope removes pending signals without advancing the dialogue.
+    # An in-flight reply must not restore the old observation from its snapshot.
+    return "last_reply_id" in state and bool(state.get("_memory_signals", {}).get("observation"))
 
 
 class AsyncSQLiteStateStore:
@@ -1169,11 +1283,11 @@ class AsyncSQLiteStateStore:
         return await self._run(_op)
 
     @staticmethod
-    def _dialogue_revision(conn: sqlite3.Connection, scope_id: str) -> int:
+    def _dialogue_data(conn: sqlite3.Connection, scope_id: str) -> dict[str, Any]:
         row = conn.execute(
             "SELECT state_json FROM brain_dialogue_states WHERE scope_id = ?", (scope_id,)
         ).fetchone()
-        return int(json.loads(row["state_json"]).get("revision", 0)) if row else 0
+        return dict(json.loads(row["state_json"])) if row else {}
 
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None:
         await self._write_dialogue_state(scope_id, state, expected_revision=None)
@@ -1194,8 +1308,12 @@ class AsyncSQLiteStateStore:
         def _op(conn: sqlite3.Connection) -> bool:
             with conn:
                 conn.execute("BEGIN IMMEDIATE;")
-                if expected_revision is not None and self._dialogue_revision(conn, scope_id) != expected_revision:
-                    return False
+                if expected_revision is not None:
+                    current = self._dialogue_data(conn, scope_id)
+                    if int(current.get("revision", 0)) != expected_revision:
+                        return False
+                    if _inherits_signals(state) and "_memory_signals" not in current:
+                        return False
                 conn.execute(
                     """
                     INSERT INTO brain_dialogue_states(scope_id, state_json, updated_at)
@@ -1701,6 +1819,18 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def find_memory_entries(
+        self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        if not (source_ids or cues) or limit < 1:
+            return []
+        query = _memory_search(scope_id, cues, limit, source_ids)
+
+        def _op(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+            return _decode_memory_search(conn.execute(*query).fetchall())
+
+        return await self._run(_op)
+
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -1709,26 +1839,36 @@ class AsyncSQLiteStateStore:
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
         memory_write: Mapping[str, Any] | None = None,
+        memory_notes: Sequence[Mapping[str, Any]] = (),
+        memory_cues: Sequence[str] = (),
         clear_sources: bool = False,
     ) -> bool:
-        if clear_sources and memory_write is not None:
+        if clear_sources and (memory_write is not None or memory_notes or memory_cues):
             raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        insert = _memory_insert(scope_id, memory_write) if memory_write is not None else None
+        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues)
 
         def _op(conn: sqlite3.Connection) -> bool:
             with conn:
                 conn.execute("BEGIN IMMEDIATE;")
-                if expected_dialogue_revision is not None and self._dialogue_revision(conn, scope_id) != expected_dialogue_revision:
+                dialogue = self._dialogue_data(conn, scope_id) if expected_dialogue_revision is not None or clear_sources else {}
+                if expected_dialogue_revision is not None and int(dialogue.get("revision", 0)) != expected_dialogue_revision:
                     return False
                 if not _commit(conn):
                     return False
                 if clear_sources:
                     conn.execute("DELETE FROM brain_memory_sources WHERE scope_id = ?", (scope_id,))
-                elif insert is not None:
+                    if "_memory_signals" in dialogue:
+                        del dialogue["_memory_signals"]
+                        conn.execute(
+                            "UPDATE brain_dialogue_states SET state_json = ? WHERE scope_id = ?",
+                            (json.dumps(dialogue, ensure_ascii=False, allow_nan=False), scope_id),
+                        )
+                elif batches:
                     try:
-                        conn.execute(*insert)
+                        for sql, batch in batches.items():
+                            conn.executemany(sql, batch)
                     except sqlite3.IntegrityError:
                         from .expectations import ExpectationConflict
 

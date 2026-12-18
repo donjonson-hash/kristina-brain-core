@@ -130,6 +130,10 @@ The host can attach an intention to a reply with `remember_intention` and later 
 
 Link a conversation event to the original kept by the host. A single delivered promise can have several interpretations and a separately verified outcome. [Read the contract](docs/memory-sources.md) or run `python examples/memory_sources.py` to replay three outcomes across sleep and a restart.
 
+## Autonomous routing (1.21.0+)
+
+Enable `memory_routing=True` to classify newly registered sources across nine zones and bring related memories back on input or heartbeat. [See the routing rules and host integration](docs/autonomous-memory.md). Run `python examples/autonomous_memory.py` to retrieve the first words of each speaker after sleep and a restart.
+
 ## MCP server configuration
 
 ```yaml

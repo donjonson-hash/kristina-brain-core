@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any
 
+from .routing import plan_readings
 from .state_store import StateStore
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}")
@@ -57,6 +59,7 @@ class ExpectationMemory:
         mutate: Callable[[dict[str, Any], Mapping[str, Any]], bool],
         *,
         clear: bool = False,
+        plan_at: datetime | None = None,
     ) -> dict[str, Any]:
         """Commit observations and derived goals together, including when writers race a reset."""
         if not isinstance(scope_id, str) or not scope_id.strip():
@@ -71,7 +74,17 @@ class ExpectationMemory:
             # the previous input eligible to restore an erased scene.
             revision = int(dialogue.get("revision", 0))
             payload = {"scene_cleared_at": revision} if clear else state
-            options: dict[str, Any] = {"clear_sources": True} if clear and raw.get("source_heads") else {}
+            options: dict[str, Any] = {}
+            if clear and (raw.get("source_heads") or dialogue.get("_memory_signals")):
+                options["clear_sources"] = True
+            if plan_at is not None:
+                source_id = state["prospects"]["pending"][-1].get("source_id")
+                if source_id:
+                    entry = await self.store.get_memory_entry(scope_id, source_id)
+                    if entry is None:
+                        continue  # A reset may have raced this plan.
+                    if notes := plan_readings(entry, plan_at):
+                        options.update(memory_notes=notes, memory_cues=["@prospective"])
             if await self.store.commit_expectation_state(
                 scope_id,
                 payload,
@@ -106,7 +119,7 @@ class ExpectationMemory:
                     "pending", "beliefs", "history", "goals", "scene", "episodes", "past", "prospects", "source_heads",
                 )
             ) or bool(dialogue.get("last_user_event_id") and inbound > cleared)
-            return affected or bool(dialogue.get("last_reply_id") and dialogue["revision"] > cleared)
+            return affected or bool(dialogue.get("_memory_signals")) or bool(dialogue.get("last_reply_id") and dialogue["revision"] > cleared)
 
         result = await self._update(scope_id, erase, clear=True)
         return {**result, "applied": affected}
