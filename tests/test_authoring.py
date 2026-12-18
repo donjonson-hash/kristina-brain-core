@@ -113,3 +113,21 @@ async def test_fallback_title_requires_a_unique_full_form_and_preserves_exact_ti
     exact = await PLAY([story, sibling, "Я обновила повесть «Голубые реки»."],
                        "Сколько чаек было в первом варианте «Голубые реки»?")
     assert exact.first_index == 1 and exact.edit_index == 2
+
+
+async def test_shared_action_cannot_override_the_declared_subject_of_an_untitled_story():
+    draft = "Я написала рассказ про порт. Курьер приносит письмо на причал."
+    edit = "Я изменила сцену в театре. Курьер теперь приносит письмо к гримёрке."
+    question = "Что приносил курьер в первой версии рассказа про порт?"
+    unrelated = await PLAY([draft, edit], question)
+    assert unrelated.bases == (None, None) and unrelated.first_index is None
+    matching = await PLAY([draft, edit.replace("в театре", "в порту")], question)
+    assert matching.bases == (None, 0) and matching.quotation == draft
+
+
+async def test_reading_again_does_not_create_an_edit_but_a_subsequent_rewrite_does():
+    reading = "Я заново прочитала рассказ «Дорога» и подумала, что у капитана нет выбора."
+    before = await PLAY([OPEN, reading], Q)
+    assert before.kinds == ("create", "rethink") and before.first_index is None
+    after = await PLAY([OPEN, reading, "Я заново написала рассказ «Дорога». Там теперь один паром."], Q)
+    assert after.edit_index == 2 and after.first_index == 0

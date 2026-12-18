@@ -69,6 +69,8 @@ async def append_reading(
     if kind == "create":
         cues.append("@authorship.opening")
         cues.extend(_markers(hints, "draft", query=False))
+        if hints["about"]:
+            cues.append(f"@draft.about.{hints['about']}")
     else:
         roots = await _roots(store, scope, hints)
         if not roots and hints["implicit_edit"] and not hints["titles"] and not hints["about"]:
@@ -77,6 +79,13 @@ async def append_reading(
             only = await store.find_memory_entries(scope, ["@authorship.opening"], limit=2)
             if len(only) == 1 and source["revision"] - only[0]["source"]["revision"] <= 4:
                 roots = only
+        if kind == "edit" and len(roots) == 1 and not hints["titles"]:
+            # Incidental details can recur in unrelated works. Respect a declared topic
+            # even when the single recent draft would otherwise permit an elliptical edit.
+            declared = {c.removeprefix("@draft.about.") for c in roots[0]["cues"] if c.startswith("@draft.about.")}
+            subjects = {hints["about"]} if hints["about"] else set(hints["subjects"])
+            if declared and declared.isdisjoint(subjects):
+                roots = []
         if len(roots) == 1 and _active(roots[0], source["observer_id"], "create"):
             root = roots[0]["source"]
             if root["revision"] < source["revision"] and (

@@ -44,7 +44,7 @@ _EDIT = re.compile(
     r"села править|переименовала|переставила|перемонтировала|передвинула|переиначила|отредактировала|поправила|подправила|исправила|вычеркнула|зачеркнула|"
     r"сократила|поменяла|заменила|изменила|правила|вырезала|добавила|убрала|расширила|"
     r"перенесла|выкинула|вернула|вставила|дополнила|обновила|срезала|"
-    r"сделала правк\w*|внесла правк\w*|заново|после прав\w*|(?:поздн\w*|нов\w*|втор\w*) "
+    r"сделала правк\w*|внесла правк\w*|заново (?:написала|нарисовала|сочинила|записала|создала|набросала)|после прав\w*|(?:поздн\w*|нов\w*|втор\w*) "
     r"(?:редакци\w*|верс\w*|вариант\w*|финал\w*))\b"
 )
 _CREATE = re.compile(
@@ -116,6 +116,14 @@ def _classify(body: str, titled: bool) -> Kind:
     negated = any(
         re.search(r"\bне (?:\w+ ){0,2}$", body[:m.start()]) for rule in (_CREATE, _EDIT) for m in rule.finditer(body)
     )
+    # Rereading is evidence of a new interpretation only when there is a change of view.
+    if creative and not _EDIT.search(body) and re.search(
+        r"\b(?:перечитала|перечла|прочла|прочитала|перечитыва\w*)\b", body,
+    ):
+        if _RETHINK.search(body) or re.search(r"\b(?:подумала|увидела|осознала|показалось|заметила)\b", body):
+            return "rethink"
+        if not _RECALL.search(body):
+            return "other"
     if _RETHINK.search(body) and (negated or _REJECT.search(body) or not _EDIT.search(body)):
         return "rethink"
     if _RECOLLECTION.search(body) or (_RECALL.search(body) and (creative or _EARLY.search(body))):
