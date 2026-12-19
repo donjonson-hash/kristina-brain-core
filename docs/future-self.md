@@ -64,8 +64,8 @@ turn and delivery ID against accidental substitution. They are not authenticatio
 An unbound legacy promise in the stage 19 history blocks comparison rather than
 guessing a recipient. Missing or altered receipts, stale snapshots and disabled
 routing produce no options. The stage 19 history bound of 32 tagged writings applies.
-Changing an ideal or a present aim never erases an earlier duty. Joint renegotiation
-and verified completion remain separate work. No production wiring or migration.
+Changing an ideal or a present aim never erases an earlier duty. For explicit renegotiation
+and reported outcomes see [stage 21](promises.md). No production wiring or migration.
 
 ## Reproduce
 

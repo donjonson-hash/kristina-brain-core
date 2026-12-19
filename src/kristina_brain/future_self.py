@@ -7,9 +7,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 
-from .authoring import _values
+from .authoring import Row, _values
 from .expectations import _validate_ids
 from .ideals import IdealView, expression, preview_ideal
+from .promises import MAX_EVENTS, Event, Record, replay_events
+from .promises import Term as Term
 from .reading_change import _key
 from .reflection import Decision
 
@@ -24,17 +26,6 @@ def _ids(keys: tuple[str, ...]) -> None:
         raise ValueError("expected distinct identifiers in an immutable tuple")
     for key in keys:
         _validate_ids(key=key)
-
-
-@dataclass(frozen=True, slots=True)
-class Term:
-    action: str
-    when: str | None = None
-
-    def __post_init__(self) -> None:
-        _validate_ids(action=self.action)
-        if self.when is not None:
-            _validate_ids(condition=self.when)
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,6 +166,17 @@ class View:
     portrait: IdealView
     prior: tuple[tuple[str, Term], ...] = ()
     options: tuple[Assessment, ...] = ()
+    records: tuple[Record, ...] = ()
+    event_count: int = 0
+
+    def event_cues(self, scope_id: str, event: Event) -> list[str]:
+        """Call before recording the exact, correctly attributed statement or confirmation."""
+        if self.status != "ok" or self.portrait.binding != _key(scope_id, self.observer):
+            return []
+        record = next((r for r in self.records if r.origin == event.origin), None)
+        if record is None or self.event_count >= MAX_EVENTS:
+            return []
+        return record.cues(scope_id, self.observer, self.portrait.turn, event)
 
     def delivery(self, scope_id: str, *, key: str, delivery_id: str, text: str) -> tuple[list[str], Pledge | None]:
         """Prepare cues only for an exact candidate. Retain the pledge only on actual delivery."""
@@ -190,16 +192,18 @@ class View:
     async def is_current(
         self, brain: BrainEngine, scope_id: str, *, observer_id: str, question: Question,
         decisions: tuple[Decision, ...], writings: Mapping[str, str], pledges: Mapping[str, Pledge],
+        events: tuple[Event, ...] = (),
     ) -> bool:
         return self.status == "ok" and self == await preview_future(
             brain, scope_id, observer_id=observer_id, question=question,
-            decisions=decisions, writings=writings, pledges=pledges,
+            decisions=decisions, writings=writings, pledges=pledges, events=events,
         )
 
 
 async def preview_future(
     brain: BrainEngine, scope_id: str, *, observer_id: str, question: Question,
     decisions: tuple[Decision, ...], writings: Mapping[str, str], pledges: Mapping[str, Pledge],
+    events: tuple[Event, ...] = (),
 ) -> View:
     """Replay the observer's complete journal before filtering by partner and topic."""
     if observer_id == question.partner:
@@ -217,7 +221,8 @@ async def preview_future(
     by_source = {row["source"]["source_id"]: row for row in rows}
     if set(by_source) != set(sources) or {r["source"]["delivery_id"] for r in rows} != set(receipts):
         return replace(blank, status="incomplete")
-    prior = []
+    initial: dict[str, tuple[Record, str, Row]] = {}
+    selected = []
     for entry in promises:
         row = by_source[entry.source]
         delivery = row["source"]["delivery_id"]
@@ -225,8 +230,17 @@ async def preview_future(
         cue = receipt.cue(scope_id, observer_id, delivery, entry.text, row["source"]["revision"] - 1)
         if _values(row, _TAG) != {cue.removeprefix(_TAG)}:
             return replace(blank, status="unverified")
+        start = row["source"]
+        chain = _key(scope_id, json.dumps([entry.source, cue, start["revision"]]))
+        record = Record(entry.source, receipt.term, entry.source, receipt.term, chain)
+        initial[entry.source] = (record, receipt.partner, start)
         if (receipt.partner, receipt.topic) == (question.partner, question.topic):
-            prior.append((entry.source, receipt.term))
+            selected.append(entry.source)
+    status, states = await replay_events(brain, scope_id, observer_id, initial, events)
+    if status != "ok":
+        return replace(blank, status=status)
+    records = tuple(states[k] for k in selected)
+    prior = tuple((r.origin, r.due) for r in records if r.due is not None)
     if (words != writings or receipts != pledges or not (await brain.profile_for(scope_id)).memory_routing
             or portrait.revision != (await brain.store.get_expectation_state(scope_id) or {}).get("rev", 0)
             or portrait.turn != (await brain.store.get_dialogue_state(scope_id) or {}).get("revision", 0)):
@@ -236,4 +250,4 @@ async def preview_future(
         p, None if question.want is None else question.want in p.serves,
         tuple(compare(f, terms, p.term) for f in question.futures),
     ) for p in question.proposals)
-    return replace(blank, prior=tuple(prior), options=options)
+    return replace(blank, prior=prior, options=options, records=records, event_count=len(events))
