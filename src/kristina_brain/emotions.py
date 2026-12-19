@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import math
 from collections.abc import Mapping
@@ -15,6 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from ._locks import TaskLock
 from .clock import ClockProvider, SystemClock
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .state_store import StateStore
@@ -106,7 +106,7 @@ class AsyncEmotionalCore:
     ) -> None:
         self.store = store
         self.profile = profile
-        self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._scope_locks: dict[str, TaskLock] = {}
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
 
     def _default_baseline_state(self, profile: PersonaProfile | None = None) -> dict[str, float]:
@@ -196,13 +196,14 @@ class AsyncEmotionalCore:
                 },
             )
 
-    def _lock_for(self, scope_id: str) -> asyncio.Lock:
-        """Per-scope lock: evolve() is load -> compute -> save; without it concurrent
-        turns on one scope (e.g. a shared soul) lose updates (8 parallel messages
-        kept the effect of one)."""
+    def _lock_for(self, scope_id: str) -> TaskLock:
+        """Serialize fast-state changes across tasks, including shared affect.
+
+        Ingest may already hold this lock when it calls evolve() or set_game_hour().
+        """
         lock = self._scope_locks.get(scope_id)
         if lock is None:
-            lock = asyncio.Lock()
+            lock = TaskLock()
             self._scope_locks[scope_id] = lock
         return lock
 

@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -15,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from ._locks import TaskLock
 from .clock import ClockProvider, SystemClock
 from .profile import ModeSpec
 from .state_store import StateStore
@@ -109,7 +109,7 @@ class AsyncOrganismModes:
     ) -> None:
         self.store = store
         self.clock: ClockProvider = clock or SystemClock("UTC")
-        self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._scope_locks: dict[str, TaskLock] = {}
         self._custom_specs: Mapping[str, ModeSpec] | None = custom_specs
         self.definitions: Mapping[str, ModeDefinition] = self.definitions_for(custom_specs)
 
@@ -127,16 +127,16 @@ class AsyncOrganismModes:
                 merged[name] = ModeDefinition(baseline=spec.baseline, half_life_hours=spec.half_life_hours)
         return merged
 
-    def scope_lock(self, scope_id: str) -> asyncio.Lock:
+    def scope_lock(self, scope_id: str) -> TaskLock:
         """Per-scope lock for load -> compute -> upsert of the 12 modes.
 
         Concurrent events on one scope (e.g. a shared soul) otherwise overwrite each
-        other's amplitudes. asyncio.Lock is not re-entrant: take it only at entry
-        points and call the ``_unlocked`` helpers inside.
+        other's amplitudes. The task applying an ingest can re-enter this lock
+        while applying an event and reading its resulting snapshot.
         """
         lock = self._scope_locks.get(scope_id)
         if lock is None:
-            lock = asyncio.Lock()
+            lock = TaskLock()
             self._scope_locks[scope_id] = lock
         return lock
 

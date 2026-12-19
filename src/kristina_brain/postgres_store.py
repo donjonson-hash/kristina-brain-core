@@ -7,9 +7,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -65,6 +67,16 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
         PRIMARY KEY (session_sha256, event_id)
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_appraisal_claims (
+        session_sha256 TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        PRIMARY KEY (session_sha256, event_id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_pg_appraisal_expiry ON brain_appraisal_claims(expires_at)",
     """
     CREATE TABLE IF NOT EXISTS experiment_effects (
         scope_id TEXT NOT NULL DEFAULT 'default',
@@ -253,6 +265,7 @@ class AsyncPostgresStateStore:
         self.max_pool_size = int(max_pool_size)
         self._pool: Any | None = pool
         self._owns_pool = pool is None
+        self._ingest_connections: dict[asyncio.Task[Any], Any] = {}
 
     def __repr__(self) -> str:
         return f"AsyncPostgresStateStore(dsn='***REDACTED***', max_pool_size={self.max_pool_size})"
@@ -274,9 +287,44 @@ class AsyncPostgresStateStore:
             )
         return self._pool
 
-    async def initialize(self) -> None:
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
+        # Only the task owning the transaction can use its asyncpg connection.
+        # Child tasks, even with a copied context, must acquire their own.
+        owner = asyncio.current_task()
+        if owner is not None and owner in self._ingest_connections:
+            yield self._ingest_connections[owner]
+            return
         pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with pool.acquire() as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def ingest_transaction(self, scope_id: str, affect: str) -> AsyncIterator[None]:
+        """Commit an event and its effects together, across relationship and shared affect."""
+        owner = asyncio.current_task()
+        if owner is None:
+            raise RuntimeError("Ingest requires an asyncio task")
+        async with self._connection() as conn, conn.transaction():
+            # First writes may have no rows to lock. Order both keys consistently
+            # across workers, including the case of two chats with one shared soul.
+            for scope in sorted({scope_id, affect}):
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended('brain_ingest:' || $1::text, 0))", scope
+                )
+            # asyncpg turns nested transaction() calls into savepoints. Keep the
+            # parent binding live until its outermost transaction exits.
+            if owner in self._ingest_connections:
+                yield
+                return
+            self._ingest_connections[owner] = conn
+            try:
+                yield
+            finally:
+                del self._ingest_connections[owner]
+
+    async def initialize(self) -> None:
+        async with self._connection() as conn, conn.transaction():
             for ddl in POSTGRES_DDL_STATEMENTS:
                 await conn.execute(ddl)
 
@@ -286,8 +334,7 @@ class AsyncPostgresStateStore:
             self._pool = None
 
     async def load_fast_state(self, scope_id: str = "default") -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT payload FROM brain_emotional_state WHERE scope_id = $1",
                 scope_id,
@@ -304,11 +351,10 @@ class AsyncPostgresStateStore:
         *,
         event_tuple: tuple[str, str, str, str] | None = None,
     ) -> bool:
-        pool = await self._ensure_pool()
         serialized = json.dumps(dict(payload), ensure_ascii=False, sort_keys=True)
         updated_dt = _dt_utc(payload.get("updated_at")) or datetime.now(UTC)
 
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             if event_tuple is not None:
                 session_sha, event_id, input_sha, applied_iso = event_tuple
                 existing = await conn.fetchrow(
@@ -348,10 +394,49 @@ class AsyncPostgresStateStore:
             )
             return True
 
+    async def try_claim_appraisal(self, session_sha256: str, event_id: str, input_sha256: str, owner: str) -> str:
+        """Short-lived lease for the external call. Only the event journal proves completion."""
+        async with self._connection() as conn, conn.transaction():
+            await conn.execute("DELETE FROM brain_appraisal_claims WHERE expires_at <= statement_timestamp()")
+            claimed = await conn.fetchval(
+                """
+                INSERT INTO brain_appraisal_claims(session_sha256, event_id, owner, expires_at)
+                SELECT $1::text, $2::text, $3::text, statement_timestamp() + INTERVAL '300 seconds'
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM emotional_message_events WHERE session_sha256 = $1 AND event_id = $2
+                )
+                ON CONFLICT (session_sha256, event_id) DO NOTHING
+                RETURNING TRUE
+                """,
+                session_sha256, event_id, owner,
+            )
+            # A previous worker may have committed and released its lease while
+            # the INSERT waited. Read a fresh READ COMMITTED snapshot before calling the model.
+            committed = await conn.fetchval(
+                "SELECT input_sha256 FROM emotional_message_events WHERE session_sha256 = $1 AND event_id = $2",
+                session_sha256, event_id,
+            )
+            if committed is None:
+                return "claimed" if claimed else "busy"
+            if committed != input_sha256:
+                raise ValueError(f"Idempotency conflict for event_id={event_id}")
+            if claimed:
+                await conn.execute(
+                    "DELETE FROM brain_appraisal_claims WHERE session_sha256 = $1 AND event_id = $2 AND owner = $3",
+                    session_sha256, event_id, owner,
+                )
+            return "duplicate"
+
+    async def release_appraisal(self, session_sha256: str, event_id: str, owner: str) -> None:
+        async with self._connection() as conn:
+            await conn.execute(
+                "DELETE FROM brain_appraisal_claims WHERE session_sha256 = $1 AND event_id = $2 AND owner = $3",
+                session_sha256, event_id, owner,
+            )
+
     async def try_reserve_event(self, event_tuple: tuple[str, str, str, str]) -> bool:
         session_sha, event_id, input_sha, applied_iso = event_tuple
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             row = await conn.fetchrow(
                 """
                 INSERT INTO emotional_message_events(session_sha256, event_id, input_sha256, applied_at)
@@ -380,8 +465,7 @@ class AsyncPostgresStateStore:
             return False
 
     async def release_event(self, session_sha256: str, event_id: str) -> bool:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             tag: str = await conn.execute(
                 "DELETE FROM emotional_message_events"
                 " WHERE session_sha256 = $1 AND event_id = $2",
@@ -391,8 +475,7 @@ class AsyncPostgresStateStore:
             return tag.endswith(" 1")
 
     async def record_experiment_once(self, scope_id: str, experiment_id: str, outcome: str, applied_at: str) -> bool:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             status_tag: str = await conn.execute(
                 """
                 INSERT INTO experiment_effects(scope_id, experiment_id, outcome, applied_at)
@@ -407,8 +490,7 @@ class AsyncPostgresStateStore:
             return status_tag.endswith(" 1")
 
     async def load_modes(self, scope_id: str = "default") -> dict[str, dict[str, Any]]:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(
                 """
                 SELECT name, baseline, amplitude, phase, half_life_hours, updated_at, version
@@ -432,8 +514,7 @@ class AsyncPostgresStateStore:
         *,
         mode_event: tuple[str, str, str, str, str] | None = None,
     ) -> bool:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             if mode_event is not None:
                 s_sha, ev_id, p_sha, deltas_json, app_at = mode_event
                 existing = await conn.fetchrow(
@@ -486,8 +567,7 @@ class AsyncPostgresStateStore:
             return True
 
     async def get_proactive_schedule(self, scope_id: str) -> ProactiveScheduleRecord:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 """
                 SELECT last_user_activity, last_proactive_at, next_opportunity_at,
@@ -515,9 +595,8 @@ class AsyncPostgresStateStore:
             )
 
     async def upsert_proactive_schedule(self, record: ProactiveScheduleRecord) -> None:
-        pool = await self._ensure_pool()
         recent_json = json.dumps(list(record.recent_intentions[-10:]), ensure_ascii=False)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO proactive_runtime_state(
@@ -551,11 +630,10 @@ class AsyncPostgresStateStore:
         cutoff_24h: datetime,
         recent_intentions: Sequence[str],
     ) -> bool:
-        pool = await self._ensure_pool()
         recent_json = json.dumps(
             [str(item) for item in list(recent_intentions)[-10:]], ensure_ascii=False
         )
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             # условный upsert: WHERE-гейт даёт ровно одного победителя,
             # CASE атомарно инкрементирует счётчик с 24-часовым сбросом
             row = await conn.fetchrow(
@@ -590,8 +668,7 @@ class AsyncPostgresStateStore:
             return row is not None
 
     async def get_world_anchor(self, scope_id: str) -> WorldStateAnchor:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 """
                 SELECT counterparty_location, counterparty_timezone, environment_cues_json, updated_at
@@ -612,9 +689,8 @@ class AsyncPostgresStateStore:
             )
 
     async def upsert_world_anchor(self, anchor: WorldStateAnchor) -> None:
-        pool = await self._ensure_pool()
         cues_json = json.dumps(list(anchor.environment_cues[-5:]), ensure_ascii=False)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO brain_world_anchors(
@@ -635,8 +711,7 @@ class AsyncPostgresStateStore:
             )
 
     async def get_dialogue_state(self, scope_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT state_json FROM brain_dialogue_states WHERE scope_id = $1",
                 scope_id,
@@ -680,9 +755,8 @@ class AsyncPostgresStateStore:
     async def _write_dialogue_state(
         self, scope_id: str, state: Mapping[str, Any], *, expected_revision: int | None
     ) -> bool:
-        pool = await self._ensure_pool()
         payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             if not await self._check_dialogue_revision(
                 conn, scope_id, expected_revision, require_signals=expected_revision is not None and _inherits_signals(state),
             ):
@@ -702,8 +776,7 @@ class AsyncPostgresStateStore:
             return True
 
     async def get_governor_state(self, agent_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT state_json FROM brain_governor_states WHERE agent_id = $1",
                 agent_id,
@@ -714,9 +787,8 @@ class AsyncPostgresStateStore:
             return res
 
     async def save_governor_state(self, agent_id: str, state: Mapping[str, Any]) -> None:
-        pool = await self._ensure_pool()
         payload = json.dumps(dict(state), ensure_ascii=False, allow_nan=False)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO brain_governor_states(agent_id, state_json, updated_at)
@@ -749,9 +821,8 @@ class AsyncPostgresStateStore:
         )
 
     async def expire_overdue_intentions(self, scope_id: str, now_iso: str) -> int:
-        pool = await self._ensure_pool()
         now_dt = _dt_utc(now_iso) or datetime.now(UTC)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             tag: str = await conn.execute(
                 """
                 UPDATE brain_durable_intentions
@@ -765,9 +836,8 @@ class AsyncPostgresStateStore:
             return int(parts[-1]) if parts and parts[-1].isdigit() else 0
 
     async def create_intention_if_free(self, intention: DurableIntention) -> bool:
-        pool = await self._ensure_pool()
         plan_str = json.dumps(intention.plan, ensure_ascii=False) if intention.plan is not None else None
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             active = await conn.fetchrow(
                 """
                 SELECT 1 FROM brain_durable_intentions
@@ -801,10 +871,9 @@ class AsyncPostgresStateStore:
             return tag.endswith(" 1")
 
     async def claim_planned_intention(self, scope_id: str, now_iso: str, run_due_iso: str) -> DurableIntention | None:
-        pool = await self._ensure_pool()
         now_dt = _dt_utc(now_iso) or datetime.now(UTC)
         due_dt = _dt_utc(run_due_iso) or now_dt
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             running = await conn.fetchrow(
                 "SELECT 1 FROM brain_durable_intentions WHERE scope_id = $1 AND status = 'running' LIMIT 1",
                 scope_id,
@@ -849,9 +918,8 @@ class AsyncPostgresStateStore:
         scope_id: str | None = None,
         only_active: bool = False,
     ) -> bool:
-        pool = await self._ensure_pool()
         res_str = json.dumps(dict(result), ensure_ascii=False) if result is not None else None
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             # API callers may only finish an active intention of their own scope.
             tag: str = await conn.execute(
                 """
@@ -872,8 +940,7 @@ class AsyncPostgresStateStore:
             return tag.endswith(" 1")
 
     async def list_intentions(self, scope_id: str, *, limit: int = 10) -> list[DurableIntention]:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(
                 """
                 SELECT * FROM brain_durable_intentions
@@ -887,8 +954,7 @@ class AsyncPostgresStateStore:
             return [self._decode_pg_intention(r) for r in rows]
 
     async def insert_shadow_telemetry_once(self, row: Mapping[str, Any]) -> bool:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             tag: str = await conn.execute(
                 """
                 INSERT INTO shadow_decision_telemetry(
@@ -940,7 +1006,6 @@ class AsyncPostgresStateStore:
         kind: str | None = None,
         since_iso: str | None = None,
     ) -> list[dict[str, Any]]:
-        pool = await self._ensure_pool()
         clauses: list[str] = []
         params: list[Any] = []
         if kind:
@@ -951,7 +1016,7 @@ class AsyncPostgresStateStore:
             clauses.append(f"observed_at >= ${len(params)}")
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(int(limit))
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(
                 f"""
                 SELECT * FROM shadow_decision_telemetry
@@ -964,8 +1029,7 @@ class AsyncPostgresStateStore:
             return [dict(r) for r in rows]
 
     async def upsert_artifact(self, artifact: CreativeArtifact) -> None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO brain_creative_artifacts(
@@ -987,8 +1051,7 @@ class AsyncPostgresStateStore:
             )
 
     async def list_artifacts(self, scope_id: str, *, limit: int = 5) -> list[CreativeArtifact]:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(
                 """
                 SELECT scope_id, artifact_id, title, excerpt, status_note, updated_at
@@ -1013,8 +1076,7 @@ class AsyncPostgresStateStore:
             ]
 
     async def load_neural_graph(self, scope_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT graph_json FROM brain_neural_graphs WHERE scope_id = $1",
                 scope_id,
@@ -1028,8 +1090,7 @@ class AsyncPostgresStateStore:
         self, scope_id: str, graph: Mapping[str, Any], *, expected_rev: int
     ) -> bool:
         """Атомарный CAS-коммит графа (см. AsyncSQLiteStateStore.commit_neural_graph)."""
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             row = await conn.fetchrow(
                 "SELECT graph_json FROM brain_neural_graphs WHERE scope_id = $1",
                 scope_id,
@@ -1064,8 +1125,7 @@ class AsyncPostgresStateStore:
 
 
     async def get_character(self, character_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT sheet_json, rev FROM brain_characters WHERE character_id = $1", character_id
             )
@@ -1075,9 +1135,8 @@ class AsyncPostgresStateStore:
             return {"sheet": dict(data) if isinstance(data, Mapping) else {}, "rev": int(row["rev"])}
 
     async def put_character(self, character_id: str, sheet: Mapping[str, Any]) -> int:
-        pool = await self._ensure_pool()
         serialized = json.dumps(dict(sheet), ensure_ascii=False, sort_keys=True)
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rev = await conn.fetchval(
                 """
                 INSERT INTO brain_characters (character_id, sheet_json, rev, updated_at)
@@ -1092,22 +1151,19 @@ class AsyncPostgresStateStore:
             return int(rev)
 
     async def delete_character(self, character_id: str) -> bool:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             status = await conn.execute("DELETE FROM brain_characters WHERE character_id = $1", character_id)
             return str(status).endswith(" 1")
 
     async def get_scope_character(self, scope_id: str) -> str | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             value = await conn.fetchval(
                 "SELECT character_id FROM brain_scope_characters WHERE scope_id = $1", scope_id
             )
             return str(value) if value is not None else None
 
     async def bind_scope_character(self, scope_id: str, character_id: str) -> None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             await conn.execute(
                 """
                 INSERT INTO brain_scope_characters (scope_id, character_id, bound_at) VALUES ($1, $2, NOW())
@@ -1118,8 +1174,7 @@ class AsyncPostgresStateStore:
             )
 
     async def get_learning_state(self, scope_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT state_json, rev FROM brain_learning_states WHERE scope_id = $1",
                 scope_id,
@@ -1135,10 +1190,9 @@ class AsyncPostgresStateStore:
         self, scope_id: str, state: Mapping[str, Any], *, expected_rev: int
     ) -> bool:
         """CAS-запись под блокировкой строки (SELECT ... FOR UPDATE)."""
-        pool = await self._ensure_pool()
         payload = {k: v for k, v in dict(state).items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             await conn.execute(
                 """
                 INSERT INTO brain_learning_states (scope_id, state_json, rev, updated_at)
@@ -1166,8 +1220,7 @@ class AsyncPostgresStateStore:
 
     async def get_scene_timezone(self, scope_id: str) -> str | None:
         """Fetch only a string zone from the current scene, leaving archived episodes on the server."""
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             value = await conn.fetchval(
                 """
                 SELECT state_json #>> '{scene,agent_timezone}'
@@ -1179,8 +1232,7 @@ class AsyncPostgresStateStore:
             return str(value) if value is not None else None
 
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT state_json, rev FROM brain_expectation_states WHERE scope_id = $1", scope_id
             )
@@ -1189,8 +1241,7 @@ class AsyncPostgresStateStore:
             return {**_loads_if_str(row["state_json"], {}), "rev": int(row["rev"])}
 
     async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(_MEMORY_ENTRY_SQL.format("$1", "$2"), scope_id, source_id)
         return _decode_memory_entry(rows)
 
@@ -1200,8 +1251,7 @@ class AsyncPostgresStateStore:
         if not (source_ids or cues) or limit < 1:
             return []
         sql, args = _memory_search(scope_id, cues, limit, source_ids, postgres=True)
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             rows = await conn.fetch(sql, *args)
         return _decode_memory_search(rows)
 
@@ -1222,8 +1272,7 @@ class AsyncPostgresStateStore:
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
         batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues, postgres=True)
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn, conn.transaction():
+        async with self._connection() as conn, conn.transaction():
             if (expected_dialogue_revision is not None or clear_sources) and not await self._check_dialogue_revision(
                 conn, scope_id, expected_dialogue_revision
             ):
@@ -1274,8 +1323,7 @@ class AsyncPostgresStateStore:
             return True
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
-        pool = await self._ensure_pool()
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             row = await conn.fetchrow(
                 "SELECT state_json FROM brain_homeostasis_states WHERE scope_id = $1",
                 scope_id,
@@ -1289,10 +1337,9 @@ class AsyncPostgresStateStore:
     async def save_homeostasis_state(
         self, scope_id: str, state: Mapping[str, Any]
     ) -> None:
-        pool = await self._ensure_pool()
         payload = json.dumps(dict(state), ensure_ascii=False, sort_keys=True)
         now_utc = datetime.now(UTC)
-        async with pool.acquire() as conn:
+        async with self._connection() as conn:
             await conn.execute(
                 """
                 INSERT INTO brain_homeostasis_states (scope_id, state_json, updated_at)
