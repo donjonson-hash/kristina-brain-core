@@ -482,6 +482,16 @@ class ProactiveClaimRequest(BaseModel):
     intention: str = Field(default="event", min_length=1, max_length=32)
 
 
+class ProactiveReservationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    reservation_id: str = Field(min_length=1, max_length=256)
+
+
+class ProactiveConfirmationRequest(ProactiveReservationRequest):
+    delivery_id: str = Field(min_length=1, max_length=256)
+
+
 class IntentionClaimRequest(BaseModel):
     """Тело POST /v1/intentions/claim/{scope_id}."""
 
@@ -521,7 +531,9 @@ class HeartbeatRequest(MemoryStimulus):
     """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
 
-    commit_proactive_send: bool = False
+    commit_proactive_send: bool = Field(
+        default=False, description="Reserve a slot on a message decision. Confirm actual delivery separately."
+    )
     character_id: str | None = Field(default=None, max_length=160)
     # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
@@ -791,10 +803,15 @@ def create_control_plane_app(
 
         webhook_dispatched = False
         if wh_url and not scope_id.startswith("t$") and tick["effective_decision"]["action"] == "message":
+            # A webhook timeout leaves delivery unknown. Keep the reservation
+            # available for reconciliation even when the route returns 502.
+            reservation = tick.get("reservation_id")
+            error_headers = {"X-Brain-Reservation-Id": reservation} if reservation else None
             if not await asyncio.to_thread(webhook_target_is_public, wh_url):
                 raise HTTPException(
                     status_code=502,
                     detail="Webhook target blocked by SSRF policy",
+                    headers=error_headers,
                 )
             # Working memory belongs to the authenticated observer, not the webhook.
             payload = {key: value for key, value in tick.items() if key != "memory"}
@@ -811,6 +828,7 @@ def create_control_plane_app(
                 raise HTTPException(
                     status_code=502,
                     detail=f"Webhook dispatch failed ({exc.__class__.__name__})",
+                    headers=error_headers,
                 ) from exc
             webhook_dispatched = 200 <= resp.status_code < 300
 
@@ -1136,6 +1154,20 @@ def create_control_plane_app(
         """Занимает слот первого сообщения без проверки импульса (ожидание ответа, лимит, кулдаун — да)."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.claim_proactive_slot(scope_id, intention=body.intention)
+
+    @app.post("/v1/proactive/confirm/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def proactive_confirm_endpoint(scope_id: str, body: ProactiveConfirmationRequest) -> dict[str, Any]:
+        """Подтвердить доставку по квитанции транспорта. Повтор требует тех же идентификаторов."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.confirm_proactive_delivery(
+            scope_id, reservation_id=body.reservation_id, delivery_id=body.delivery_id,
+        ))
+
+    @app.post("/v1/proactive/cancel/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def proactive_cancel_endpoint(scope_id: str, body: ProactiveReservationRequest) -> dict[str, Any]:
+        """Закрыть резерв после отказа от отправки или подтверждённого сбоя доставки."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.cancel_proactive_slot(scope_id, reservation_id=body.reservation_id))
 
     @app.post("/v1/experience/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def experience_endpoint(scope_id: str, body: ExperienceRequest) -> dict[str, Any]:

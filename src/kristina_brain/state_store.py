@@ -46,6 +46,20 @@ class ProactiveScheduleRecord:
     recent_intentions: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class ProactiveContact:
+    """One reservation and its transport receipt, independent of the cooldown clock."""
+
+    scope_id: str
+    reservation_id: str
+    affect_scope: str
+    status: str
+    reserved_at: datetime
+    delivery_id: str | None = None
+    delivered_at: datetime | None = None
+    outcome: str | None = None
+
+
 @runtime_checkable
 class AtomicIngestStore(Protocol):
     """Optional capability for a single durable commit across all ingest writes."""
@@ -55,6 +69,17 @@ class AtomicIngestStore(Protocol):
         self, session_sha256: str, event_id: str, input_sha256: str, owner: str
     ) -> str: ...
     async def release_appraisal(self, session_sha256: str, event_id: str, owner: str) -> None: ...
+
+
+@runtime_checkable
+class ProactiveContactStore(AtomicIngestStore, Protocol):
+    """Read and transition contacts inside the scope's ingest transaction."""
+
+    async def get_proactive_contact(
+        self, scope_id: str, *, reservation_id: str | None = None,
+        delivery_id: str | None = None, delivered_only: bool = False,
+    ) -> ProactiveContact | None: ...
+    async def save_proactive_contact(self, record: ProactiveContact) -> None: ...
 
 
 @runtime_checkable
@@ -228,6 +253,70 @@ def _parse_iso_utc(raw: str | None) -> datetime | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     return dt.astimezone(UTC)
+
+
+def _contact_ddl(*, postgres: bool = False) -> tuple[str, ...]:
+    sequence = "BIGSERIAL PRIMARY KEY" if postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    timestamp = "TIMESTAMPTZ" if postgres else "TEXT"
+    return (
+        f"""
+        CREATE TABLE IF NOT EXISTS brain_proactive_contacts (
+            seq {sequence},
+            scope_id TEXT NOT NULL,
+            reservation_id TEXT NOT NULL,
+            affect_scope TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'cancelled', 'superseded', 'delivered')),
+            reserved_at {timestamp} NOT NULL,
+            delivery_id TEXT,
+            delivered_at {timestamp},
+            outcome TEXT CHECK (outcome IN ('replied', 'ignored', 'disabled')),
+            UNIQUE (scope_id, reservation_id),
+            UNIQUE (scope_id, delivery_id),
+            CHECK (status <> 'delivered' OR (delivery_id IS NOT NULL AND delivered_at IS NOT NULL))
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_contact_latest ON brain_proactive_contacts(scope_id, seq DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_contact_delivered ON brain_proactive_contacts(scope_id, seq DESC) "
+        "WHERE status = 'delivered'",
+    )
+
+
+def _contact_lookup(
+    scope_id: str, reservation_id: str | None, delivery_id: str | None, delivered_only: bool, *, postgres: bool = False,
+) -> tuple[str, list[str]]:
+    # A fixed clock or several reservations within one tick can give equal timestamps.
+    args = [scope_id]
+    sql = "SELECT * FROM brain_proactive_contacts WHERE scope_id = " + ("$1" if postgres else "?")
+    for column, value in (("reservation_id", reservation_id), ("delivery_id", delivery_id)):
+        if value is not None:
+            args.append(value)
+            sql += f" AND {column} = " + (f"${len(args)}" if postgres else "?")
+    if delivered_only:
+        sql += " AND status = 'delivered'"
+    return sql + " ORDER BY seq DESC LIMIT 1", args
+
+
+def _decode_contact(row: Any, parse_time: Callable[[Any], datetime | None]) -> ProactiveContact | None:
+    if row is None:
+        return None
+    reserved_at = parse_time(row["reserved_at"])
+    if reserved_at is None:
+        raise ValueError("Missing reservation timestamp")
+    return ProactiveContact(
+        scope_id=row["scope_id"], reservation_id=row["reservation_id"], affect_scope=row["affect_scope"],
+        status=row["status"], reserved_at=reserved_at, delivery_id=row["delivery_id"],
+        delivered_at=parse_time(row["delivered_at"]), outcome=row["outcome"],
+    )
+
+
+_CONTACT_UPSERT = """
+    INSERT INTO brain_proactive_contacts (
+        scope_id, reservation_id, affect_scope, status, reserved_at, delivery_id, delivered_at, outcome
+    ) VALUES ({})
+    ON CONFLICT (scope_id, reservation_id) DO UPDATE SET
+        status = excluded.status, delivery_id = excluded.delivery_id,
+        delivered_at = excluded.delivered_at, outcome = excluded.outcome
+"""
 
 
 # Both stores keep the archive outside the frequently rewritten expectation snapshot.
@@ -639,6 +728,9 @@ class AsyncSQLiteStateStore:
                     """
                 )
 
+                for ddl in _contact_ddl():
+                    conn.execute(ddl)
+
                 # 5b. Якоря физического мира и таймзоны собеседника (v0.5.0)
                 conn.execute(
                     """
@@ -1025,6 +1117,31 @@ class AsyncSQLiteStateStore:
                 return True
 
         return await self._run(_op)
+
+    async def get_proactive_contact(
+        self, scope_id: str, *, reservation_id: str | None = None,
+        delivery_id: str | None = None, delivered_only: bool = False,
+    ) -> ProactiveContact | None:
+        sql, args = _contact_lookup(scope_id, reservation_id, delivery_id, delivered_only)
+
+        def _op(conn: sqlite3.Connection) -> ProactiveContact | None:
+            return _decode_contact(conn.execute(sql, args).fetchone(), _parse_iso_utc)
+
+        return await self._run(_op)
+
+    async def save_proactive_contact(self, record: ProactiveContact) -> None:
+        def _op(conn: sqlite3.Connection) -> None:
+            with _write(conn):
+                conn.execute(
+                    _CONTACT_UPSERT.format("?, ?, ?, ?, ?, ?, ?, ?"),
+                    (
+                        record.scope_id, record.reservation_id, record.affect_scope, record.status,
+                        record.reserved_at.isoformat(), record.delivery_id,
+                        record.delivered_at.isoformat() if record.delivered_at else None, record.outcome,
+                    ),
+                )
+
+        await self._run(_op)
 
     async def get_proactive_schedule(self, scope_id: str) -> ProactiveScheduleRecord:
         def _op(conn: sqlite3.Connection) -> ProactiveScheduleRecord:

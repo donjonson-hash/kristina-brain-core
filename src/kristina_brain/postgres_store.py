@@ -19,11 +19,16 @@ from typing import Any
 from .artifacts import CreativeArtifact
 from .intentions import DurableIntention
 from .state_store import (
+    _CONTACT_UPSERT,
     _MEMORY_DDL,
     _MEMORY_ENTRY_SQL,
     AsyncSQLiteStateStore,
+    ProactiveContact,
     ProactiveScheduleRecord,
     StateStore,
+    _contact_ddl,
+    _contact_lookup,
+    _decode_contact,
     _decode_memory_entry,
     _decode_memory_search,
     _inherits_signals,
@@ -244,6 +249,7 @@ POSTGRES_DDL_STATEMENTS: tuple[str, ...] = (
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
     """,
+    *_contact_ddl(postgres=True),
     *_MEMORY_DDL,
     "CREATE INDEX IF NOT EXISTS idx_pg_shadow_observed ON shadow_decision_telemetry(observed_at DESC)",
 )
@@ -565,6 +571,22 @@ class AsyncPostgresStateStore:
                     _dt_utc(m["updated_at"]) or datetime.now(UTC),
                 )
             return True
+
+    async def get_proactive_contact(
+        self, scope_id: str, *, reservation_id: str | None = None,
+        delivery_id: str | None = None, delivered_only: bool = False,
+    ) -> ProactiveContact | None:
+        sql, args = _contact_lookup(scope_id, reservation_id, delivery_id, delivered_only, postgres=True)
+        async with self._connection() as conn:
+            return _decode_contact(await conn.fetchrow(sql, *args), _dt_utc)
+
+    async def save_proactive_contact(self, record: ProactiveContact) -> None:
+        async with self._connection() as conn:
+            await conn.execute(
+                _CONTACT_UPSERT.format("$1, $2, $3, $4, $5, $6, $7, $8"),
+                record.scope_id, record.reservation_id, record.affect_scope, record.status,
+                record.reserved_at, record.delivery_id, record.delivered_at, record.outcome,
+            )
 
     async def get_proactive_schedule(self, scope_id: str) -> ProactiveScheduleRecord:
         async with self._connection() as conn:

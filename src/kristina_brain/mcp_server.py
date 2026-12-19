@@ -8,6 +8,8 @@ Claude Desktop, Cursor или любому MCP-совместимому аген
 - brain_get_state: получить вектор 7 быстрых эмоций, 3 доминирующие медленные моды и строку контекста для LLM.
 - brain_ingest_event: применить входящее событие с идемпотентностью по event_id.
 - brain_decide_proactive: выполнить такт политики проактивности/тишины и записать shadow-телеметрию.
+- brain_confirm_proactive_delivery: подтвердить доставку по квитанции транспорта.
+- brain_cancel_proactive_slot: закрыть резерв после отмены отправки.
 - brain_shadow_summary: получить сводку расхождений ShadowDecisionReport без PII.
 """
 
@@ -62,12 +64,39 @@ MCP_TOOLS_SCHEMA = [
     },
     {
         "name": "brain_decide_proactive",
-        "description": "Run proactive outreach vs silence policy gate with persistent cooldowns and PII-free shadow A/B telemetry.",
+        "description": "Run outreach vs silence policy. commit_proactive_send reserves a slot. Confirm only after actual delivery.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "scope_id": {"type": "string", "default": "default"},
                 "commit_proactive_send": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "brain_confirm_proactive_delivery",
+        "description": "Confirm delivery using a real transport receipt. Retry with the same reservation_id and delivery_id.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope_id", "reservation_id", "delivery_id"],
+            "properties": {
+                "scope_id": {"type": "string", "minLength": 1},
+                "reservation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+                "delivery_id": {"type": "string", "minLength": 1, "maxLength": 256},
+            },
+        },
+    },
+    {
+        "name": "brain_cancel_proactive_slot",
+        "description": "Close a reservation when sending was cancelled or delivery definitively failed.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope_id", "reservation_id"],
+            "properties": {
+                "scope_id": {"type": "string", "minLength": 1},
+                "reservation_id": {"type": "string", "minLength": 1, "maxLength": 256},
             },
         },
     },
@@ -455,8 +484,21 @@ class BrainMCPServer:
 
         if name == "brain_decide_proactive":
             scope_id = str(args.get("scope_id", "default"))
-            commit = bool(args.get("commit_proactive_send", False))
+            commit = args.get("commit_proactive_send", False)
+            if not isinstance(commit, bool):
+                raise ValueError("commit_proactive_send must be a boolean")
             return await self.engine.heartbeat_tick(scope_id, commit_proactive_send=commit)
+
+        if name in ("brain_confirm_proactive_delivery", "brain_cancel_proactive_slot"):
+            confirm = name == "brain_confirm_proactive_delivery"
+            fields = {"scope_id", "reservation_id", "delivery_id"} if confirm else {"scope_id", "reservation_id"}
+            if args.keys() != fields or not all(isinstance(v, str) and v.strip() for v in args.values()):
+                raise ValueError(f"Expected non-empty strings for {sorted(fields)}")
+            if confirm:
+                return await self.engine.confirm_proactive_delivery(
+                    args["scope_id"], reservation_id=args["reservation_id"], delivery_id=args["delivery_id"],
+                )
+            return await self.engine.cancel_proactive_slot(args["scope_id"], reservation_id=args["reservation_id"])
 
         if name == "brain_get_world_context":
             scope_id = str(args.get("scope_id", "default"))

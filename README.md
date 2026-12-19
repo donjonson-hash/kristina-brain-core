@@ -67,6 +67,10 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Proactive delivery
+
+A successful claim or `heartbeat_tick(..., commit_proactive_send=True)` reserves a slot. Report the transport receipt with `confirm_proactive_delivery` to start reply learning. See the [delivery and retry contract](docs/proactive-delivery.md) for Python, HTTP and MCP.
+
 ## Learning from delayed outcomes (1.14.0+)
 
 A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.

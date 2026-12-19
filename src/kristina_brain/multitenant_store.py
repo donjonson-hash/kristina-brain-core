@@ -1036,6 +1036,8 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/reply/", True),
     ("POST", "/v1/experience/", True),
     ("POST", "/v1/proactive/claim/", True),
+    ("POST", "/v1/proactive/confirm/", True),
+    ("POST", "/v1/proactive/cancel/", True),
     ("GET", "/v1/intentions/", False),
     ("POST", "/v1/intentions/claim/", True),
     ("POST", "/v1/intentions/complete/", True),
@@ -1689,6 +1691,10 @@ class MultiTenantGateMiddleware:
                             if st_t == 200 and hyd_t:
                                 decoded = hyd_t
                     cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
+                    # The caller's transport ID is opaque. Even a matching prefix
+                    # must survive a round trip so that a retry uses the same key.
+                    if path.startswith("/v1/proactive/confirm/") and isinstance(decoded, dict) and "delivery_id" in decoded:
+                        cleaned["delivery_id"] = decoded["delivery_id"]
                     # Client-defined keys in evidence, scene memory and goals can also be named "slow_modes".
                     if not path.startswith(("/v1/expectations/", "/v1/goals/", "/v1/scene/", "/v1/memory/")):
                         cleaned = enrich_b2b_telemetry_obj(cleaned)
