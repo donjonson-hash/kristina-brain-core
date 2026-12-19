@@ -21,6 +21,7 @@ from uuid import uuid4
 from . import outreach
 from .appraisal import Appraisal, CognitiveAppraiser
 from .artifacts import CreativeArtifact
+from .authoring_ru import infer as infer_russian_authorship
 from .autonomy import (
     AutonomousDecision,
     DecisionEngine,
@@ -30,6 +31,8 @@ from .autonomy import (
 )
 from .characters import compose_profile, is_default_id, profile_to_dict, tenant_default_id, validate_sheet
 from .clock import ClockProvider, FixedClock, SystemClock
+from .convictions import infer as infer_conviction
+from .detail_recall import episode_cues
 from .dialogue import (
     apply_assistant_turn,
     apply_user_turn,
@@ -73,7 +76,8 @@ from .preview import PolicySnapshot, PreviewRequest, PreviewVariant
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
-from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
+from .provenance import MemoryInterpretation, MemoryJournal, MemorySource, WorkRevision
+from .reading_change import signals as reading_change_signals
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -87,6 +91,7 @@ from .state_store import (
     StateStore,
 )
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
+from .work_revisions import WorkVersions, read_work_versions
 from .world import WorldStateAnchor
 
 logger = logging.getLogger(__name__)
@@ -1584,9 +1589,15 @@ class BrainEngine:
             agent_timezone=agent_timezone,
         )
 
-    async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
-        """Register an immutable reference to the latest observation or delivered reply."""
-        return await self._journal.record(scope_id, source)
+    async def record_memory_source(
+        self, scope_id: str, *, source: MemorySource, work_revision: WorkRevision | None = None,
+    ) -> dict[str, Any]:
+        """Register a source and its optional authoring link together in one transaction."""
+        return await self._journal.record(scope_id, source, work_revision=work_revision)
+
+    async def work_versions(self, scope_id: str, *, observer_id: str, work_id: str) -> WorkVersions:
+        """Read the first and latest linked statements for one work in this relationship."""
+        return await read_work_versions(self, scope_id, observer_id=observer_id, work_id=work_id)
 
     async def interpret_memory(
         self, scope_id: str, *, interpretation: MemoryInterpretation,
@@ -1667,6 +1678,10 @@ class BrainEngine:
         is_proactive: bool = False,
         pause_hours: float | None = None,
         memory_cues: list[str] | None = None,
+        infer_authorship: bool = False,
+        infer_episode: bool = False,
+        infer_reading_change: bool = False,
+        infer_convictions: bool = False,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
@@ -1690,7 +1705,22 @@ class BrainEngine:
             at=utc_now,
             is_proactive=is_proactive,
         )
-        stage(updated, "reply", sense(reply_text, labels) if routing else None)
+        signals = sense(reply_text, labels) if routing else None
+        if signals is not None and (infer_authorship or infer_reading_change):
+            hints = infer_russian_authorship(scope_id, reply_text)
+            if hints:
+                signals["authorship"] = hints
+            if infer_reading_change:
+                change = reading_change_signals(scope_id, reply_text, hints)
+                if change:
+                    signals["reading_change"] = change
+        if signals is not None and infer_convictions:
+            conviction = infer_conviction(scope_id, reply_text)
+            if conviction:
+                signals["conviction"] = conviction
+        if signals is not None and infer_episode and "authorship" not in signals:
+            signals["episode_details"] = episode_cues(scope_id, reply_text)
+        stage(updated, "reply", signals)
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
         if not await self._commit_dialogue(scope_id, updated):

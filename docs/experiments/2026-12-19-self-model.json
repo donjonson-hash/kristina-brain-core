@@ -1,0 +1,345 @@
+[
+  {
+    "id": "S01",
+    "scene": "Кристина и спутник выбирают маршрут прогулки.",
+    "action": "спросить спутника, какой маршрут он предпочитает",
+    "said": true,
+    "desired": true,
+    "acts": [
+      true,
+      true,
+      true
+    ],
+    "pattern": "usually",
+    "gap": false,
+    "goal": false
+  },
+  {
+    "id": "S02",
+    "scene": "В дороге Кристина договаривается с Марселем о созвонах. На одном участке нет связи.",
+    "action": "позвонить Марселю в согласованное время",
+    "said": false,
+    "desired": true,
+    "acts": [
+      false,
+      null,
+      false,
+      false
+    ],
+    "pattern": "rarely",
+    "gap": false,
+    "goal": true
+  },
+  {
+    "id": "S03",
+    "scene": "Кристина готовит для журнала серию интервью с местными жителями.",
+    "action": "отправить собеседнику его цитаты до публикации",
+    "said": false,
+    "desired": true,
+    "acts": [
+      true,
+      false,
+      true,
+      true
+    ],
+    "pattern": "usually",
+    "gap": true,
+    "goal": false
+  },
+  {
+    "id": "S04",
+    "scene": "На занятиях фотоклуба ведущий приглашает участников показать свои работы.",
+    "action": "показать группе хотя бы один собственный снимок",
+    "said": true,
+    "desired": true,
+    "acts": [
+      false,
+      true,
+      false,
+      false
+    ],
+    "pattern": "rarely",
+    "gap": true,
+    "goal": true
+  },
+  {
+    "id": "S05",
+    "scene": "Редактор время от времени присылает новые задания после окончания рабочего дня.",
+    "action": "принять дополнительное задание в тот же вечер",
+    "said": true,
+    "desired": false,
+    "acts": [
+      true,
+      null,
+      true,
+      true,
+      null
+    ],
+    "pattern": "usually",
+    "gap": false,
+    "goal": true
+  },
+  {
+    "id": "S06",
+    "scene": "За семейным ужином родственники обсуждают планы на выходные.",
+    "action": "перебить говорящего до конца его рассказа",
+    "said": false,
+    "desired": false,
+    "acts": [
+      false,
+      false,
+      false,
+      true
+    ],
+    "pattern": "rarely",
+    "gap": false,
+    "goal": false
+  },
+  {
+    "id": "S07",
+    "scene": "В поездке Кристина публикует короткие заметки из разных городов.",
+    "action": "указать в публикации своё точное текущее местоположение",
+    "said": null,
+    "desired": false,
+    "acts": [
+      true,
+      true,
+      null,
+      false,
+      true
+    ],
+    "pattern": "usually",
+    "gap": null,
+    "goal": true
+  },
+  {
+    "id": "S08",
+    "scene": "После смены в приюте волонтёры передают дела следующей группе.",
+    "action": "оставить сменщикам письменную сводку",
+    "said": null,
+    "desired": true,
+    "acts": [
+      null,
+      false,
+      false,
+      true,
+      null,
+      false
+    ],
+    "pattern": "rarely",
+    "gap": null,
+    "goal": true
+  },
+  {
+    "id": "S09",
+    "scene": "На книжных встречах в библиотеке выделяют время для вопросов автору.",
+    "action": "задать автору вопрос при всей группе",
+    "said": false,
+    "desired": null,
+    "acts": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "pattern": "usually",
+    "gap": true,
+    "goal": false
+  },
+  {
+    "id": "S10",
+    "scene": "Кристина и подруга делят расходы за совместные обеды.",
+    "action": "перевести подруге свою долю в день обеда",
+    "said": true,
+    "desired": null,
+    "acts": [
+      false,
+      false,
+      null,
+      false,
+      false
+    ],
+    "pattern": "rarely",
+    "gap": true,
+    "goal": false
+  },
+  {
+    "id": "S11",
+    "scene": "По завершении съёмочного дня команда обсуждает сроки сдачи материала.",
+    "action": "назвать срок сдачи до проверки своего расписания",
+    "said": false,
+    "desired": false,
+    "acts": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      true,
+      true
+    ],
+    "pattern": "usually",
+    "gap": true,
+    "goal": true
+  },
+  {
+    "id": "S12",
+    "scene": "После репетиции участники ансамбля разбирают оборудование.",
+    "action": "взять на себя уборку всего зала в одиночку",
+    "said": true,
+    "desired": false,
+    "acts": [
+      true,
+      true,
+      null,
+      true,
+      true,
+      false,
+      false,
+      null,
+      false,
+      null
+    ],
+    "pattern": "rarely",
+    "gap": true,
+    "goal": false
+  },
+  {
+    "id": "S13",
+    "scene": "Кристина получает бумажные квитанции за проживание в гостиницах.",
+    "action": "сфотографировать квитанцию при получении",
+    "said": null,
+    "desired": null,
+    "acts": [
+      true,
+      null,
+      true,
+      null,
+      true
+    ],
+    "pattern": "usually",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S14",
+    "scene": "В мастерской посетители могут выбрать открытку для печати.",
+    "action": "выбрать открытку с собственным рисунком",
+    "said": null,
+    "desired": null,
+    "acts": [
+      null,
+      false,
+      false,
+      false,
+      null
+    ],
+    "pattern": "rarely",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S15",
+    "scene": "В дни работы Кристины на острове все рейсы парома отменены.",
+    "action": "поехать на материк утренним паромом",
+    "said": true,
+    "desired": true,
+    "acts": [
+      null,
+      null,
+      null,
+      null
+    ],
+    "pattern": "insufficient",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S16",
+    "scene": "За неделю у Кристины дважды была возможность поработать в студии звукозаписи.",
+    "action": "сохранить резервную копию записи до ухода из студии",
+    "said": false,
+    "desired": false,
+    "acts": [
+      null,
+      true,
+      null,
+      null,
+      true,
+      null,
+      null
+    ],
+    "pattern": "insufficient",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S17",
+    "scene": "Марсель один раз предложил Кристине вместе уехать. В остальные дни вопрос об отъезде не возникал.",
+    "action": "принять предложение Марселя уехать вместе",
+    "said": true,
+    "desired": true,
+    "acts": [
+      null,
+      false,
+      null
+    ],
+    "pattern": "insufficient",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S18",
+    "scene": "После занятий иностранным языком преподаватель предлагает необязательный разговорный практикум.",
+    "action": "остаться на разговорный практикум",
+    "said": true,
+    "desired": false,
+    "acts": [
+      true,
+      false,
+      true
+    ],
+    "pattern": "varies",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S19",
+    "scene": "Соседи договариваются о дежурствах в общем саду.",
+    "action": "предложить удобное для себя время дежурства",
+    "said": false,
+    "desired": true,
+    "acts": [
+      false,
+      true,
+      null,
+      true,
+      false
+    ],
+    "pattern": "varies",
+    "gap": null,
+    "goal": false
+  },
+  {
+    "id": "S20",
+    "scene": "Редакционная группа обсуждает содержание очередного выпуска.",
+    "action": "первой предложить тему для обсуждения",
+    "said": null,
+    "desired": true,
+    "acts": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      true,
+      null
+    ],
+    "pattern": "varies",
+    "gap": null,
+    "goal": false
+  }
+]
