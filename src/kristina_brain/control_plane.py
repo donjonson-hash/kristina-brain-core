@@ -28,15 +28,15 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from ._version import __version__
-from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
 from .engine import BrainEngine
 from .expectations import ExpectationConflict
 from .forecast_service import ForecastError, ForecastService, ForecastStore
+from .ingest import IngestEvent, Intensity
 from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
@@ -314,51 +314,12 @@ class MemoryStimulus(BaseModel):
     memory_tick: MemoryTick | None = None
 
 
-class IngestRequest(MemoryStimulus):
-    """Тело POST /v1/ingest: типизировано ради 422 вместо 500."""
+class IngestRequest(MemoryStimulus, IngestEvent):
+    """POST /v1/ingest. The HTTP intensity default applies only to explicit reactions."""
 
-    scope_id: str
-    event_id: str
-    user_input: str
-    # Явная реакция на событие; без неё событие нейтрально (облако не оценивает текст).
-    reaction: str | None = None
-    intensity: float = Field(default=0.6, ge=0.0, le=1.0)
-    detected_location: str | None = None
-    detected_timezone: str | None = None
-    environment_cue: str | None = None
-    # ADR-0003: binds the scope to a character (sheet set via PUT /v1/characters/{id}).
+    intensity: Intensity = 0.6
     character_id: str | None = Field(default=None, max_length=160)
-    # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
-    # Полная оценка от клиента со своей LLM (диалоговые продукты). Только вместе с reaction:
-    # interest_action="open" с intensity >= 0.6 планирует намерение по topic.
-    source_quote: str | None = Field(default=None, max_length=300)
-    topic: str | None = Field(default=None, max_length=120)
-    reflection: str | None = Field(default=None, max_length=300)
-    interest_action: str | None = None
-
-    @field_validator("interest_action")
-    @classmethod
-    def _known_interest_action(cls, value: str | None) -> str | None:
-        if value is not None and value not in ALLOWED_INTEREST_ACTIONS:
-            raise ValueError(f"interest_action must be one of {sorted(ALLOWED_INTEREST_ACTIONS)}, got {value!r}")
-        return value
-
-    @model_validator(mode="after")
-    def _appraisal_needs_reaction(self) -> IngestRequest:
-        extra = (self.source_quote, self.topic, self.reflection, self.interest_action)
-        if self.reaction is None and any(v is not None for v in extra):
-            raise ValueError("source_quote, topic, reflection and interest_action require reaction")
-        return self
-
-    @field_validator("reaction")
-    @classmethod
-    def _known_reaction(cls, value: str | None) -> str | None:
-        # Неизвестная реакция раньше молча превращалась в neutral: клиент думал,
-        # что NPC разозлился, а настроение не менялось.
-        if value is not None and value not in REACTION_DELTAS:
-            raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
-        return value
 
 
 class ReplyRequest(BaseModel):
@@ -764,27 +725,12 @@ def create_control_plane_app(
             raise HTTPException(status_code=422, detail="scope_id, event_id, and user_input are required")
 
         eng: BrainEngine = state_holder["engine"]
-        explicit = (
-            Appraisal(
-                reaction=body.reaction,
-                intensity=body.intensity,
-                source_quote=(body.source_quote or "").strip() or user_input[:100],
-                interest_action=body.interest_action or "keep",
-                topic=(body.topic or "").strip() or "api_event",
-                reflection=(body.reflection or "").strip(),
-                detected_location=body.detected_location,
-                detected_timezone=body.detected_timezone,
-                environment_cue=body.environment_cue,
-            )
-            if body.reaction is not None
-            else None
-        )
         try:
             return await eng.ingest_message(
                 scope_id=scope_id,
                 event_id=event_id,
                 user_input=user_input,
-                explicit_appraisal=explicit,
+                explicit_appraisal=body.explicit_appraisal(user_input=user_input, default_topic="api_event"),
                 character_id=(body.character_id or "").strip() or None,
                 game_hour=body.game_hour,
                 memory_cues=body.memory_cues,

@@ -25,16 +25,21 @@ from typing import Any
 from pydantic import Field
 
 from ._version import __version__
-from .appraisal import Appraisal
 from .drydock_bridge import export_shipit_bundle
 from .engine import BrainEngine
 from .homeostasis import NeurotransmitterPool, NociceptivePulse
+from .ingest import IngestEvent, Intensity
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .packs import load_vertical_pack
 from .postgres_store import create_state_store
 from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .subagent_bus import verify_bus_receipt
+
+
+class _IngestArguments(IngestEvent):
+    # Preserve the original intensity of an explicit MCP reaction.
+    intensity: Intensity = 0.5
 
 
 class _PreviewArguments(PreviewRequest):
@@ -54,22 +59,8 @@ MCP_TOOLS_SCHEMA = [
     },
     {
         "name": "brain_ingest_event",
-        "description": "Idempotently apply a user/environment event to fast emotions, 12 slow modes, and activity timers.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["scope_id", "event_id", "user_input"],
-            "properties": {
-                "scope_id": {"type": "string"},
-                "event_id": {"type": "string"},
-                "user_input": {"type": "string"},
-                "reaction": {
-                    "type": "string",
-                    "enum": ["curiosity", "warmth", "concern", "frustration", "neutral"],
-                },
-                "intensity": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.5},
-                "reflection": {"type": "string", "default": ""},
-            },
-        },
+        "description": "Apply an event once. Omit reaction to let the engine assess it, with neutral fallback.",
+        "inputSchema": _IngestArguments.model_json_schema(),
     },
     {
         "name": "brain_preview_proactive",
@@ -473,27 +464,12 @@ class BrainMCPServer:
             }
 
         if name == "brain_ingest_event":
-            scope_id = str(args["scope_id"])
-            event_id = str(args["event_id"])
-            user_input = str(args["user_input"])
-            explicit_reaction = args.get("reaction")
-            appraisal = (
-                Appraisal(
-                    reaction=str(explicit_reaction),
-                    intensity=float(args.get("intensity", 0.5)),
-                    source_quote=user_input[:100],
-                    interest_action="keep",
-                    topic="mcp_event",
-                    reflection=str(args.get("reflection", "")),
-                )
-                if explicit_reaction is not None or self.engine.appraiser is None
-                else None
-            )
+            event = _IngestArguments.model_validate(args)
             return await self.engine.ingest_message(
-                scope_id=scope_id,
-                event_id=event_id,
-                user_input=user_input,
-                explicit_appraisal=appraisal,
+                scope_id=event.scope_id,
+                event_id=event.event_id,
+                user_input=event.user_input,
+                explicit_appraisal=event.explicit_appraisal(user_input=event.user_input, default_topic="mcp_event"),
             )
 
         if name == "brain_preview_proactive":

@@ -67,6 +67,8 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+See [incoming appraisal and retry behavior](docs/appraisal-parity.md) for the difference between an omitted reaction and an explicit neutral reaction in Python, HTTP and MCP.
+
 ## Proactive delivery
 
 Compare possible decisions with [read-only previews](docs/isolated-preview.md). A heartbeat without a reservation still advances state.
