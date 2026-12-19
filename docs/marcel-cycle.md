@@ -57,6 +57,8 @@ world. Never copy them into a live memory or use them to train a live model.
    produce a partial outcome. The other three effects remain unknown.
    Confirming the answer does not confirm a later visit.
 
+The [private doubt rehearsal](private-doubt.md) explores a later change of mind without revising the recorded choice.
+
 ## Five readings of the same source
 
 The host selects exact non-overlapping excerpts. A narrow wording check

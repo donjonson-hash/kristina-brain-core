@@ -169,6 +169,7 @@ async def capture(path, receipt, *, question=QUESTION, text=REPLY, quotes=None):
             decision, link, summary = await prepare(brain, history, source)
         receipt.write_text(json.dumps({
             "decision": decision.model_dump_json(), "link": link.model_dump_json(),
+            "prior_decisions": [d.model_dump_json() for d in history],
             "text": text, "quotes": quotes,
         }, ensure_ascii=False), encoding="utf-8")
         await record_window(brain, decision, link, text, quotes)
@@ -197,6 +198,13 @@ async def inspect_record(path, receipt):
             raise ValueError("missing delivery on restart")
         if before != await brain.store.get_dialogue_state(SCOPE):
             raise ValueError("duplicate turn changed the dialogue")
+        saved = json.loads(receipt.read_text(encoding="utf-8"))
+        history = tuple(Decision.model_validate_json(x) for x in saved["prior_decisions"]) + (decision,)
+        new_view = await preview_priority(
+            brain, SCOPE, **PAIR, history=history, scene_id="later", situation=DILEMMA,
+        )
+        if new_view.status != "ok":
+            raise ValueError("incomplete history on restart")
         report = await review_decision(brain, SCOPE, decision)
         forecast = await review_forecast(brain, SCOPE, **IDENTITY)
         if report.status != "unexecuted" or forecast.status != "unverified":
@@ -205,6 +213,7 @@ async def inspect_record(path, receipt):
             "input": link.input_source_id, "proposal": link.proposal,
             "alternative_id": link.alternative_id, "strategy": link.strategy, "plan": decision.plan,
             "revision": before["revision"], "turns_added_by_retry": 0,
+            "current_order": new_view.active,
             "grounds": link.grounds, "order": decision.priorities,
             "decisive": decision.decisive, "basis": decision.priority_trace.model_dump(),
             "execution": report.status, "response": forecast.status,

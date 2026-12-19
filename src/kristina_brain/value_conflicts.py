@@ -201,13 +201,18 @@ def _basis(scope: str, report: Convictions) -> tuple[Basis, ...]:
     return tuple(result)
 
 
+def situation_binding(scope_id: str, observer_id: str, scene_id: str, situation: Situation) -> str:
+    """Identify the exact options, projected effects and capacity used in the original comparison."""
+    return _key(scope_id, json.dumps([observer_id, scene_id, asdict(situation)], sort_keys=True))
+
+
 async def preview_value_conflict(
     brain: BrainEngine, scope_id: str, *, observer_id: str, scene_id: str, situation: Situation,
 ) -> ValuePreview:
     """Read priorities from the character's evidence, never from input order or an action ID."""
     _validate_ids(scene_id=scene_id, observer_id=observer_id)
     _validate(situation)
-    binding = _key(scope_id, json.dumps([observer_id, scene_id, asdict(situation)], sort_keys=True))
+    binding = situation_binding(scope_id, observer_id, scene_id, situation)
     turn = int((await brain.store.get_dialogue_state(scope_id) or {}).get("revision", 0))
     report = await discover_convictions(brain, scope_id, observer_id=observer_id)
     if report.status != "ok":
