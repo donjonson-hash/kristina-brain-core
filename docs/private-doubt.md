@@ -20,6 +20,8 @@ if view.status == "available":
 A read creates no note. If the speaker elects to record a thought, the host
 can use `view.note(note_id=..., text=..., focus="choice")`. For a question
 about a principle use `focus="principle"` with an edge from `view.priorities`.
+Use the optional `drawn_to` field only for an expressed wish. A plan may
+be attractive without being chosen. No wish is inferred from the circumstances.
 An imagined outcome belongs in `imagined`, paired with an original
 `alternative`. This text stays outside the observation stream.
 
@@ -50,8 +52,9 @@ is separate evidence of less frequent contact. No causal relationship to the
 sentence is inferred. The alternative future remains unknown.
 
 On day 40 a private question survives restart. Leaving out the priority of
-autonomy over closeness allows both staying and leaving. The speaker can
-now say she would choose differently. A year after the original choice a
+autonomy over closeness allows both staying and leaving. Three continuations of the same wish are possible. The question can
+stay open, the speaker can stand by the first choice, or she can say she
+would now choose differently. Only the third journal is continued here. A year after the original choice a
 different invitation arrives. The recorded answer differs from the
 recommendation. Reopening both decisions verifies the first choice and
 keeps execution of the second unconfirmed.

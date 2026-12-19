@@ -34,6 +34,8 @@ class DoubtEntry(BaseModel):
     stance: Stance
     text: str = Field(min_length=1, max_length=4096, pattern=r"\S", repr=False)
     alternative: Plan | None = None
+    # A plan can be attractive even when the speaker stands by the other choice.
+    drawn_to: Plan | None = Field(default=None, repr=False)
     imagined: str | None = Field(default=None, min_length=1, max_length=4096, pattern=r"\S", repr=False)
     principle: Edge | None = None
     seal: str
@@ -47,7 +49,8 @@ class DoubtEntry(BaseModel):
         return self
 
     def digest(self) -> str:
-        return _key(self.decision_key, self.model_dump_json(exclude={"seal"}))
+        omitted = {"seal"} if self.drawn_to is not None else {"seal", "drawn_to"}
+        return _key(self.decision_key, self.model_dump_json(exclude=omitted))
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +77,7 @@ class DoubtView:
     def note(
         self, *, note_id: str, text: str, focus: Focus, stance: Stance = "open",
         alternative: Plan | None = None, imagined: str | None = None, principle: Edge | None = None,
+        drawn_to: Plan | None = None,
     ) -> DoubtEntry:
         """Prepare a private entry only when a host has the speaker's own reflection."""
         if not self._key or self._at is None:
@@ -84,13 +88,15 @@ class DoubtView:
             raise ValueError("reuse the existing entry on retry")
         if alternative is not None and alternative not in self.options:
             raise ValueError("unknown alternative")
+        if drawn_to is not None and drawn_to not in (self.chosen, *self.options):
+            raise ValueError("unknown plan")
         if principle is not None and principle not in self.priorities:
             raise ValueError("unknown priority")
         entry = DoubtEntry(
             note_id=note_id, at=self._at, decision_key=self._key,
             previous=self.entries[-1].seal if self.entries else self._key,
             focus=focus, stance=stance, text=text, alternative=alternative,
-            imagined=imagined, principle=principle, seal="",
+            imagined=imagined, principle=principle, drawn_to=drawn_to, seal="",
         )
         return entry.model_copy(update={"seal": entry.digest()})
 
@@ -146,6 +152,7 @@ async def preview_doubt(
             return DoubtView("incomplete")
         if (not last <= entry.at <= now
                 or (entry.alternative is not None and entry.alternative not in options)
+                or (entry.drawn_to is not None and entry.drawn_to not in (decision.plan, *options))
                 or (entry.principle is not None and entry.principle not in decision.priorities)):
             return invalid
         seen[entry.note_id] = entry

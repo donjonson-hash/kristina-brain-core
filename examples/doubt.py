@@ -57,7 +57,7 @@ async def questions(brain, first):
         raise ValueError("no verified basis for revisiting this decision")
     question = view.note(
         note_id="q1", focus="choice", alternative=("leave",), stance="open",
-        text="Чего я тогда боялась больше всего?",
+        drawn_to=("leave",), text="Как же мне хочется сейчас быть с ним. Зря я тогда осталась?",
         imagined="Если бы я тогда уехала с ним, избежала бы я заключения?",
     )
     at(brain, 2882)
@@ -97,8 +97,15 @@ async def replay(path: Path):
         restored = await preview_doubt(brain, SCOPE, **PAIR, decision=first, journal=journal)
         if restored.status != "open" or restored.entries != journal:
             raise ValueError("private question did not survive the restart")
+        # Independent continuation of precisely the same private history. Never append
+        # this control to the other branch, or treat a wish as an automatic revision.
+        kept = restored.note(
+            note_id="stay", focus="choice", drawn_to=("leave",), stance="stand_by",
+            text="Я до сих пор хочу быть рядом с ним. И всё же тогда я бы осталась.",
+        )
+        retained = await preview_doubt(brain, SCOPE, **PAIR, decision=first, journal=(*journal, kept))
         reconsidered = restored.note(
-            note_id="q3", focus="choice", alternative=("leave",), stance="would_change",
+            note_id="q3", focus="choice", alternative=("leave",), drawn_to=("leave",), stance="would_change",
             text="Теперь я бы уехала вместе с ним. Я не знаю, как это повлияло бы на приговор.",
         )
         journal = (*journal, reconsidered)
@@ -130,6 +137,7 @@ async def replay(path: Path):
         return {
             "first": dict(plan=first.plan, signal=old.appraisal.signal, unknown=old.appraisal.unknown, sources=old.sources),
             "restart": restored.status,
+            "continuations": [restored.status, retained.status, changed.status],
             "without_priority": restored.without_priority(TRIP, EDGE),
             "private": dict(stance=changed.status, entries=[
                 dict(note_id=row.note_id, focus=row.focus, stance=row.stance) for row in journal

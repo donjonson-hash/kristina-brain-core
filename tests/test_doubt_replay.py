@@ -21,6 +21,7 @@ async def test_reconsideration_survives_restart_without_rewriting_the_original_c
     assert run["first"]["signal"] == "partial"
     assert run["first"]["unknown"] == ("autonomy", "honesty", "care")
     assert run["restart"] == "open"
+    assert run["continuations"] == ["open", "stand_by", "would_change"]
     assert run["without_priority"] == (("leave",), ("stay",))
     assert all(set(item) == {"note_id", "focus", "stance"} for item in run["private"]["entries"])
     assert run["next"]["recommended"] == run["first"]["plan"] == ("stay",)
@@ -39,6 +40,8 @@ async def test_reconsideration_survives_restart_without_rewriting_the_original_c
         assert verified.status == "would_change" and verified.chosen == ("stay",) and verified.executed
         question, principle, change = verified.entries
         assert question.at < principle.at < change.at
+        assert question.drawn_to == change.drawn_to == ("leave",)
+        assert principle.drawn_to is None
         assert question.imagined and principle.principle == scenario.EDGE and change.alternative == ("leave",)
         later = Decision.model_validate_json(path.with_suffix(".later.json").read_text(encoding="utf-8"))
         assert later.scene_id != decision.scene_id and later.plan == ("leave",)
@@ -75,6 +78,12 @@ async def test_even_a_change_of_mind_alone_creates_no_action_or_learning(scenari
         args = dict(**scenario.PAIR, decision=first)
         opened = await preview_doubt(brain, scenario.SCOPE, **args, journal=journal)
         assert opened.status == "open"
+        with pytest.raises(ValueError):
+            opened.note(note_id="bad", focus="choice", text="Чужой вариант", drawn_to=("unknown",))
+        keep = opened.note(note_id="keep", focus="choice", text="Всё же остаюсь.",
+                           drawn_to=("leave",), stance="stand_by")
+        held = await preview_doubt(brain, scenario.SCOPE, **args, journal=(*journal, keep))
+        assert held.status == "stand_by" and held.entries[-1].drawn_to != held.chosen
         next_note = opened.note(
             note_id="today", text="Сегодня я выбрала бы отъезд.", focus="choice",
             stance="would_change", alternative=("leave",),
