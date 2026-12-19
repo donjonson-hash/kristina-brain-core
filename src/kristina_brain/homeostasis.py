@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -9,6 +8,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, TypedDict
+
+from ._locks import TaskLock
 
 
 class CognitiveRegime(StrEnum):
@@ -859,7 +860,7 @@ class PersistentHomeostasisManager:
     def __init__(self, store: Any = None, *, clock: Any = None) -> None:
         self._store = store
         self._clock = clock
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, TaskLock] = {}
         self._fallback_mem: dict[str, dict[str, Any]] = {}
         self._active_sleep_scopes: set[str] = set()
 
@@ -887,10 +888,11 @@ class PersistentHomeostasisManager:
             st.energy.v_cognitive = min(DAY_RECOVERY_CAP, st.energy.v_cognitive + DAY_RECOVERY_PER_HOUR * dt_hours)
         st.energy.current_regime(nt)  # снимает торпор, если ресурс вернулся
 
-    def _lock_for(self, scope_id: str) -> asyncio.Lock:
+    def _lock_for(self, scope_id: str) -> TaskLock:
+        """Allow a single ingest task to hold the lock across recovery and spending."""
         lk = self._locks.get(scope_id)
         if lk is None:
-            lk = asyncio.Lock()
+            lk = TaskLock()
             self._locks[scope_id] = lk
         return lk
 
@@ -945,7 +947,10 @@ class PersistentHomeostasisManager:
         self, scope_id: str, chem_dict: Mapping[str, float]
     ) -> dict[str, Any]:
         """Режим мышления и ГАМК скоупа для решения; только чтение, ничего не сохраняет."""
-        st = await self.load_state(scope_id)
+        return self.signals_from_state(await self.load_state(scope_id), chem_dict)
+
+    @staticmethod
+    def signals_from_state(st: ScopeHomeostasisState, chem_dict: Mapping[str, float]) -> dict[str, Any]:
         nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
         # current_regime() может взвести torpor_locked; это копия из стора, и она не сохраняется.
         regime = st.energy.current_regime(nt)
