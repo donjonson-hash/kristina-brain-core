@@ -271,7 +271,7 @@ class AsyncPostgresStateStore:
         self.max_pool_size = int(max_pool_size)
         self._pool: Any | None = pool
         self._owns_pool = pool is None
-        self._ingest_connections: dict[asyncio.Task[Any], Any] = {}
+        self._transactions: dict[asyncio.Task[Any], tuple[Any, bool]] = {}  # connection, read-only
 
     def __repr__(self) -> str:
         return f"AsyncPostgresStateStore(dsn='***REDACTED***', max_pool_size={self.max_pool_size})"
@@ -298,12 +298,26 @@ class AsyncPostgresStateStore:
         # Only the task owning the transaction can use its asyncpg connection.
         # Child tasks, even with a copied context, must acquire their own.
         owner = asyncio.current_task()
-        if owner is not None and owner in self._ingest_connections:
-            yield self._ingest_connections[owner]
+        if owner is not None and owner in self._transactions:
+            yield self._transactions[owner][0]
             return
         pool = await self._ensure_pool()
         async with pool.acquire() as conn:
             yield conn
+
+    @asynccontextmanager
+    async def read_snapshot(self) -> AsyncIterator[None]:
+        """Use one MVCC snapshot for all reads, without taking writer locks."""
+        owner = asyncio.current_task()
+        if owner is None or owner in self._transactions:
+            raise RuntimeError("A snapshot requires an independent asyncio task")
+        async with self._connection() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
+            await conn.fetchval("SELECT 1")  # Acquire the snapshot at entry.
+            self._transactions[owner] = (conn, True)
+            try:
+                yield
+            finally:
+                del self._transactions[owner]
 
     @asynccontextmanager
     async def ingest_transaction(self, scope_id: str, affect: str) -> AsyncIterator[None]:
@@ -311,6 +325,8 @@ class AsyncPostgresStateStore:
         owner = asyncio.current_task()
         if owner is None:
             raise RuntimeError("Ingest requires an asyncio task")
+        if owner in self._transactions and self._transactions[owner][1]:
+            raise RuntimeError("Cannot ingest inside a read snapshot")
         async with self._connection() as conn, conn.transaction():
             # First writes may have no rows to lock. Order both keys consistently
             # across workers, including the case of two chats with one shared soul.
@@ -320,14 +336,14 @@ class AsyncPostgresStateStore:
                 )
             # asyncpg turns nested transaction() calls into savepoints. Keep the
             # parent binding live until its outermost transaction exits.
-            if owner in self._ingest_connections:
+            if owner in self._transactions:
                 yield
                 return
-            self._ingest_connections[owner] = conn
+            self._transactions[owner] = (conn, False)
             try:
                 yield
             finally:
-                del self._ingest_connections[owner]
+                del self._transactions[owner]
 
     async def initialize(self) -> None:
         async with self._connection() as conn, conn.transaction():

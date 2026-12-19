@@ -947,7 +947,10 @@ class PersistentHomeostasisManager:
         self, scope_id: str, chem_dict: Mapping[str, float]
     ) -> dict[str, Any]:
         """Режим мышления и ГАМК скоупа для решения; только чтение, ничего не сохраняет."""
-        st = await self.load_state(scope_id)
+        return self.signals_from_state(await self.load_state(scope_id), chem_dict)
+
+    @staticmethod
+    def signals_from_state(st: ScopeHomeostasisState, chem_dict: Mapping[str, float]) -> dict[str, Any]:
         nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
         # current_regime() может взвести torpor_locked; это копия из стора, и она не сохраняется.
         regime = st.energy.current_regime(nt)

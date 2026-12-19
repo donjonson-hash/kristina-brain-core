@@ -10,9 +10,11 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ._locks import TaskLock
 from .clock import ClockProvider, SystemClock
@@ -128,7 +130,12 @@ class AsyncEmotionalCore:
         p = profile or self.profile
         stored = await self.store.load_fast_state(scope_id)
         local_now = self.clock.now_local(p.timezone)
-        utc_now = self.clock.now_utc()
+        return self._state_view(scope_id, stored, p, local_now, self.clock.now_utc())
+
+    def _state_view(
+        self, scope_id: str, stored: Mapping[str, Any] | None, p: PersonaProfile,
+        local_now: datetime, utc_now: datetime,
+    ) -> dict[str, Any]:
         game_clock = stored.get("game_clock") if stored else None
         local_hour = self._local_hour(p, local_now, utc_now, game_clock)
         is_night = local_hour is not None and p.is_night_at(int(local_hour) % 24)
@@ -207,46 +214,33 @@ class AsyncEmotionalCore:
             self._scope_locks[scope_id] = lock
         return lock
 
-    async def evolve(
+    def project_state(
         self,
-        scope_id: str = "default",
-        context: Mapping[str, Any] | None = None,
+        scope_id: str,
+        raw: Mapping[str, Any] | None,
         *,
-        reaction: str | None = None,
-        intensity: float = 0.5,
-        reflection: str | None = None,
-        event: EmotionalEvent | None = None,
-        profile: PersonaProfile | None = None,
+        at: datetime,
+        profile: PersonaProfile,
+        hours_since_contact: float,
     ) -> dict[str, Any]:
-        async with self._lock_for(scope_id):
-            return await self._evolve_unlocked(
-                scope_id, context, reaction=reaction, intensity=intensity, reflection=reflection, event=event,
-                profile=profile,
-            )
+        """Project one quiet interval from a frozen snapshot, without applying an event."""
+        now = at.astimezone(UTC)
+        local = now.astimezone(ZoneInfo(profile.timezone))
+        current = self._state_view(scope_id, raw, profile, local, now)
+        projected = {
+            "state": self._drift(current, profile, now, {"hours_since_contact": hours_since_contact}),
+            "updated_at": now.isoformat(),
+            "recent_experiences": deepcopy(current["recent_experiences"]),
+            "game_clock": deepcopy(current["game_clock"]),
+        }
+        return self._state_view(scope_id, projected, profile, local, now)
 
-    async def _evolve_unlocked(
-        self,
-        scope_id: str = "default",
-        context: Mapping[str, Any] | None = None,
-        *,
-        reaction: str | None = None,
-        intensity: float = 0.5,
-        reflection: str | None = None,
-        event: EmotionalEvent | None = None,
-        profile: PersonaProfile | None = None,
-    ) -> dict[str, Any]:
-        """
-        Эволюционирует 7 быстрых параметров с учётом:
-        1) времени с прошлого обновления (гомеостатический возврат к baseline + рост loneliness при молчании),
-        2) циркадного окна ночи из PersonaProfile,
-        3) когнитивной оценки входящего стимула (reaction + intensity),
-        4) атомарной дедупликации по EmotionalEvent.
-        """
-        p = profile or self.profile
-        current = await self.get_emotional_state(scope_id, profile=p)
+    def _drift(
+        self, current: Mapping[str, Any], p: PersonaProfile, utc_now: datetime,
+        context: Mapping[str, Any] | None,
+    ) -> dict[str, float]:
         vec = dict(current["state"])
         baseline = self._default_baseline_state(p)
-        utc_now = self.clock.now_utc()
         is_night = bool(current["is_night"])
 
         prev_dt = datetime.fromisoformat(str(current["updated_at"]))
@@ -290,6 +284,48 @@ class AsyncEmotionalCore:
         if is_night:
             vec["energy"] = _clamp01(vec["energy"] - 0.06 * night_hours)
             vec["creativity"] = _clamp01(vec["creativity"] + 0.03 * night_hours)
+
+        return vec
+
+    async def evolve(
+        self,
+        scope_id: str = "default",
+        context: Mapping[str, Any] | None = None,
+        *,
+        reaction: str | None = None,
+        intensity: float = 0.5,
+        reflection: str | None = None,
+        event: EmotionalEvent | None = None,
+        profile: PersonaProfile | None = None,
+    ) -> dict[str, Any]:
+        async with self._lock_for(scope_id):
+            return await self._evolve_unlocked(
+                scope_id, context, reaction=reaction, intensity=intensity, reflection=reflection, event=event,
+                profile=profile,
+            )
+
+    async def _evolve_unlocked(
+        self,
+        scope_id: str = "default",
+        context: Mapping[str, Any] | None = None,
+        *,
+        reaction: str | None = None,
+        intensity: float = 0.5,
+        reflection: str | None = None,
+        event: EmotionalEvent | None = None,
+        profile: PersonaProfile | None = None,
+    ) -> dict[str, Any]:
+        """
+        Эволюционирует 7 быстрых параметров с учётом:
+        1) времени с прошлого обновления (гомеостатический возврат к baseline + рост loneliness при молчании),
+        2) циркадного окна ночи из PersonaProfile,
+        3) когнитивной оценки входящего стимула (reaction + intensity),
+        4) атомарной дедупликации по EmotionalEvent.
+        """
+        p = profile or self.profile
+        current = await self.get_emotional_state(scope_id, profile=p)
+        utc_now = self.clock.now_utc()
+        vec = self._drift(current, p, utc_now, context)
 
         # 3. Применение входящей когнитивной реакции
         recent = list(current.get("recent_experiences", []))

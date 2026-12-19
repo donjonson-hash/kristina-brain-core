@@ -69,6 +69,8 @@ asyncio.run(main())
 
 ## Proactive delivery
 
+Compare possible decisions with [read-only previews](docs/isolated-preview.md). A heartbeat without a reservation still advances state.
+
 A successful claim or `heartbeat_tick(..., commit_proactive_send=True)` reserves a slot. Report the transport receipt with `confirm_proactive_delivery` to start reply learning. See the [delivery and retry contract](docs/proactive-delivery.md) for Python, HTTP and MCP.
 
 ## Learning from delayed outcomes (1.14.0+)

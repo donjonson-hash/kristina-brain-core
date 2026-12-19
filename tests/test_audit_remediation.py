@@ -291,6 +291,7 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
                         "brain_get_state",
                         "brain_ingest_event",
                         "brain_decide_proactive",
+                        "brain_preview_proactive",
                         "brain_confirm_proactive_delivery",
                         "brain_cancel_proactive_slot",
                         "brain_get_world_context",

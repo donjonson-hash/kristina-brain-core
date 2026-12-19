@@ -61,6 +61,13 @@ class ProactiveContact:
 
 
 @runtime_checkable
+class SnapshotStore(Protocol):
+    """Optional capability for a task-local, consistent and read-only view."""
+
+    def read_snapshot(self) -> AbstractAsyncContextManager[None]: ...
+
+
+@runtime_checkable
 class AtomicIngestStore(Protocol):
     """Optional capability for a single durable commit across all ingest writes."""
 
@@ -530,10 +537,10 @@ class AsyncSQLiteStateStore:
         self._conn: sqlite3.Connection | None = None
         self._closed = False
         self._access = asyncio.Lock()
-        self._ingest_owner: asyncio.Task[Any] | None = None
+        self._transaction_owner: asyncio.Task[Any] | None = None
 
     async def _run(self, fn: Callable[[sqlite3.Connection], T]) -> T:
-        if self._ingest_owner is asyncio.current_task():
+        if self._transaction_owner is asyncio.current_task():
             return await self._submit(fn)
         async with self._access:
             return await self._submit(fn)
@@ -569,12 +576,44 @@ class AsyncSQLiteStateStore:
         return loop.run_in_executor(self._executor, _task)
 
     @asynccontextmanager
+    async def read_snapshot(self) -> AsyncIterator[None]:
+        """Pin a WAL reader without blocking commits on other connections."""
+        if self._transaction_owner is asyncio.current_task():
+            raise RuntimeError("Nested snapshots are not supported")
+        was_readonly = False
+
+        def begin(conn: sqlite3.Connection) -> None:
+            nonlocal was_readonly
+            was_readonly = bool(conn.execute("PRAGMA query_only").fetchone()[0])
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN DEFERRED")
+            # BEGIN alone delays snapshot acquisition until the first read.
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+
+        def finish(conn: sqlite3.Connection) -> None:
+            try:
+                conn.rollback()
+            finally:
+                if not was_readonly:
+                    conn.execute("PRAGMA query_only=OFF")
+
+        async with self._access:
+            self._transaction_owner = asyncio.current_task()
+            try:
+                await self._submit(begin)
+                yield
+            finally:
+                # The serialized executor runs cleanup after any cancelled read.
+                self._transaction_owner = None
+                await asyncio.shield(self._submit(finish))
+
+    @asynccontextmanager
     async def ingest_transaction(self, scope_id: str, affect: str) -> AsyncIterator[None]:
         """Serialize the complete unit, not just individual executor submissions."""
-        if self._ingest_owner is asyncio.current_task():
+        if self._transaction_owner is asyncio.current_task():
             raise RuntimeError("Nested ingest is not supported")
         async with self._access:
-            self._ingest_owner = asyncio.current_task()
+            self._transaction_owner = asyncio.current_task()
             try:
                 await self._submit(lambda conn: conn.execute("BEGIN IMMEDIATE"))
                 yield
@@ -585,7 +624,7 @@ class AsyncSQLiteStateStore:
                 await asyncio.shield(self._submit(lambda conn: conn.rollback()))
                 raise
             finally:
-                self._ingest_owner = None
+                self._transaction_owner = None
 
     async def try_claim_appraisal(
         self, session_sha256: str, event_id: str, input_sha256: str, owner: str

@@ -29,7 +29,7 @@ from .autonomy import (
     evaluate_with_shadow,
 )
 from .characters import compose_profile, is_default_id, profile_to_dict, tenant_default_id, validate_sheet
-from .clock import ClockProvider, SystemClock
+from .clock import ClockProvider, FixedClock, SystemClock
 from .dialogue import (
     apply_assistant_turn,
     apply_user_turn,
@@ -44,6 +44,7 @@ from .goals import ExperienceGoals
 from .governor import (
     AutonomyBrake,
     BrakeSignal,
+    BrakeSummary,
     DialogueBrake,
     DriftSchema,
     GateBrake,
@@ -55,7 +56,7 @@ from .governor import (
     inherit_traits,
     maladaptation_reset,
 )
-from .homeostasis import CognitiveRegime, PersistentHomeostasisManager
+from .homeostasis import CognitiveRegime, PersistentHomeostasisManager, ScopeHomeostasisState
 from .intentions import DurableIntentionEngine
 from .learning import (
     IGNORED_REWARD,
@@ -65,9 +66,10 @@ from .learning import (
 )
 from .llm_provider import LLMProvider
 from .memory import UnifiedMemory, validate_tick
-from .modes import AsyncOrganismModes
+from .modes import AsyncOrganismModes, OrganismProjection
 from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
+from .preview import PolicySnapshot, PreviewRequest, PreviewVariant
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
@@ -76,7 +78,14 @@ from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
-from .state_store import AtomicIngestStore, ProactiveContact, ProactiveContactStore, ProactiveScheduleRecord, StateStore
+from .state_store import (
+    AtomicIngestStore,
+    ProactiveContact,
+    ProactiveContactStore,
+    ProactiveScheduleRecord,
+    SnapshotStore,
+    StateStore,
+)
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
@@ -91,6 +100,25 @@ def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) 
     if last_fired is None or window <= timedelta(0):
         return False
     return timedelta(0) <= now - last_fired < window
+
+
+def _contact_gap(schedule: ProactiveScheduleRecord, at: datetime) -> float:
+    last = schedule.last_user_activity
+    return max(0.0, (at - last).total_seconds() / 3600) if last else 4.0
+
+
+def _dual_clock(anchor: WorldStateAnchor, profile: PersonaProfile, at: datetime) -> dict[str, Any]:
+    return anchor.format_dual_clock_context(
+        utc_now=at, agent_tz=profile.timezone, agent_city_label=profile.locale_city_label,
+        language=profile.language, counterparty_quiet_hours=profile.counterparty_night_hours,
+    )
+
+
+def _decision_data(decision: AutonomousDecision, profile: PersonaProfile) -> dict[str, Any]:
+    return {
+        **dataclasses.asdict(decision),
+        "policy_mode": "slow_modes_enabled" if profile.enable_slow_modes_in_decisions else "baseline_fast_only",
+    }
 
 
 # ADR-0006: усталость (режим гомеостаза) для клиента — уровень и строка для промпта.
@@ -837,85 +865,124 @@ class BrainEngine:
             result["dialogue_state"] = {k: v for k, v in dialogue.items() if k != "_memory_signals"}
             return result
 
-    async def heartbeat_tick(
+    async def preview_proactive(
         self,
         scope_id: str = "default",
         *,
-        commit_proactive_send: bool = False,
-        affect_scope: str | None = None,
-        character_id: str | None = None,
+        variants: list[dict[str, Any]] | None = None,
         game_hour: float | None = None,
-        memory_cues: list[str] | None = None,
-        memory_tick: int | None = None,
+        affect_scope: str | None = None,
     ) -> dict[str, Any]:
-        """Решает, писать ли первым. commit_proactive_send резервирует попытку.
-
-        После отправки передайте reservation_id и квитанцию в confirm_proactive_delivery.
-        """
-        labels = tags(memory_cues)
-        validate_tick(memory_tick)
-        utc_now = self.clock.now_utc()
-        if game_hour is not None:
-            game_hour = validate_game_hour(game_hour)
+        """Compare outreach policies on one snapshot. No ticks, reservations or transport."""
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be non-empty")
+        request = PreviewRequest.model_validate(
+            {"game_hour": game_hour, **({"variants": variants} if variants is not None else {})}
+        )
+        if not isinstance(self.store, SnapshotStore):
+            raise RuntimeError("preview requires read_snapshot support")
         affect = self._affect_scope(scope_id, affect_scope)
-        # character_id belongs to the soul when there is one (one soul, many relationships)
-        await self._ensure_binding(affect, character_id)
-        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
-        if game_hour is not None and profile.clock == "game":
-            await self.emotions.set_game_hour(affect, game_hour, profile=profile)
+        async with self.store.read_snapshot():
+            as_of = self.clock.now_utc()
+            # Resolve character inheritance and scene time with private, initially
+            # empty caches. This reader borrows the connection and never owns it.
+            reader = BrainEngine(self.store, profile=self.profile, clock=FixedClock(as_of))
+            frame = await reader._policy_snapshot(scope_id, affect, as_of, request.game_hour)
+
+        # No open transaction, model, live engine caches or further I/O per variant.
+        return {
+            "scope_id": scope_id, "preview": True, "as_of": as_of.isoformat(),
+            "variants": [reader._project_variant(affect, frame, item) for item in request.variants],
+        }
+
+    async def _policy_snapshot(
+        self, scope_id: str, affect: str, as_of: datetime, game_hour: float | None,
+    ) -> PolicySnapshot:
+        profile = await self.profile_for(scope_id, affect_scope=affect)
         schedule = await self.store.get_proactive_schedule(scope_id)
-        anchor = await self.store.get_world_anchor(scope_id)
-        dialogue_state = await self.store.get_dialogue_state(scope_id)
-        dialogue_block = dialogue_proactive_block_reason(dialogue_state, utc_now)
-
-        hours_since_contact = (
-            max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
-            if schedule.last_user_activity
-            else 4.0
+        shared = schedule if scope_id == affect else await self.store.get_proactive_schedule(affect)
+        fast = await self.store.load_fast_state(affect)
+        if game_hour is not None and profile.clock == "game":
+            fast = {**(fast or {}), "game_clock": {"hour": game_hour, "at": as_of.isoformat()}}
+        multiplier = None
+        fired: dict[str, datetime | None] = {}
+        if profile.adaptive_learning or profile.neural_gates_in_decisions:
+            neurons, synapses, _ = await self.synapses._load_circuit(scope_id, at=as_of)
+            if profile.adaptive_learning:
+                multiplier = outreach_multiplier(
+                    {k: v.weight for k, v in synapses.items()}, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
+                )
+            if profile.neural_gates_in_decisions:
+                fired = {k: v.last_fired_at for k, v in neurons.items() if v.kind == "motor_gate"}
+        return PolicySnapshot(
+            as_of=as_of, profile=profile, schedule=schedule, affect_schedule=shared,
+            anchor=await self.store.get_world_anchor(scope_id),
+            dialogue=await self.store.get_dialogue_state(scope_id),
+            fast=fast, modes=await self.store.load_modes(affect), fired=fired, multiplier=multiplier,
+            homeostasis=await self.store.get_homeostasis_state(scope_id) if profile.homeostasis_in_decisions else None,
+            governor=await self.store.get_governor_state(affect) if profile.governor_in_decisions else None,
         )
 
-        count_24h = outreach.attempts(schedule, utc_now)
+    def _project_variant(self, affect: str, frame: PolicySnapshot, variant: PreviewVariant) -> dict[str, Any]:
+        at = frame.as_of + timedelta(hours=variant.hours_ahead)
+        profile = dataclasses.replace(
+            frame.profile, **variant.model_dump(exclude={"name", "hours_ahead"}, exclude_none=True),
+        )
+        hours = _contact_gap(frame.schedule, at)
+        fast = self.emotions.project_state(
+            affect, frame.fast, at=at, profile=profile, hours_since_contact=_contact_gap(frame.affect_schedule, at),
+        )
+        modes = self.modes.project_states(frame.modes, at=at, custom_specs=profile.custom_modes)
+        projection = self.modes.projection_from(modes)
+        dual = _dual_clock(frame.anchor, profile, at)
+        signals = None
+        if profile.homeostasis_in_decisions:
+            chem = NeuromodulatorField.from_brain_state(fast, modes, is_quiet_hours=bool(fast["is_night"]))
+            state = ScopeHomeostasisState.from_dict(frame.homeostasis) if frame.homeostasis else ScopeHomeostasisState()
+            signals = self.homeostasis.signals_from_state(state, chem.to_dict())
+        report, gates, drive = self._policy_report(
+            profile, frame.schedule, fast, projection, dual, at, hours, frame.multiplier, frame.fired, signals,
+        )
+        governor = None
+        if profile.governor_in_decisions:
+            governor = Governor(DriftSchema(name=affect, axes=tuple(profile.governor_axes)))
+            if frame.governor is not None:
+                governor.import_state(frame.governor)
+        decision, silence, _, intervention = self._govern_outreach(
+            profile, affect, report, fast, projection, dual, at, hours,
+            dialogue_proactive_block_reason(frame.dialogue, at), gates, drive, governor,
+        )
+        return {
+            "name": variant.name, "hours_ahead": variant.hours_ahead, "at": at.isoformat(),
+            "proactive_threshold": profile.proactive_threshold,
+            "enable_slow_modes_in_decisions": profile.enable_slow_modes_in_decisions,
+            "effective_decision": _decision_data(decision, profile),
+            "silence_reason": silence,
+            "baseline": dataclasses.asdict(report.baseline),
+            "shadow": dataclasses.asdict(report.shadow),
+            "governor_intervention": intervention["intervention"] if intervention else None,
+        }
 
-        affect_hours = (
-            hours_since_contact
-            if affect == scope_id
-            else await self._hours_since_any_contact(affect, utc_now)
-        )
-        fast_state = await self.emotions.evolve(
-            affect,
-            context={"hours_since_contact": affect_hours},
-            profile=profile,
-        )
-        projection = await self.modes.project(affect, at=utc_now, custom_specs=profile.custom_modes)
-        dual_clock = anchor.format_dual_clock_context(
-            utc_now=utc_now,
-            agent_tz=profile.timezone,
-            agent_city_label=profile.locale_city_label,
-            language=profile.language,
-            counterparty_quiet_hours=profile.counterparty_night_hours,
-        )
-
+    def _policy_report(
+        self, profile: PersonaProfile, schedule: ProactiveScheduleRecord, fast_state: dict[str, Any],
+        projection: OrganismProjection, dual_clock: dict[str, Any], utc_now: datetime,
+        hours_since_contact: float, multiplier: float | None, fired: Mapping[str, datetime | None],
+        signals: dict[str, Any] | None,
+    ) -> tuple[ShadowDecisionReport, dict[str, Any], dict[str, Any]]:
+        """Shared, side-effect free policy for both the live tick and a projected decision."""
         ctx = {
             "hours_since_contact": hours_since_contact,
             "last_proactive": schedule.last_proactive_at,
-            "proactive_count_24h": count_24h,
+            "proactive_count_24h": outreach.attempts(schedule, utc_now),
             "is_night": fast_state["is_night"],
             "counterparty_is_night": dual_clock["counterparty_is_night"],
         }
 
-        learning: dict[str, Any] = {"enabled": bool(profile.adaptive_learning)}
-        if profile.adaptive_learning:
-            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, utc_now, profile=profile)
-            weights = await self.synapses.synapse_weights(scope_id)
-            multiplier = outreach_multiplier(
-                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
-            )
-            learning["outreach_multiplier"] = multiplier
+        if multiplier is not None:
             ctx["learned_outreach_multiplier"] = multiplier
 
         neural_gates: dict[str, Any] = {"enabled": bool(profile.neural_gates_in_decisions)}
         if profile.neural_gates_in_decisions:
-            fired = await self.synapses.gate_last_fired(scope_id)
             urgent_at = fired.get(URGENT_GATE)
             creative_at = fired.get(CREATIVE_GATE)
             urgent_hold = _gate_active(
@@ -936,11 +1003,7 @@ class BrainEngine:
             )
 
         homeostatic_drive: dict[str, Any] = {"enabled": bool(profile.homeostasis_in_decisions)}
-        if profile.homeostasis_in_decisions:
-            hb_chem = NeuromodulatorField.from_brain_state(
-                fast_state, await self.modes.snapshot(affect, custom_specs=profile.custom_modes), is_quiet_hours=bool(fast_state.get("is_night"))
-            )
-            signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+        if signals is not None:
             hold_reason: str | None = None
             if signals["regime"] == CognitiveRegime.PROTECTIVE_TORPOR.value:
                 hold_reason = "homeostatic_torpor"
@@ -952,20 +1015,6 @@ class BrainEngine:
                 ctx["homeostatic_hold_reason"] = hold_reason
             homeostatic_drive.update(signals, hold_reason=hold_reason)
 
-        # Attention can wake up on a quiet tick. It has no permission to send a
-        # message, consume a slot or confer eligibility on a world action.
-        memory: dict[str, Any] | None = None
-        if profile.memory_neurons or profile.memory_routing:
-            modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
-            field = NeuromodulatorField.from_brain_state(
-                fast_state, modes, is_quiet_hours=bool(ctx["is_night"] or ctx["counterparty_is_night"]),
-            )
-            energy = (await self.homeostasis.load_state(scope_id)).energy
-            field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
-            memory = await self._memory.recall(
-                scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
-            )
-
         report: ShadowDecisionReport = evaluate_with_shadow(
             self.desire_engine,
             self._decision(profile),
@@ -975,15 +1024,14 @@ class BrainEngine:
             now=utc_now,
         )
 
-        await self.shadow_telemetry.record_once(
-            kind="proactive",
-            scope=scope_id,
-            opportunity_at=utc_now,
-            observed_at=utc_now,
-            projection=projection,
-            report=report,
-        )
+        return report, neural_gates, homeostatic_drive
 
+    def _govern_outreach(
+        self, profile: PersonaProfile, affect: str, report: ShadowDecisionReport, fast_state: dict[str, Any],
+        projection: OrganismProjection, dual_clock: dict[str, Any], utc_now: datetime, hours_since_contact: float,
+        dialogue_block: str | None, neural_gates: dict[str, Any], homeostatic_drive: dict[str, Any],
+        governor: Governor | None,
+    ) -> tuple[AutonomousDecision, str, BrakeSummary, dict[str, Any] | None]:
         effective: AutonomousDecision = (
             report.shadow if profile.enable_slow_modes_in_decisions else report.baseline
         )
@@ -1020,11 +1068,10 @@ class BrainEngine:
         # Лестница §11 за флагом тенанта (ADR-0008 шаг 2): составное решение —
         # лестница дрейфа × пол тормозов (dominant_level).
         governor_decision: dict[str, Any] | None = None
-        if profile.governor_in_decisions:
-            gd = (await self._governor_for(affect, profile)).decide(
+        if governor is not None:
+            gd = governor.decide(
                 affect, dominant_level=_gov_summary.dominant_level
             )
-            await self._governor_persist(affect)
             governor_decision = {
                 "intervention": gd.intervention.value,
                 "axis": gd.axis,
@@ -1043,6 +1090,106 @@ class BrainEngine:
                     score=0.0,
                     reason="governor_pause",
                 )
+
+        return effective, silence, _gov_summary, governor_decision
+
+    async def heartbeat_tick(
+        self,
+        scope_id: str = "default",
+        *,
+        commit_proactive_send: bool = False,
+        affect_scope: str | None = None,
+        character_id: str | None = None,
+        game_hour: float | None = None,
+        memory_cues: list[str] | None = None,
+        memory_tick: int | None = None,
+    ) -> dict[str, Any]:
+        """Решает, писать ли первым. commit_proactive_send резервирует попытку.
+
+        Даже без резерва это рабочий такт. Для сравнения используйте preview_proactive.
+        После отправки передайте reservation_id и квитанцию в confirm_proactive_delivery.
+        """
+        labels = tags(memory_cues)
+        validate_tick(memory_tick)
+        utc_now = self.clock.now_utc()
+        if game_hour is not None:
+            game_hour = validate_game_hour(game_hour)
+        affect = self._affect_scope(scope_id, affect_scope)
+        # character_id belongs to the soul when there is one (one soul, many relationships)
+        await self._ensure_binding(affect, character_id)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        if game_hour is not None and profile.clock == "game":
+            await self.emotions.set_game_hour(affect, game_hour, profile=profile)
+        schedule = await self.store.get_proactive_schedule(scope_id)
+        anchor = await self.store.get_world_anchor(scope_id)
+        dialogue_state = await self.store.get_dialogue_state(scope_id)
+        dialogue_block = dialogue_proactive_block_reason(dialogue_state, utc_now)
+
+        hours_since_contact = _contact_gap(schedule, utc_now)
+        affect_hours = (
+            hours_since_contact
+            if affect == scope_id
+            else await self._hours_since_any_contact(affect, utc_now)
+        )
+        fast_state = await self.emotions.evolve(
+            affect,
+            context={"hours_since_contact": affect_hours},
+            profile=profile,
+        )
+        projection = await self.modes.project(affect, at=utc_now, custom_specs=profile.custom_modes)
+        dual_clock = _dual_clock(anchor, profile, utc_now)
+        multiplier = None
+        learning: dict[str, Any] = {"enabled": bool(profile.adaptive_learning)}
+        if profile.adaptive_learning:
+            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, utc_now, profile=profile)
+            weights = await self.synapses.synapse_weights(scope_id)
+            multiplier = outreach_multiplier(
+                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
+            )
+            learning["outreach_multiplier"] = multiplier
+
+        fired = await self.synapses.gate_last_fired(scope_id) if profile.neural_gates_in_decisions else {}
+        signals = None
+        if profile.homeostasis_in_decisions:
+            hb_chem = NeuromodulatorField.from_brain_state(
+                fast_state, await self.modes.snapshot(affect, custom_specs=profile.custom_modes), is_quiet_hours=bool(fast_state.get("is_night"))
+            )
+            signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+
+        # Attention can wake up on a quiet tick. It has no permission to send a
+        # message, consume a slot or confer eligibility on a world action.
+        memory: dict[str, Any] | None = None
+        if profile.memory_neurons or profile.memory_routing:
+            modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
+            field = NeuromodulatorField.from_brain_state(
+                fast_state, modes, is_quiet_hours=bool(fast_state["is_night"] or dual_clock["counterparty_is_night"]),
+            )
+            energy = (await self.homeostasis.load_state(scope_id)).energy
+            field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
+            memory = await self._memory.recall(
+                scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
+            )
+
+        report, neural_gates, homeostatic_drive = self._policy_report(
+            profile, schedule, fast_state, projection, dual_clock, utc_now, hours_since_contact, multiplier, fired, signals,
+        )
+
+        await self.shadow_telemetry.record_once(
+            kind="proactive",
+            scope=scope_id,
+            opportunity_at=utc_now,
+            observed_at=utc_now,
+            projection=projection,
+            report=report,
+        )
+
+        governor = await self._governor_for(affect, profile) if profile.governor_in_decisions else None
+        effective, silence, _gov_summary, governor_decision = self._govern_outreach(
+            profile, affect, report, fast_state, projection, dual_clock, utc_now, hours_since_contact,
+            dialogue_block, neural_gates, homeostatic_drive, governor,
+        )
+        if governor is not None:
+            await self._governor_persist(affect)
 
         reservation_id = None
         if commit_proactive_send and effective.action == "message":
@@ -1097,15 +1244,7 @@ class BrainEngine:
             "scope_id": scope_id,
             **({"memory": memory} if memory is not None else {}),
             **({"reservation_id": reservation_id} if reservation_id else {}),
-            "effective_decision": {
-                "action": effective.action,
-                "intention": effective.intention,
-                "score": effective.score,
-                "reason": effective.reason,
-                "policy_mode": "slow_modes_enabled"
-                if profile.enable_slow_modes_in_decisions
-                else "baseline_fast_only",
-            },
+            "effective_decision": _decision_data(effective, profile),
             "world_clock": dual_clock,
             "silence_reason": silence,
             "shadow_comparison": {

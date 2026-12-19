@@ -1006,6 +1006,7 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("GET", "/v1/neuro/live/", False),
     ("GET", "/v1/state/", False),
     ("POST", "/v1/heartbeat/", True),
+    ("POST", "/v1/preview/", False),
     ("POST", "/v1/sleep/", True),
     ("GET", "/v1/learning/", False),
     # Expectations use the same tenant-local relationship scope as ingest.
@@ -1695,6 +1696,11 @@ class MultiTenantGateMiddleware:
                     # must survive a round trip so that a retry uses the same key.
                     if path.startswith("/v1/proactive/confirm/") and isinstance(decoded, dict) and "delivery_id" in decoded:
                         cleaned["delivery_id"] = decoded["delivery_id"]
+                    # Variant labels are user data. Stripping their prefixes could
+                    # collapse two distinct names in a comparison.
+                    if path.startswith("/v1/preview/") and isinstance(decoded, dict) and decoded.get("preview") is True:
+                        for original, public in zip(decoded["variants"], cleaned["variants"], strict=True):
+                            public["name"] = original["name"]
                     # Client-defined keys in evidence, scene memory and goals can also be named "slow_modes".
                     if not path.startswith(("/v1/expectations/", "/v1/goals/", "/v1/scene/", "/v1/memory/")):
                         cleaned = enrich_b2b_telemetry_obj(cleaned)

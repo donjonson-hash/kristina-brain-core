@@ -7,6 +7,7 @@ Claude Desktop, Cursor или любому MCP-совместимому аген
 Инструменты (tools):
 - brain_get_state: получить вектор 7 быстрых эмоций, 3 доминирующие медленные моды и строку контекста для LLM.
 - brain_ingest_event: применить входящее событие с идемпотентностью по event_id.
+- brain_preview_proactive: сравнить варианты решения без рабочего такта и отправки.
 - brain_decide_proactive: выполнить такт политики проактивности/тишины и записать shadow-телеметрию.
 - brain_confirm_proactive_delivery: подтвердить доставку по квитанции транспорта.
 - brain_cancel_proactive_slot: закрыть резерв после отмены отправки.
@@ -21,6 +22,8 @@ import os
 import sys
 from typing import Any
 
+from pydantic import Field
+
 from ._version import __version__
 from .appraisal import Appraisal
 from .drydock_bridge import export_shipit_bundle
@@ -29,8 +32,14 @@ from .homeostasis import NeurotransmitterPool, NociceptivePulse
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .packs import load_vertical_pack
 from .postgres_store import create_state_store
+from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .subagent_bus import verify_bus_receipt
+
+
+class _PreviewArguments(PreviewRequest):
+    scope_id: str = Field(default="default", pattern=r"\S")
+
 
 MCP_TOOLS_SCHEMA = [
     {
@@ -63,8 +72,13 @@ MCP_TOOLS_SCHEMA = [
         },
     },
     {
+        "name": "brain_preview_proactive",
+        "description": "Compare outreach decisions on one read-only snapshot. No live tick, reservation or delivery.",
+        "inputSchema": _PreviewArguments.model_json_schema(),
+    },
+    {
         "name": "brain_decide_proactive",
-        "description": "Run outreach vs silence policy. commit_proactive_send reserves a slot. Confirm only after actual delivery.",
+        "description": "Run a live tick. commit_proactive_send reserves a slot. Use brain_preview_proactive for experiments.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -480,6 +494,12 @@ class BrainMCPServer:
                 event_id=event_id,
                 user_input=user_input,
                 explicit_appraisal=appraisal,
+            )
+
+        if name == "brain_preview_proactive":
+            preview_args = _PreviewArguments.model_validate(args)
+            return await self.engine.preview_proactive(
+                preview_args.scope_id, **preview_args.model_dump(exclude={"scope_id"}, exclude_unset=True),
             )
 
         if name == "brain_decide_proactive":

@@ -6,6 +6,8 @@ A reservation budgets an attempt. Only a host report of a successful transport
 operation can open a reply window. The core cannot independently verify the
 transport, prove that a person read a message or determine why they responded.
 
+For hypothetical decisions use [isolated previews](isolated-preview.md). The live heartbeat can still update learning and sleep when sending is disabled.
+
 ## Host contract
 
 1. Call `heartbeat_tick(scope, commit_proactive_send=True)` for an engine decision

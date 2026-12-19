@@ -41,6 +41,7 @@ from .intentions import TERMINAL_INTENTION_STATUSES
 from .live_observatory import mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
+from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .provenance import MemoryInterpretation, MemorySource, ObservationKind
 from .state_store import StateStore
@@ -93,7 +94,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <input id="apiKey" type="password" placeholder="API Key (if enabled)" style="width:170px">
     <input id="scopeId" type="text" value="demo:sandbox" placeholder="scope_id" style="width:180px">
     <button onclick="refreshAll()">Refresh Telemetry</button>
-    <button class="secondary" onclick="triggerHeartbeat()">Run Heartbeat Tick</button>
+    <button class="secondary" onclick="triggerHeartbeat()">Run Live Heartbeat</button>
     <span class="badge" id="versionBadge">v1.1.0</span>
   </div>
 </header>
@@ -119,7 +120,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
 <section class="grid-2">
   <div class="card">
-    <h2>Live Event Simulator</h2>
+    <h2>Live Events</h2>
     <div class="form-row">
       <input id="simText" type="text" value="Пишу из Унаватуны со Шри-Ланки, 50 метров до океана!">
       <select id="simReaction">
@@ -130,7 +131,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <option value="frustration">frustration</option>
         <option value="neutral">neutral</option>
       </select>
-      <button onclick="sendSimEvent()">Ingest Event</button>
+      <button onclick="sendSimEvent()">Record Live Event</button>
     </div>
     <pre id="simOutput">Ready.</pre>
   </div>
@@ -140,7 +141,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <label style="font-size:13px;color:var(--muted)">Threshold <input id="profThresh" type="number" step="0.02" min="0.1" max="0.99" value="0.62" style="width:80px"></label>
       <label style="font-size:13px;color:var(--muted)">Cooldown (s) <input id="profCool" type="number" step="300" min="0" value="7200" style="width:95px"></label>
       <label style="font-size:13px;color:var(--muted)"><input id="profSlow" type="checkbox" checked> Enable 12 Slow Modes</label>
-      <button class="secondary" onclick="saveProfile()">Apply Policy</button>
+      <button onclick="previewPolicy()">Preview Threshold &amp; Modes</button>
+      <button class="secondary" onclick="saveProfile()">Apply Live Policy</button>
+    </div>
+    <div id="previewOutput" aria-live="polite" style="font-size:13px;color:var(--muted)">
+      Preview compares both policies on one snapshot. Cooldown changes require applying the policy.
     </div>
     <pre id="profileOutput">Loading profile...</pre>
   </div>
@@ -229,6 +234,37 @@ async function triggerHeartbeat() {
   const res = await fetch(`/v1/heartbeat/${scope}`, { method: "POST", headers: headers(), body: JSON.stringify({ commit_proactive_send: false }) });
   document.getElementById("simOutput").textContent = JSON.stringify(await res.json(), null, 2);
   await refreshAll();
+}
+async function previewPolicy() {
+  const scope = encodeURIComponent(document.getElementById("scopeId").value.trim() || "default");
+  const output = document.getElementById("previewOutput");
+  const draft = {
+    name: "Draft",
+    proactive_threshold: document.getElementById("profThresh").valueAsNumber,
+    enable_slow_modes_in_decisions: document.getElementById("profSlow").checked
+  };
+  if (!Number.isFinite(draft.proactive_threshold)) {
+    output.textContent = "Enter a threshold for the draft.";
+    return;
+  }
+  output.textContent = "Comparing decisions…";
+  try {
+    const res = await fetch(`/v1/preview/${scope}`, {
+      method: "POST", headers: headers(), body: JSON.stringify({variants: [{name: "Current"}, draft]})
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      output.textContent = "Preview failed · " + JSON.stringify(data.detail);
+      return;
+    }
+    output.textContent = "";
+    output.appendChild(el("div", "", `Preview · ${data.scope_id} · ${data.as_of}`));
+    for (const {name, effective_decision: d} of data.variants) {
+      output.appendChild(el("div", "", `${name} · ${d.action} · ${d.reason}`));
+    }
+  } catch {
+    output.textContent = "Preview unavailable.";
+  }
 }
 async function saveProfile() {
   const body = {
@@ -531,8 +567,8 @@ class HeartbeatRequest(MemoryStimulus):
     """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
 
-    commit_proactive_send: bool = Field(
-        default=False, description="Reserve a slot on a message decision. Confirm actual delivery separately."
+    commit_proactive_send: StrictBool = Field(
+        default=False, description="Run a live tick. True permits a reservation and configured webhook. Use /v1/preview for experiments."
     )
     character_id: str | None = Field(default=None, max_length=160)
     # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
@@ -786,6 +822,15 @@ def create_control_plane_app(
             **await eng.fatigue_state(scope_id),
         }
 
+    @app.post("/v1/preview/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def preview_endpoint(scope_id: str, body: PreviewRequest) -> dict[str, Any]:
+        """Сравнить варианты на одном снимке без рабочего такта, бронирования и вебхука."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.preview_proactive(scope_id, **body.model_dump(exclude_unset=True))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post("/v1/heartbeat/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def heartbeat_endpoint(scope_id: str, body: HeartbeatRequest) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
@@ -802,11 +847,16 @@ def create_control_plane_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         webhook_dispatched = False
-        if wh_url and not scope_id.startswith("t$") and tick["effective_decision"]["action"] == "message":
+        reservation = tick.get("reservation_id")
+        if (
+            body.commit_proactive_send
+            and wh_url and not scope_id.startswith("t$")
+            and isinstance(reservation, str) and reservation.strip()
+            and tick["effective_decision"]["action"] == "message"
+        ):
             # A webhook timeout leaves delivery unknown. Keep the reservation
             # available for reconciliation even when the route returns 502.
-            reservation = tick.get("reservation_id")
-            error_headers = {"X-Brain-Reservation-Id": reservation} if reservation else None
+            error_headers = {"X-Brain-Reservation-Id": reservation}
             if not await asyncio.to_thread(webhook_target_is_public, wh_url):
                 raise HTTPException(
                     status_code=502,
