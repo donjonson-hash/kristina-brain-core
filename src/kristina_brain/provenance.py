@@ -94,7 +94,10 @@ def _anchor(state: Row, dialogue: Row, source: MemorySource) -> int:
         raise ExpectationConflict("this relationship belongs to a different observer")
     if source.channel == "observation":
         latest, revision = dialogue.get("last_user_event_id"), dialogue.get("last_user_revision")
-        projected = state.get("scene", {}).get("event_id") == source.event_id
+        projected = (
+            state.get("scene", {}).get("event_id") == source.event_id
+            or state.get("untyped_revision") == revision
+        )
     else:
         latest, revision = dialogue.get("last_reply_id"), dialogue.get("revision")
         plans = state.get("prospects", {})

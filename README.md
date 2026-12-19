@@ -75,6 +75,8 @@ A successful claim or `heartbeat_tick(..., commit_proactive_send=True)` reserves
 
 A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.
 
+For journaled relationships, [register the current observation and check its origin](docs/outcome-evidence.md) before each transition. A report can open an expectation. Scoring requires an observed or confirmed outcome. The example below uses the legacy host-only interface.
+
 ```python
 scope = "npc:guide:p:7"
 await engine.ingest_message(scope_id=scope, event_id="request-1", user_input="Reserve a place.")
