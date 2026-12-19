@@ -53,6 +53,7 @@ async def _engine(
 async def _send_proactive(eng: BrainEngine, scope: str) -> None:
     hb = await eng.heartbeat_tick(scope, commit_proactive_send=True)
     assert hb["effective_decision"]["action"] == "message", hb["effective_decision"]
+    await eng.confirm_proactive_delivery(scope, reservation_id=hb["reservation_id"], delivery_id=uuid.uuid4().hex)
 
 
 async def _reply(eng: BrainEngine, scope: str, reaction: str, intensity: float = 0.8) -> dict[str, Any]:
