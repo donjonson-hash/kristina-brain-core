@@ -12,9 +12,11 @@ import dataclasses
 import inspect
 import logging
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 from .appraisal import Appraisal, CognitiveAppraiser
 from .artifacts import CreativeArtifact
@@ -73,7 +75,7 @@ from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
-from .state_store import ProactiveScheduleRecord, StateStore
+from .state_store import AtomicIngestStore, ProactiveScheduleRecord, StateStore
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
@@ -205,6 +207,9 @@ class BrainEngine:
         по умолчанию (``__default__`` в пространстве тенанта) → профиль движка.
         """
         profile = await self._base_profile_for(scope_id, affect_scope)
+        return await self._scene_profile(scope_id, profile)
+
+    async def _scene_profile(self, scope_id: str, profile: PersonaProfile) -> PersonaProfile:
         if not profile.scene_clock or profile.clock != "wall":
             return profile
         # A location belongs to the pair, even when several pairs share one affect scope.
@@ -484,6 +489,83 @@ class BrainEngine:
                 return updated
         raise RuntimeError("Could not commit observation after concurrent dialogue changes")
 
+    async def _ingest_profile(
+        self, scope_id: str, affect_scope: str | None, character_id: str | None,
+    ) -> PersonaProfile:
+        # Resolve a proposed binding without changing it or caching it as committed.
+        if character_id is None:
+            return await self.profile_for(scope_id, affect_scope=affect_scope)
+        if await self.store.get_character(character_id) is None:
+            raise ValueError(f"Unknown character {character_id!r}")
+        if self._affect_scope(scope_id, affect_scope) != scope_id:
+            character_id = await self.store.get_scope_character(scope_id) or character_id
+        return await self._scene_profile(scope_id, await self._character_profile(character_id))
+
+    @asynccontextmanager
+    async def _appraisal_claim(self, store: AtomicIngestStore, ev: EmotionalEvent) -> AsyncIterator[bool]:
+        """Only coordinate external calls. The permanent receipt lives in the ingest transaction."""
+        owner = uuid4().hex
+        delay = 0.01
+        try:
+            while True:
+                status = await store.try_claim_appraisal(ev.session_sha256, ev.event_id, ev.input_sha256, owner)
+                if status != "busy":
+                    break
+                await asyncio.sleep(delay)
+                delay = min(0.25, delay * 2)
+            if status not in ("duplicate", "claimed"):
+                raise RuntimeError("Invalid appraisal claim result")
+            yield status == "claimed"
+        finally:
+            # Includes cancellation while the database was granting the lease.
+            try:
+                await asyncio.shield(store.release_appraisal(ev.session_sha256, ev.event_id, owner))
+            except Exception:
+                logger.warning("Appraisal cleanup failed; lease will expire", exc_info=True)
+
+    @asynccontextmanager
+    async def _legacy_reservation(self, ev: EmotionalEvent) -> AsyncIterator[None]:
+        """Preserve the pre-A1 retry contract for third-party stores without a unit of work."""
+        try:
+            yield
+        except BaseException:
+            try:
+                await asyncio.shield(self.store.release_event(ev.session_sha256, ev.event_id))
+            except BaseException:
+                pass
+            raise
+
+    async def _duplicate_ingest(
+        self, scope_id: str, event_id: str, affect_scope: str | None,
+    ) -> dict[str, Any]:
+        affect = self._affect_scope(scope_id, affect_scope)
+        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
+        return {
+            "scope_id": scope_id,
+            "event_id": event_id,
+            "event_applied": False,
+            "duplicate": True,
+            "mode_event_applied": False,
+            "appraisal": None,
+            "fast_state": await self.emotions.get_emotional_state(affect, profile=profile),
+            "neural_pulse": None,
+            "response_pacing": None,
+            "world_anchor": None,
+            "dialogue_state": None,
+            "scheduled_intention_id": None,
+            "dominant_modes": [],
+            "homeostasis": None,
+            "fatigue": None,
+            "governance": governance_trace(
+                surface="ingest",
+                decision_reason="duplicate",
+                brakes=[BrakeSignal("idempotency", True, reason="duplicate")],
+                # No module brake constrains event application (ADR-0006):
+                # idempotency above is store mechanics, reported in the trace.
+                brake_summary=collect_brakes([]),
+            ),
+        }
+
     async def ingest_message(
         self,
         *,
@@ -511,56 +593,45 @@ class BrainEngine:
         if game_hour is not None:
             game_hour = validate_game_hour(game_hour)
         affect = self._affect_scope(scope_id, affect_scope)
-        # character_id belongs to the soul when there is one (one soul, many relationships)
-        await self._ensure_binding(affect, character_id)
-        profile = await self.profile_for(scope_id, affect_scope=affect_scope)
-        if game_hour is not None and profile.clock == "game":
-            await self.emotions.set_game_hour(affect, game_hour, profile=profile)
         ev = EmotionalEvent.from_message(scope_id, event_id, user_input)
+        appraisal = explicit_appraisal
+        needs_model = appraisal is None and self.appraiser is not None
+        atomic = self.store if isinstance(self.store, AtomicIngestStore) else None
+        async with AsyncExitStack() as stack:
+            if atomic is not None:
+                # Never hold a database transaction or component lock across model I/O.
+                if needs_model:
+                    if not await stack.enter_async_context(self._appraisal_claim(atomic, ev)):
+                        return await self._duplicate_ingest(scope_id, event_id, affect_scope)
+                    candidate = await self._ingest_profile(scope_id, affect_scope, character_id)
+                    appraisal = await self._assess(user_input, history, candidate)
 
-        # B.5: ранняя идемпотентность — резерв события ДО gate/LLM/энергии.
-        # Параллельные повторные доставки одного (scope_id, event_id) не
-        # тратят LLM-вызовы, энергию PersonEnergyBudget и синаптические импульсы.
-        reserved = await self.store.try_reserve_event(
-            (ev.session_sha256, ev.event_id, ev.input_sha256, utc_now.isoformat())
-        )
-        if not reserved:
-            return {
-                "scope_id": scope_id,
-                "event_id": event_id,
-                "event_applied": False,
-                "duplicate": True,
-                "mode_event_applied": False,
-                "appraisal": None,
-                "fast_state": await self.emotions.get_emotional_state(affect, profile=profile),
-                "neural_pulse": None,
-                "response_pacing": None,
-                "world_anchor": None,
-                "dialogue_state": None,
-                "scheduled_intention_id": None,
-                "dominant_modes": [],
-                "homeostasis": None,
-                "fatigue": None,
-                "governance": governance_trace(
-                    surface="ingest",
-                    decision_reason="duplicate",
-                    brakes=[BrakeSignal("idempotency", True, reason="duplicate")],
-                    # No module brake constrains event application (ADR-0006):
-                    # idempotency above is store mechanics, reported in the trace.
-                    brake_summary=collect_brakes([]),
-                ),
-            }
+                # Follow the lock order used by sleep. All component locks precede
+                # the connection, so an independent pulse or heartbeat can finish.
+                await stack.enter_async_context(self.synapses._lock_for(scope_id))
+                await stack.enter_async_context(self.modes.scope_lock(affect))
+                await stack.enter_async_context(self.emotions._lock_for(affect))
+                await stack.enter_async_context(self.homeostasis._lock_for(scope_id))
+                if character_id is not None:
+                    stack.callback(self._forget_characters)
+                await stack.enter_async_context(atomic.ingest_transaction(scope_id, affect))
 
-        # B.5.2: бронь события откатывается при любом сбое ниже — иначе
-        # легитимный ретрай (например, повтор вебхука) получал бы
-        # duplicate=True и терял сообщение (ревью PR #10).
-        try:
-            # ADR-0006: усталость не глушит восприятие. Реплика оценивается в любом режиме
-            # (гейт только обновляет восстановление и телеметрию), а каждая оценённая реплика —
-            # своим аппрайзером или оценкой клиента — тратит когнитивный ресурс.
+            reserved = await self.store.try_reserve_event(
+                (ev.session_sha256, ev.event_id, ev.input_sha256, utc_now.isoformat())
+            )
+            if not reserved:
+                return await self._duplicate_ingest(scope_id, event_id, affect_scope)
+            if atomic is None:
+                await stack.enter_async_context(self._legacy_reservation(ev))
+
+            profile = await self._ingest_profile(scope_id, affect_scope, character_id)
+            if atomic is not None and needs_model and profile != candidate:
+                raise RuntimeError("Character profile changed during appraisal; retry the event")
+            await self._ensure_binding(affect, character_id)
+            if game_hour is not None and profile.clock == "game":
+                await self.emotions.set_game_hour(affect, game_hour, profile=profile)
             await self.homeostasis.prepare_ingest_gate(scope_id)
-            appraisal = explicit_appraisal
-            if appraisal is None and self.appraiser is not None:
+            if atomic is None and needs_model:
                 appraisal = await self._assess(user_input, history, profile)
             _hm_used_llm = appraisal is not None
 
@@ -775,18 +846,6 @@ class BrainEngine:
             )
             result["dialogue_state"] = {k: v for k, v in dialogue.items() if k != "_memory_signals"}
             return result
-        except BaseException:
-            # BaseException + shield: asyncio.CancelledError во время ожидания
-            # LLM тоже обязан снимать бронь (иначе ретрай навсегда получит
-            # duplicate=True); shield дожидается отката даже при повторной
-            # отмене, а сбой отката не маскирует исходное исключение.
-            try:
-                await asyncio.shield(
-                    self.store.release_event(ev.session_sha256, ev.event_id)
-                )
-            except BaseException:  # noqa: BLE001 — откат не маскирует исходный сбой
-                pass
-            raise
 
     async def heartbeat_tick(
         self,
