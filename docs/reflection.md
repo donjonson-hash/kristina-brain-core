@@ -16,6 +16,8 @@ journal without rewriting convictions, scheduling work or sending messages.
 1. Before delivery call `prepare_decision` with the stage 12 situation, the
    actual selected plan, observer, partner, context, scene and a fresh
    delivery ID. A feasible choice may differ from the recommendation.
+   For a [local priority](priority-revision.md) supply both the current
+   `priority` view and the same `history` used to prepare it.
    Keep the resulting `Decision.model_dump_json()` in the host journal.
    It freezes the chosen forecast, feasible alternatives, priority evidence
    and which priority edges were decisive. Restore that same snapshot with

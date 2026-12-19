@@ -40,12 +40,13 @@ async def read(brain, history, *, situation=DILEMMA, scene="next", **changes):
                                   scene_id=scene, situation=situation)
 
 
-async def act(brain, n, *, plan=("promise",), result=(0, -1, 0, 1), day=None, executed=True):
+async def act(brain, n, *, plan=("promise",), result=(0, -1, 0, 1), day=None, executed=True,
+              priority=None, history=()):
     minute = (day or n) * 1440 + 10 * n
     brain.clock.set_utc(START + timedelta(minutes=minute))
-    # Stage 13 records the actual selection against the unchanged general baseline.
     ticket = await prepare_decision(brain, "demo", **PAIR, scene_id=f"visit{n}",
-                                    delivery_id=f"decision{n}", situation=DILEMMA, plan=plan)
+                                    delivery_id=f"decision{n}", situation=DILEMMA, plan=plan,
+                                    priority=priority, history=tuple(history))
     if not await ticket.is_current(brain, "demo", DILEMMA):
         raise AssertionError("expired decision")
     line = "Обещаю, что успею." if plan == ("promise",) else "Я не уверена, что успею."
@@ -100,12 +101,14 @@ async def replay(path):
             brain, "demo", **PAIR, history=tuple(history), scene_id="visit3", situation=DILEMMA,
         ):
             raise AssertionError("missing local recommendation")
-        history.append(await act(brain, 3, plan=decision.recommended, result=(0, 1, 0, 0)))
+        history.append(await act(brain, 3, plan=decision.recommended, result=(0, 1, 0, 0),
+                                 priority=decision, history=history))
         await capture("after_third")
         review = await review_decision(brain, "demo", history[-1])
         if review.status != "ok":
             raise AssertionError(review.status)
-        rows[-1]["third"] = dict(plan=history[-1].plan, observed=review.observed, sources=review.sources)
+        rows[-1]["third"] = dict(plan=history[-1].plan, observed=review.observed, sources=review.sources,
+                                 priorities=history[-1].priorities, decisive=history[-1].decisive)
         for n in range(32):
             await brain.ingest_message(scope_id="demo", event_id=f"aside{n}", user_input="Продолжаем.")
         await brain.run_sleep_consolidation("demo")

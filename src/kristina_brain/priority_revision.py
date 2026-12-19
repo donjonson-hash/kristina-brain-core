@@ -6,11 +6,12 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, cast
 
-from .authoring import _before, _values
+from .authoring import Row, _before, _values
 from .authoring_ru import _clean
+from .clarification import _observed
 from .expectations import _validate_ids
 from .reading_change import _eligible, _key
-from .reflection import _GROUP, Decision, Effects, _sources, review_decision
+from .reflection import _GROUP, Decision, Effects, PriorityTrace, _sources, review_decision
 from .value_conflicts import VALUES, Edge, Plan, Situation, ValuePreview, _compare, preview_value_conflict
 
 if TYPE_CHECKING:
@@ -251,3 +252,63 @@ async def preview_priority(
     if not await scene.is_current(brain, scope_id, observer_id=observer_id, scene_id=scene_id, situation=situation):
         return replace(blank, status="stale")
     return view
+
+
+async def _source_binding(
+    brain: BrainEngine, scope: str, d: Decision, trace: PriorityTrace, sent: Row | None = None,
+) -> str | None:
+    """Recheck the original inputs. Later changes of position cannot rewrite an earlier decision."""
+    group = d.group(scope)
+    if trace.version != 1 or (trace.pair is not None and trace.pair not in trace.original):
+        return None
+    active = trace.original
+    if trace.statements:
+        if trace.pair is None or len(trace.conflict_sources) != 2:
+            return None
+        active = _order(active, trace.pair, cast(Mode, trace.statements[-1][0]))
+    if active != d.priorities or not set(trace.priority_sources) <= set(d.grounds):
+        return None
+
+    # Bind stable source data and its cues, never a mutable interpretation or a new ranking.
+    conflicts = tuple(source for episode in trace.conflict_sources for source in episode)
+    origins = (*d.grounds, *conflicts, *(source for _, source in trace.statements))
+    rows = await brain.store.find_memory_entries(scope, (), source_ids=origins, limit=len(origins))
+    if len(rows) != len(origins):
+        return None
+    by_id = {row["source"]["source_id"]: row for row in rows}
+    observations = {source for episode in trace.conflict_sources for source in episode[1:]}
+    for source in origins:
+        row = by_id[source]
+        entry = row["source"]
+        if entry["revision"] > d.turn or (sent and not _before(entry, sent)):
+            return None
+        if source in observations:
+            if not _observed(row, d.observer_id, d.partner_id):
+                return None
+        elif not _eligible(row, d.observer_id):
+            return None
+    for mode, source in trace.statements:
+        if _values(by_id[source], _MODE) != {mode} or _values(by_id[source], _TAG) != {group}:
+            return None
+    data = [
+        d.model_dump(exclude={"priority_trace"}), trace.model_dump(exclude={"source_binding"}),
+        [(by_id[k]["source"], sorted(by_id[k]["cues"])) for k in origins],
+    ]
+    return _key(scope, json.dumps(data, sort_keys=True))
+
+
+async def _attach_trace(brain: BrainEngine, scope: str, decision: Decision, priority: PriorityView) -> Decision:
+    trace = PriorityTrace(
+        original=priority.original, pair=priority.pair, priority_sources=priority.priority_sources,
+        conflict_sources=tuple(c.sources for c in priority.conflicts),
+        statements=tuple((s.mode, s.source) for s in priority.statements),
+    )
+    binding = await _source_binding(brain, scope, decision, trace)
+    if binding is None:
+        raise ValueError("missing or invalid sources for the local priority")
+    return decision.model_copy(update={"priority_trace": trace.model_copy(update={"source_binding": binding})})
+
+
+async def _verify_trace(brain: BrainEngine, scope: str, decision: Decision, sent: Row | None = None) -> bool:
+    trace = decision.priority_trace
+    return trace is not None and trace.source_binding == await _source_binding(brain, scope, decision, trace, sent)

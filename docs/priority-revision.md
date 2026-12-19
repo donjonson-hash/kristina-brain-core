@@ -58,9 +58,20 @@ first-person statements for the pair under review. In the example:
 Silence has no effect. This pilot permits one explicit resolution in a
 group and, for a changed ordering, one withdrawal. It does not reopen a
 resolved issue automatically. General priorities, goals, prompts and jobs
-remain unchanged. Stage 13 still records the actual act against the general
-baseline. The example records the local recommendation separately and
-checks the outcome of a third, independently executed choice.
+remain unchanged. Pass the verified view and its history to stage 13 when
+making a local choice. The third choice in the example records the original
+order, the active order and its evidence. Omitting both optional arguments
+preserves the default comparison.
+
+```python
+from kristina_brain.reflection import prepare_decision
+
+decision = await prepare_decision(
+    brain, "demo", **args, priority=view, delivery_id="decision3", plan=chosen_plan,
+)
+```
+
+See [the end-to-end rehearsal](marcel-cycle.md) for the replay contract.
 
 ## Evidence and limits
 

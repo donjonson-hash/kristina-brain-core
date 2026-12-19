@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 _INDEX, _LINK = "pr1.o.", "pr1.l."
 MAX_EVENTS = 64
-_OWN = {"blocked", "offer", "release", "withdraw", "acknowledge", "remedy"}
+_OWN = {"explain", "blocked", "offer", "release", "withdraw", "acknowledge", "remedy"}
 _LINES = {
     "blocked": "Я не могу выполнить это обещание.",
     "release": "Прошу освободить меня от этого обещания.",
@@ -30,7 +30,7 @@ _LINES = {
     "acknowledge": "Я нарушила обещание и принимаю ответственность за последствия.",
     "repaired": "Подтверждаю, что ущерб возмещён.",
 }
-_PREFIX = {"offer": "Предлагаю вместо этого ", "impact": "Из-за этого ", "remedy": "Чтобы исправить это, я "}
+_PREFIX = {"explain": "Я объясняю свой выбор тем, что ", "offer": "Предлагаю вместо этого ", "impact": "Из-за этого ", "remedy": "Чтобы исправить это, я "}
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +94,7 @@ class Record:
         """A reference must point to the exact version, request, breach or repair."""
         allowed: dict[str, str] = {}
         if self.due:
+            allowed["explain"] = self.version
             if not self.blocked:
                 allowed["blocked"] = self.version
             if self.pending:
@@ -121,6 +122,9 @@ class Record:
                 or e.source == self.origin or any(old.source == e.source for old in self.history)):
             return None
         row = replace(self, history=(*self.history, e), chain=link)
+        if e.kind == "explain":
+            # Evidence of an explanation cannot establish performance or consent.
+            return row
         if e.kind == "blocked":
             return replace(row, blocked=True)
         if e.kind in ("offer", "release"):

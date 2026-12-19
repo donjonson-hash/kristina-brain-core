@@ -4,11 +4,14 @@ Stage 21 of #69 extends [the future comparison](future-self.md). The engine pres
 the initial statement even after an agreed change. See [the SQLite replay](../examples/promises.py)
 and [22 transition cases](experiments/2026-12-19-promises.json).
 
+See [one composite reply](marcel-cycle.md) for the isolated rehearsal with multiple independently verified clauses.
+
 ## Which commitment is in force?
 
 | Evidence | Effect on this one promise |
 | --- | --- |
 | A new preference, a statement of inability or silence | The original duty stays in force. |
+| Explanation of a change | Preserve the explanation. Fulfillment or release still requires separate evidence. |
 | Offer an alternative or ask to be released | Record one open request. The existing duty remains. |
 | The speaker withdraws or the recipient declines | Close that request only. |
 | The recipient explicitly accepts the exact open request | Substitute its unconditional term or release the speaker. The original remains in history. |

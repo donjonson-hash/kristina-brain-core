@@ -10,10 +10,11 @@ from .authoring import _before, _values
 from .clarification import _observed
 from .expectations import _validate_ids
 from .reading_change import _eligible, _key
-from .value_conflicts import VALUES, Edge, Plan, Situation, ValuePreview, _compare, preview_value_conflict
+from .value_conflicts import VALUES, Comparison, Edge, Plan, Situation, ValuePreview, _compare, preview_value_conflict
 
 if TYPE_CHECKING:
     from .engine import BrainEngine
+    from .priority_revision import PriorityView
 
 Effects = tuple[int | None, ...]
 Signal = Literal["pending", "partial", "mixed", "satisfaction", "regret", "neutral"]
@@ -73,6 +74,19 @@ def appraise(chosen: Effects, observed: Effects, alternatives: tuple[Effects, ..
     )
 
 
+class PriorityTrace(BaseModel):
+    """Versioned local ranking evidence. Refer to the two conflicts without copying their entire histories."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    version: Literal[1] = 1
+    original: tuple[Edge, ...]
+    pair: Edge | None
+    priority_sources: tuple[str, ...]
+    conflict_sources: tuple[tuple[str, ...], ...]
+    statements: tuple[tuple[str, str], ...]
+    source_binding: str = ""
+
+
 class Decision(BaseModel):
     """Host-held snapshot. Keep model_dump_json() for later verification in the same scope."""
 
@@ -92,6 +106,7 @@ class Decision(BaseModel):
     priorities: tuple[Edge, ...]
     decisive: tuple[Edge, ...]
     grounds: tuple[str, ...]
+    priority_trace: PriorityTrace | None = None
 
     def link(self, scope_id: str) -> str:
         if self.scope_key != _key(scope_id, "reflection"):
@@ -101,8 +116,12 @@ class Decision(BaseModel):
     def group(self, scope_id: str) -> str:
         return _key(scope_id, "/".join((self.observer_id, self.partner_id, self.context_id)))
 
+    def _seal(self, scope_id: str) -> str:
+        # Existing rf1 receipts predate priority_trace and must still verify byte for byte.
+        return _key(scope_id, self.model_dump_json(exclude_none=True))
+
     def _tags(self, scope_id: str, role: str) -> list[str]:
-        return [_LINK + self.link(scope_id), _SEAL + _key(scope_id, self.model_dump_json()), _ROLE + role]
+        return [_LINK + self.link(scope_id), _SEAL + self._seal(scope_id), _ROLE + role]
 
     async def is_current(self, brain: BrainEngine, scope_id: str, situation: Situation) -> bool:
         if self.scope_key != _key(scope_id, "reflection"):
@@ -110,12 +129,25 @@ class Decision(BaseModel):
         view = await preview_value_conflict(
             brain, scope_id, observer_id=self.observer_id, scene_id=self.scene_id, situation=situation,
         )
-        return (view.result.status == "ok" and self.binding == view.binding and self.turn == view.turn
-                and self.revision == view.revision and self.grounds == _sources(view)
-                and self.priorities == tuple((b.higher, b.lower) for b in view.basis if b.lower)
-                and self.decisive == _decisive(situation, view, self.plan, self.priorities)
-                and any(o.plan == self.plan and o.effects == self.forecast for o in view.result.options)
-                and self.alternatives == tuple((o.plan, o.effects) for o in view.result.options if o.plan != self.plan))
+        if (view.result.status != "ok" or self.binding != view.binding or self.turn != view.turn
+                or self.revision != view.revision or self.grounds != _sources(view)):
+            return False
+        original = tuple((b.higher, b.lower) for b in view.basis if b.lower)
+        result = view.result
+        if self.priority_trace is None:
+            if self.priorities != original:
+                return False
+        else:
+            from .priority_revision import _verify_trace
+
+            if (self.priority_trace.original != original or not await _verify_trace(brain, scope_id, self)
+                    or not await view.is_current(brain, scope_id, observer_id=self.observer_id,
+                                                 scene_id=self.scene_id, situation=situation)):
+                return False
+            result = _compare(situation, self.priorities)
+        return (self.decisive == _decisive(situation, result, self.plan, self.priorities)
+                and any(o.plan == self.plan and o.effects == self.forecast for o in result.options)
+                and self.alternatives == tuple((o.plan, o.effects) for o in result.options if o.plan != self.plan))
 
     def delivery_cues(self, scope_id: str) -> list[str]:
         return [*self._tags(scope_id, "decision"), _GROUP + self.group(scope_id)]
@@ -135,17 +167,18 @@ def _sources(view: ValuePreview) -> tuple[str, ...]:
                          for source in (g.statement, g.experience) if source is not None}))
 
 
-def _decisive(situation: Situation, view: ValuePreview, plan: Plan, edges: tuple[Edge, ...]) -> tuple[Edge, ...]:
+def _decisive(situation: Situation, result: Comparison, plan: Plan, edges: tuple[Edge, ...]) -> tuple[Edge, ...]:
     # A deliberately ignored recommendation cannot supply evidence against the rule behind it.
-    if view.result.recommended != plan:
+    if result.recommended != plan:
         return ()
     return tuple(e for e in edges if _compare(situation, tuple(k for k in edges if k != e)).possible
-                 != view.result.possible)
+                 != result.possible)
 
 
 async def prepare_decision(
     brain: BrainEngine, scope_id: str, *, observer_id: str, partner_id: str, context_id: str,
     scene_id: str, delivery_id: str, situation: Situation, plan: Plan,
+    priority: PriorityView | None = None, history: tuple[Decision, ...] = (),
 ) -> Decision:
     """Freeze the actual selection before delivery, even when the advisory ranking differs."""
     _validate_ids(partner_id=partner_id, context_id=context_id, delivery_id=delivery_id)
@@ -158,14 +191,32 @@ async def prepare_decision(
     if not chosen or view.result.status != "ok":
         raise ValueError("a currently feasible choice with supported values is required")
     priorities = tuple((b.higher, b.lower) for b in view.basis if b.lower is not None)
-    return Decision(
+    if history and priority is None:
+        raise ValueError("history requires an explicit priority view")
+    comparison = view.result
+    if priority is not None:
+        if (priority.revision != view.revision or priority.turn != view.turn or not await priority.is_current(
+            brain, scope_id, observer_id=observer_id, partner_id=partner_id, context_id=context_id,
+            history=history, scene_id=scene_id, situation=situation,
+        )):
+            raise ValueError("a current priority view with verified history is required")
+        priorities = priority.active
+        comparison = _compare(situation, priorities)
+    decision = Decision(
         scope_key=_key(scope_id, "reflection"),
         observer_id=observer_id, partner_id=partner_id, context_id=context_id,
         scene_id=scene_id, delivery_id=delivery_id, turn=view.turn, revision=view.revision,
         binding=view.binding, plan=plan, forecast=chosen.effects,
         alternatives=tuple((o.plan, o.effects) for o in view.result.options if o.plan != plan),
-        priorities=priorities, decisive=_decisive(situation, view, plan, priorities), grounds=_sources(view),
+        priorities=priorities, decisive=_decisive(situation, comparison, plan, priorities), grounds=_sources(view),
     )
+    if priority is not None:
+        from .priority_revision import _attach_trace
+
+        decision = await _attach_trace(brain, scope_id, decision, priority)
+        if not await view.is_current(brain, scope_id, observer_id=observer_id, scene_id=scene_id, situation=situation):
+            raise ValueError("priority evidence changed while preparing the decision")
+    return decision
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +267,7 @@ async def _review(brain: BrainEngine, scope: str, d: Decision, rev: int) -> Refl
     if not rows:
         return invalid
     rows.sort(key=lambda row: row["source"]["revision"])
-    seal = _key(scope, d.model_dump_json())
+    seal = d._seal(scope)
     for row in rows:
         if _values(row, _SEAL) != {seal} or _values(row, _LINK) != {d.link(scope)}:
             return invalid
@@ -230,6 +281,11 @@ async def _review(brain: BrainEngine, scope: str, d: Decision, rev: int) -> Refl
     if (not grounds or len(grounds) != len(d.grounds)
             or any(not _eligible(g, d.observer_id) or not _before(g["source"], sent) for g in grounds)):
         return invalid
+    if d.priority_trace is not None:
+        from .priority_revision import _verify_trace
+
+        if not await _verify_trace(brain, scope, d, sent):
+            return invalid
     if len(rows) == 1:
         return Reflection("unexecuted", rev)
     previous = sent
