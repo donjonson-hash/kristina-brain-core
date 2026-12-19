@@ -58,7 +58,7 @@ the truth of the criticism, how the speaker feels, or what to say next.
 The opaque index and link bind scope, both parties, the confirmed act, the
 previous link, turn, exact statement and source ID. The replay checks source
 order, active memory zones, speaker, channel, timestamps, both revisions and
-the full indexed set (up to 32 lines per act). It discards the whole result on
+the full indexed set for this observer and act. It discards the whole result on
 a failed check. Digests detect inconsistent replay and do not authenticate an
 untrusted host. Journal entries cannot establish unexpressed attitudes or a
 causal link between one person's words and another person's change of mind.

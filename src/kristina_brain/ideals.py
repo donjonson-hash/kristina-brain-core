@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime
 from itertools import combinations
 from typing import TYPE_CHECKING, Literal
 
+from ._journal import journal
 from .authoring import _before, _values
 from .authoring_ru import _clean
 from .expectations import _validate_ids
@@ -24,7 +25,6 @@ Signal = Literal["achieved", "pending", "possibility", "local", "insufficient"]
 Kind = Literal["adopt", "revise", "boundary", "clear_boundary", "accept", "decline",
                "withdraw", "reopen", "promise", "limit", "conditional"]
 _TAG, _KIND, _SEAL = "id1.o.", "id1.k.", "id1.s."
-_LIMIT = 32
 _ACTIONS = ("сохранять свободу выбора", "говорить правду", "проявлять заботу", "сохранять близость")
 _CONTROL: dict[str, Kind] = {
     "я принимаю себя такой, какая я есть": "accept",
@@ -206,8 +206,8 @@ async def _read(
     writings: Mapping[str, str], now: datetime,
 ) -> IdealView:
     invalid = replace(blank, status="unverified")
-    records = await brain.store.find_memory_entries(scope, [_TAG + blank.binding], limit=_LIMIT + 1)
-    if (len(records) > _LIMIT or len(records) != len(writings)
+    records = await journal(brain.store, scope, observer, _TAG + blank.binding)
+    if (len(records) != len(writings)
             or {r["source"]["delivery_id"] for r in records} != set(writings)):
         return replace(blank, status="incomplete")
     events = []

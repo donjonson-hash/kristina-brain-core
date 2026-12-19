@@ -75,7 +75,7 @@ See [the end-to-end rehearsal](marcel-cycle.md) for the replay contract.
 
 ## Evidence and limits
 
-1. Verify complete scoped history (up to 64 decisions). Review the latest
+1. Verify the full history of this observer, partner and context. Review the latest
    two choices, including any incomplete latest choice. Never skip it to
    find a more persuasive pair. Require different scenes, two distinct UTC
    execution days within 30 days and the first outcome before the second

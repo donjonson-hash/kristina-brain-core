@@ -227,6 +227,11 @@ class StateStore(Protocol):
     async def find_memory_entries(
         self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
     ) -> list[dict[str, Any]]: ...
+    async def find_observer_page(
+        self, scope_id: str, cue: str, observer_id: str, *, after: tuple[int, str] | None = None, limit: int = 64,
+    ) -> list[dict[str, Any]]:
+        """Read one observer's exact cue, newest first, after a (revision, source ID) cursor."""
+        ...
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -416,6 +421,44 @@ def _memory_search(
             WHERE scope_id = {markers[0]} AND cue IN ({placeholders})
             GROUP BY scope_id, source_id, revision
         """
+    chosen = f"""
+        {candidates}
+        ORDER BY hits DESC, revision DESC, source_id
+        LIMIT {markers[-1]}
+    """
+    return _memory_projection(chosen), (scope_id, *keys, limit)
+
+
+def _observer_page(
+    scope_id: str, cue: str, observer_id: str, after: tuple[int, str] | None, limit: int, *, postgres: bool = False,
+    native_json: bool = True,
+) -> tuple[str, tuple[Any, ...]]:
+    # Match the owner before LIMIT, including for archives without owner cues.
+    # Use both sort keys so a tied revision at a boundary cannot hide evidence.
+    args: list[Any] = [scope_id, cue, observer_id]
+    scope, label, observer = ("$1", "$2", "$3") if postgres else ("?", "?", "?")
+    owner = "s.record_json::json ->> 'observer_id'" if postgres else "json_extract(s.record_json, '$.observer_id')"
+    if not native_json:
+        owner = "brain_observer(s.record_json)"
+    cursor = ""
+    if after is not None:
+        args.extend(after)
+        rev, key = ("$4", "$5") if postgres else ("?4", "?5")
+        cursor = f"AND c.revision <= {rev} AND (c.revision < {rev} OR c.source_id > {key})"
+    args.append(limit)
+    bound = f"${len(args)}" if postgres else "?"
+    chosen = f"""
+        SELECT c.scope_id, c.source_id, c.revision, 1 AS hits
+        FROM brain_memory_cues c JOIN brain_memory_sources s USING (scope_id, source_id)
+        WHERE c.scope_id = {scope} AND c.cue = {label} AND {owner} = {observer}
+          {cursor}
+        ORDER BY c.revision DESC, c.source_id
+        LIMIT {bound}
+    """
+    return _memory_projection(chosen), tuple(args)
+
+
+def _memory_projection(chosen: str) -> str:
     latest = """
         WHERE NOT EXISTS (
             SELECT 1 FROM brain_memory_interpretations n
@@ -423,12 +466,8 @@ def _memory_search(
               AND n.zone = i.zone AND n.version > i.version
         )
     """
-    sql = f"""
-        WITH chosen AS (
-            {candidates}
-            ORDER BY hits DESC, revision DESC, source_id
-            LIMIT {markers[-1]}
-        )
+    return f"""
+        WITH chosen AS ({chosen})
         SELECT m.*, 0 AS part, 0 AS ordinal, s.record_json AS data
         FROM chosen m JOIN brain_memory_sources s USING (scope_id, source_id)
         UNION ALL
@@ -440,7 +479,6 @@ def _memory_search(
         FROM chosen m JOIN brain_memory_cues c USING (scope_id, source_id)
         ORDER BY hits DESC, revision DESC, source_id, part, ordinal, data
     """
-    return sql, (scope_id, *keys, limit)
 
 
 def _decode_memory_search(rows: Sequence[Any]) -> list[dict[str, Any]]:
@@ -1960,6 +1998,26 @@ class AsyncSQLiteStateStore:
 
         def _op(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             return _decode_memory_search(conn.execute(*query).fetchall())
+
+        return await self._run(_op)
+
+    async def find_observer_page(
+        self, scope_id: str, cue: str, observer_id: str, *, after: tuple[int, str] | None = None, limit: int = 64,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            return []
+        args = (scope_id, cue, observer_id, after, limit)
+
+        def _op(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+            try:
+                rows = conn.execute(*_observer_page(*args)).fetchall()
+            except sqlite3.OperationalError as exc:
+                if str(exc) != "no such function: json_extract":
+                    raise
+                # SQLite builds without JSON support still filter before paging.
+                conn.create_function("brain_observer", 1, lambda raw: json.loads(raw).get("observer_id"))
+                rows = conn.execute(*_observer_page(*args, native_json=False)).fetchall()
+            return _decode_memory_search(rows)
 
         return await self._run(_op)
 

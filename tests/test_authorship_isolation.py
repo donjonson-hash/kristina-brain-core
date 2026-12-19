@@ -194,3 +194,24 @@ async def test_doubt_invalidates_only_its_own_scope_and_breaks_the_sequence(tmp_
         renewed = await read("a")
         assert (renewed.latest, renewed.latest_confidence) == (latest, "stated")
         assert renewed.previous is renewed.previous_confidence is None
+
+
+async def test_a_turn_without_a_source_invalidates_resolved_text_only_in_its_own_scope(tmp_path):
+    async with session(tmp_path / "pending.db") as brain:
+        work = WorkRevision(work_id="lighthouse", previous=None)
+        await save(brain, "a", "confirmed", OPENING, work_revision=work)
+        await save(brain, "a", "first", OPENING)
+        await save(brain, "a", "edit", EDIT)
+        candidates = (
+            await recall(brain, "a"),
+            await brain.work_versions("a", observer_id="writer", work_id=work.work_id),
+        )
+        before = await brain.store.get_expectation_state("a")
+        for scope in ("b", "a"):
+            await brain.ingest_message(scope_id=scope, event_id="later", user_input="Подожди, я про другой текст.")
+            assert before == await brain.store.get_expectation_state("a")
+            for candidate in candidates:
+                assert await candidate.is_current(brain, "a") is (scope == "b")
+        fresh = await recall(brain, "a")
+        assert await fresh.is_current(brain, "a")
+        assert fresh.first == candidates[0].first and fresh.edit == candidates[0].edit

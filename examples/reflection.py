@@ -18,6 +18,8 @@ MIXED = (1, 1, 0, -1)
 
 
 async def seed(brain):
+    # The synthetic observations in this replay span the first hour.
+    brain.clock.advance(hours=1)
     await teach(brain)
     await deliver(brain, 9, f"Я купила обратный билет. Я поняла, что {SELF}.")
     await deliver(brain, 10, f"Я перенесла встречу. Я поняла, что {SELF}.")
@@ -104,6 +106,7 @@ async def replay(path):
     brain = engine(path)
     await brain.start()
     try:
+        brain.clock.advance(hours=1)
         decisions = tuple(Decision.model_validate_json(s) for s in receipts)
         results["restart"] = asdict(await later(brain, decisions))
         visible = [await recalled(brain, key)]

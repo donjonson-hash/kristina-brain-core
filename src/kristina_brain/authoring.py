@@ -1,10 +1,11 @@
 """Optional interpretations of delivered prose, isolated from witnessed work revisions."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
+from ._source_read import current_source_read, dialogue_turn
 from .authoring_ru import meaning_query, opening_query
 from .expectations import _validate_ids
 from .routing import _reading, active_zones
@@ -411,12 +412,12 @@ class _View:
     scope_id: str
     revision: int
     first: MemorySource | None = None
+    turn: int | None = field(default=None, kw_only=True)
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
-        if self.status != "candidate" or self.scope_id != scope_id or not (await brain.profile_for(scope_id)).memory_routing:
+        if self.status != "candidate" or self.scope_id != scope_id:
             return False
-        state = await brain.store.get_expectation_state(scope_id) or {}
-        return bool(state.get("rev", 0) == self.revision)
+        return await current_source_read(brain, scope_id, self.revision, self.turn)
 
 
 @dataclass(frozen=True, slots=True)
@@ -477,6 +478,7 @@ async def _read(
     keys = (meaning_query if personal else opening_query)(scope_id, question)
     if keys is None or not (await brain.profile_for(scope_id)).memory_routing:
         return result_type("pass", scope_id, 0)
+    turn = await dialogue_turn(brain, scope_id)
     state = await brain.store.get_expectation_state(scope_id) or {}
     rev = state.get("rev", 0)
     unavailable = result_type("unavailable", scope_id, rev)
@@ -529,11 +531,11 @@ async def _read(
         previous = ref(accepted[1]) if len(accepted) > 1 else None
         result = Meaning(
             "candidate", scope_id, rev, ref(root), ref(accepted[0]), previous, dependency,
-            latest_confidence=_confidence(hits[0]),
+            turn=turn, latest_confidence=_confidence(hits[0]),
             previous_confidence=_confidence(hits[1]) if previous else None,
         )
     else:
-        result = Opening("candidate", scope_id, rev, ref(root), ref(accepted[0]), dependency)
+        result = Opening("candidate", scope_id, rev, ref(root), ref(accepted[0]), dependency, turn=turn)
     return result if await result.is_current(brain, scope_id) else result_type("stale", scope_id, rev)
 
 

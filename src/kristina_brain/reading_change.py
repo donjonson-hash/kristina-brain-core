@@ -247,5 +247,5 @@ async def recall_reading_change(
         return ReadingChange("stale", scope_id, rev)
     return ReadingChange(
         "candidate", scope_id, rev, view.first, view.latest, view.previous, view.via,
-        view.latest_confidence, view.previous_confidence, event,
+        view.latest_confidence, view.previous_confidence, event, turn=view.turn,
     )

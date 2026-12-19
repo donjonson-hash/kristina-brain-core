@@ -60,8 +60,8 @@ source and turn through its preceding link. Each new link includes the exact
 event and previous chain. Opaque cue digests detect inconsistent replay, not
 malicious hosts. Full indexed history, author, channel, source ordering, timestamps
 and both revisions are checked. Missing, reordered, postdated or substituted
-entries never yield a partial decision. The limit is 64 revision events per
-observer and scope in addition to stage 19's 32 tagged writings. Host applications
+entries never yield a partial decision. Each page resumes after the last revision
+and source ID already read. An open obligation can originate on any page. Host applications
 must retain the original journals and correct metadata across restarts.
 
 This prototype supports single-window commitments, one replacement action per

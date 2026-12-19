@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ._journal import journal
 from .authoring import Row, _before, _values
 from .clarification import _observed
 from .expectations import _validate_ids
@@ -16,7 +17,6 @@ if TYPE_CHECKING:
     from .engine import BrainEngine
 
 _INDEX, _LINK = "pr1.o.", "pr1.l."
-MAX_EVENTS = 64
 _OWN = {"explain", "blocked", "offer", "release", "withdraw", "acknowledge", "remedy"}
 _LINES = {
     "blocked": "Я не могу выполнить это обещание.",
@@ -170,8 +170,8 @@ async def replay_events(
 ) -> tuple[str, dict[str, Record]]:
     """Verify the whole observer's stream before projecting the selected thread."""
     tag = _key(scope, observer)
-    rows = await brain.store.find_memory_entries(scope, [_INDEX + tag], limit=MAX_EVENTS + 1)
-    if len(rows) > MAX_EVENTS or len(rows) != len(events):
+    rows = await journal(brain.store, scope, observer, _INDEX + tag)
+    if len(rows) != len(events):
         return "incomplete", {}
     ordered = sorted(rows, key=lambda r: r["source"]["revision"])
     if [r["source"]["source_id"] for r in ordered] != [e.source for e in events]:

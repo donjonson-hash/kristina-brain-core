@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
+from ._journal import journal
 from .authoring import _before, _values
 from .authoring_ru import _clean
 from .expectations import _validate_ids
@@ -17,7 +18,6 @@ if TYPE_CHECKING:
     from .engine import BrainEngine
 
 _LABEL, _MODE, _SEAL = "cc1.p.", "cc1.m.", "cc1.s."
-_LIMIT = 64
 Action = Literal["try_change", "keep", "defer"]
 
 
@@ -36,9 +36,7 @@ def boundary_cues(
 
 
 async def _boundary(brain: BrainEngine, scope: str, observer: str, label: str) -> tuple[str, str]:
-    rows = await brain.store.find_memory_entries(scope, [_LABEL + label], limit=_LIMIT + 1)
-    if len(rows) > _LIMIT:
-        return "incomplete", ""
+    rows = await journal(brain.store, scope, observer, _LABEL + label)
     previous = None
     state = ("open", "")
     for row in sorted(rows, key=lambda r: r["source"]["revision"]):

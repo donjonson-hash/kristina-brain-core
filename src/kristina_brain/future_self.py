@@ -7,10 +7,11 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING
 
+from ._journal import by_source as read_sources
 from .authoring import Row, _values
 from .expectations import _validate_ids
 from .ideals import IdealView, expression, preview_ideal
-from .promises import MAX_EVENTS, Event, Record, replay_events
+from .promises import Event, Record, replay_events
 from .promises import Term as Term
 from .reading_change import _key
 from .reflection import Decision
@@ -174,7 +175,7 @@ class View:
         if self.status != "ok" or self.portrait.binding != _key(scope_id, self.observer):
             return []
         record = next((r for r in self.records if r.origin == event.origin), None)
-        if record is None or self.event_count >= MAX_EVENTS:
+        if record is None:
             return []
         return record.cues(scope_id, self.observer, self.portrait.turn, event)
 
@@ -215,9 +216,7 @@ async def preview_future(
         return blank
     promises = tuple(e for e in portrait.history if e.kind == "promise")
     sources = tuple(e.source for e in promises)
-    rows = await brain.store.find_memory_entries(
-        scope_id, (), source_ids=sources, limit=len(sources),
-    ) if sources else []
+    rows = await read_sources(brain.store, scope_id, sources)
     by_source = {row["source"]["source_id"]: row for row in rows}
     if set(by_source) != set(sources) or {r["source"]["delivery_id"] for r in rows} != set(receipts):
         return replace(blank, status="incomplete")

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
 from typing import TYPE_CHECKING, Literal
 
+from ._journal import journal
 from .authoring import _before, _values
 from .authoring_ru import _clean
 from .expectations import _validate_ids
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 Signal = Literal["pending", "insufficient", "challenged", "mixed", "short", "local", "cost_unproven", "candidate"]
 Finding = Literal["support", "counter", "pending"]
 _TAG, _MODE, _SEAL = "tn1.o.", "tn1.m.", "tn1.s."
-_LIMIT = 64
 _RU = dict(zip(VALUES, ("самостоятельность", "честность", "заботу", "близость"), strict=True))
 
 
@@ -177,11 +177,10 @@ async def _read(
     missing = replace(blank, status="incomplete")
     observer = blank.observer
     tag = _TAG + _key(scope, observer)
-    rows = await brain.store.find_memory_entries(scope, [_ROLE + "decision"], limit=_LIMIT + 1)
+    rows = await journal(brain.store, scope, observer, _ROLE + "decision")
     replies = await brain.store.find_memory_entries(scope, [tag], limit=2 * len(VALUES) + 1)
-    if max(len(rows), len(history)) > _LIMIT or len(replies) > 2 * len(VALUES):
+    if len(replies) > 2 * len(VALUES):
         return missing
-    rows = [r for r in rows if r["source"]["observer_id"] == observer]
     receipts = {d.delivery_id: d for d in history}
     if len(receipts) != len(history) or any(d.observer_id != observer for d in history):
         return bad

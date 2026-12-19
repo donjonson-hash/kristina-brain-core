@@ -55,8 +55,8 @@ the meaning of words outside the exact forms are not inferred.
 
 The replay checks the source, speaker, act, turn, chronological order, scoped
 digest links and both revision numbers. The host remains responsible for authentic
-receipts, the link to the act and retaining all exact texts. Up to 32 tagged
-statements per incident. Separate deliveries are required for decisions, ideal
+receipts, the link to the act and retaining all exact texts. Each incident has its own
+verified journal. Separate deliveries are required for decisions, ideal
 entries, negotiation events and personal statements. A receipt reused by the
 personal journal and any of those journals invalidates the personal view.
 The caller must supply the authentic text. An opaque receipt alone cannot

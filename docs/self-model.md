@@ -51,7 +51,7 @@ context = practice_context("demo", "apart", practice)
    with the complete tuple of decisions for the practice. Recheck
    `await view.is_current(brain, "demo", **request, history=tickets)` before use.
    The pilot refuses truncated, stale, contradictory or invalidated evidence.
-   It supports at most 64 statements and 64 decisions per practice group.
+   It checks every page of statements and decisions for this practice group.
 4. Use `preview_opportunity` with the same arguments plus a new `scene_id`
    and a current stage 12 `situation`. An experimental proposal is shown
    only if both choices are still feasible and the target remains a possible

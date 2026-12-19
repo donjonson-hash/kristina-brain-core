@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ._journal import journal
 from .authoring import _before, _values
 from .clarification import _observed
 from .expectations import _validate_ids
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from .engine import BrainEngine
 
 _INDEX, _LINK = "dg1.act.", "dg1.line."
-_LIMIT = 32
 _OTHER = {
     "Я одобряю твой поступок.": "approve",
     "Я не одобряю твой поступок.": "disapprove",
@@ -86,7 +86,7 @@ class Dignity:
 
     def _next(self, scope: str, turn: int, line: Line) -> Dignity | None:
         _validate_ids(source=line.source)
-        if (self.status != "ok" or len(self.history) >= _LIMIT or line.source == self.anchor
+        if (self.status != "ok" or line.source == self.anchor
                 or any(old.source == line.source for old in self.history)):
             return None
         if line.own:
@@ -157,8 +157,8 @@ async def _read(
     if not anchor:
         return invalid
     previous = anchor["source"]
-    rows = await brain.store.find_memory_entries(scope, [_INDEX + start.binding], limit=_LIMIT + 1)
-    if len(rows) > _LIMIT or len(rows) != len(lines):
+    rows = await journal(brain.store, scope, start.observer, _INDEX + start.binding)
+    if len(rows) != len(lines):
         return replace(invalid, status="incomplete")
     now = brain.clock.now_utc()
     state = start

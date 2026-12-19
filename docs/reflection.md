@@ -39,8 +39,8 @@ journal without rewriting convictions, scheduling work or sending messages.
    sources, wrong participants, invalidated interpretations, a changed
    snapshot or invalid chronology suppress appraisal. Inconsistent known
    outcomes return `conflict`. Duplicate confirmations of execution invalidate
-   the join. Repeated identical outcome values have no extra weight. An
-   incomplete journal above 32 linked entries fails closed. The host owns
+   the join. Repeated identical outcome values have no extra weight. Review
+   checks all linked pages and rejects future-dated evidence. The host owns
    attribution, scoring and trustworthy delivery. The digest detects
    mismatches and does not authenticate a dishonest source.
 

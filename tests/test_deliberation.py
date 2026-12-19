@@ -74,15 +74,15 @@ async def test_recheck_binds_order_scene_memory_scope_observer_and_profile(tmp_p
         assert (await preview_choice(brain, "demo", **REQUEST)).status == "no_basis"
 
 
-async def test_withdrawal_during_preview_and_truncated_history_suppress_all_evidence(tmp_path, monkeypatch):
+async def test_paged_preview_matches_full_history_and_concurrent_withdrawal_suppresses_evidence(tmp_path, monkeypatch):
     async with session(tmp_path / "race.db") as brain:
         for i, line in enumerate(events[:2], 1):
             await deliver(brain, i, line)
         with monkeypatch.context() as patch:
-            patch.setattr("kristina_brain.convictions._LIMIT", 1)
-            partial = await preview_choice(brain, "demo", **REQUEST)
-            assert partial.status == "incomplete" and not partial.effects and not partial.grounds
+            patch.setattr("kristina_brain._journal._PAGE", 1)
+            paged = await preview_choice(brain, "demo", **REQUEST)
         view = await preview_choice(brain, "demo", **REQUEST)
+        assert paged == view and view.grounds
         discover = deliberation.discover_convictions
 
         async def withdraw_after_read(*args, **kwargs):

@@ -89,8 +89,8 @@ boundary. Suggestions alongside a past reply show its context, with no
 automatic semantic link to the author's words. Replay uses the observations
 available at that exact dialogue turn, including partial outcomes. A changed
 turn, altered wording, missing receipt, future observation or invalidated
-source can withhold the result. Up to 32 tagged replies and the stage 18
-journal limits apply. This is a bounded experiment, not a permanent ledger.
+source can withhold the result. Replay pages through the observer's indexed replies.
+The host must retain each receipt and its exact text.
 
 Run `python examples/ideals.py` and `pytest -q tests/test_ideals.py` in a
 development checkout. The scenario uses synthetic utterances, 32 intervening

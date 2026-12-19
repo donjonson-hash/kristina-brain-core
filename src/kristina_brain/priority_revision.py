@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, cast
 
+from ._journal import journal
 from .authoring import Row, _before, _values
 from .authoring_ru import _clean
 from .clarification import _observed
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
 
 Mode = Literal["keep", "reverse", "release", "withdraw"]
 _TAG, _MODE, _SEAL = "pr1.g.", "pr1.m.", "pr1.s."
-_LIMIT = 64
 _NAMES = dict(zip(VALUES, ("самостоятельность", "честность", "забота", "близость"), strict=True))
 _GEN = dict(zip(VALUES, ("самостоятельности", "честности", "заботы", "близости"), strict=True))
 
@@ -159,9 +159,9 @@ async def _read(
     scene: ValuePreview, situation: Situation, blank: PriorityView,
 ) -> PriorityView:
     bad = replace(blank, status="unverified")
-    choices = await brain.store.find_memory_entries(scope, [_GROUP + blank.group], limit=_LIMIT + 1)
+    choices = await journal(brain.store, scope, observer, _GROUP + blank.group)
     replies = await brain.store.find_memory_entries(scope, [_TAG + blank.group], limit=3)
-    if len(choices) > _LIMIT or len(replies) > 2:
+    if len(replies) > 2:
         return replace(blank, status="incomplete")
     if len(choices) != len(history):
         return replace(blank, status="incomplete")
@@ -243,8 +243,6 @@ async def preview_priority(
     blank = PriorityView(scene.result.status, group, scene.binding, scene.revision, scene.turn)
     if scene.result.status != "ok":
         return blank
-    if len(history) > _LIMIT:
-        return replace(blank, status="incomplete")
     if any(d.scope_key != _key(scope_id, "reflection") or d.group(scope_id) != group
            or d.scene_id == scene_id for d in history):
         return replace(blank, status="unverified")

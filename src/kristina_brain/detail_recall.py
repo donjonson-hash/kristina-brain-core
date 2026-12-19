@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal
 
+from ._source_read import current_source_read, dialogue_turn
 from .authoring_ru import _ENDING, _IMAGINE, _WORK, _clean
 from .expectations import _validate_ids
 from .provenance import MemorySource
@@ -63,12 +64,12 @@ class Episode:
     scope_id: str
     revision: int
     sources: tuple[MemorySource, ...] = ()
+    turn: int | None = field(default=None, kw_only=True)
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
-        if self.status != "candidate" or scope_id != self.scope_id or not (await brain.profile_for(scope_id)).memory_routing:
+        if self.status != "candidate" or scope_id != self.scope_id:
             return False
-        state = await brain.store.get_expectation_state(scope_id) or {}
-        return bool(state.get("rev") == self.revision)
+        return await current_source_read(brain, scope_id, self.revision, self.turn)
 
 
 def _eligible(row: Row, observer: str) -> bool:
@@ -103,6 +104,7 @@ async def recall_episode(
         return Episode("pass", scope_id, 0)
     if not 1 <= len(keys) <= 3 or not (await brain.profile_for(scope_id)).memory_routing:
         return Episode("pass", scope_id, 0)
+    turn = await dialogue_turn(brain, scope_id)
     state = await brain.store.get_expectation_state(scope_id) or {}
     rev = state.get("rev", 0)
     unavailable = Episode("unavailable", scope_id, rev)
@@ -136,5 +138,5 @@ async def recall_episode(
         MemorySource.model_validate({k: row["source"][k] for k in MemorySource.model_fields})
         for row in sorted(path, key=lambda r: r["source"]["revision"])
     )
-    result = Episode("candidate", scope_id, rev, sources)
+    result = Episode("candidate", scope_id, rev, sources, turn=turn)
     return result if await result.is_current(brain, scope_id) else Episode("stale", scope_id, rev)

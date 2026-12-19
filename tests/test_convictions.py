@@ -153,10 +153,35 @@ async def test_discovery_separates_topics_and_excludes_non_evidence(tmp_path):
         assert len(items) == 2 and all(x.state == "insufficient" for x in items)
 
 
-async def test_shortlist_overflow_cannot_turn_truncated_evidence_into_a_principle(tmp_path, monkeypatch):
-    monkeypatch.setattr("kristina_brain.convictions._LIMIT", 2)
+async def test_old_contradiction_is_retained_after_128_entries(tmp_path):
     async with session(tmp_path / "bound.db") as brain:
-        for n, line in enumerate((A, B, C)):
+        for n, line in enumerate((C, A, B, *([A] * 126))):
             await save(brain, n, line)
         result = await discover(brain)
-        assert result.status == "incomplete" and not result.items
+        assert result.status == "ok"
+        item, = result.items
+        assert item.history[0].statement.source_id == "source0"
+        assert len(item.history) == 3
+
+
+async def test_new_input_during_evidence_lookup_invalidates_a_report_even_before_registration(tmp_path, monkeypatch):
+    async with session(tmp_path / "race.db") as brain:
+        await save(brain, 1, A)
+        await save(brain, 2, B)
+        previous = await discover(brain)
+        assert previous.items[0].state == "supported"
+        before = await brain.store.get_expectation_state("a")
+        read = brain.store.find_observer_page
+
+        async def interrupted(*args, **kwargs):
+            rows = await read(*args, **kwargs)
+            await brain.ingest_message(scope_id="a", event_id="pending", user_input="Поговорим об этом позже.")
+            return rows
+
+        with monkeypatch.context() as patch:
+            patch.setattr(brain.store, "find_observer_page", interrupted)
+            current = await discover(brain)
+        assert current.status == "stale" and not current.items
+        assert before == await brain.store.get_expectation_state("a")
+        assert not await previous.is_current(brain, "a")
+        assert (await discover(brain)).items == previous.items

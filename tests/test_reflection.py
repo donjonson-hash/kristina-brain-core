@@ -120,6 +120,9 @@ async def test_same_case_cherry_picking_or_retracted_source_cannot_reopen_choice
             await demo["outcome"](brain, d, n, (1, 1, 0, 1) if n == 2 else demo["MIXED"])
             decisions.append(d)
         a, b, c = decisions
+        # The third receipt is at minute 60, its confirmation and effect at 61 and 62.
+        assert (await rf.review_decision(brain, "demo", c)).status == "unverified"
+        brain.clock.advance(minutes=2)
         for pair in ((a, c), (c, c), (a, b), (c, b)):
             assert (await demo["later"](brain, pair)).status == "unverified"
         result = await demo["later"](brain, (b, c))

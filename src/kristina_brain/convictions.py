@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal, cast
 
+from ._journal import by_source, journal
+from ._source_read import current_source_read, dialogue_turn
 from .authoring import _before, _values
 from .authoring_ru import _IMAGINE, _clean
 from .expectations import _validate_ids
@@ -30,7 +32,6 @@ _REPORT = "@conviction.report."
 _VIA = "@conviction.via."
 _TARGET = "@conviction.target."
 _REPEAT = "@conviction.repeat."
-_LIMIT = 128
 _LESSON = re.compile(
     r"^(?:(?:тогда|так|теперь|поэтому|после этого|в итоге) )?я (?:снова |тогда |теперь |наконец |еще раз )?"
     r"(?:поняла|осознала|увидела|заметила|убедилась(?: в том)?|решила|сделала вывод|пришла к выводу|усвоила),? что (.+)$"
@@ -198,12 +199,12 @@ class Convictions:
     scope_id: str
     revision: int
     items: tuple[Conviction, ...] = ()
+    turn: int | None = field(default=None, kw_only=True)
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
-        if self.status != "ok" or self.scope_id != scope_id or not (await brain.profile_for(scope_id)).memory_routing:
+        if self.status != "ok" or self.scope_id != scope_id:
             return False
-        state = await brain.store.get_expectation_state(scope_id) or {}
-        return bool(state.get("rev", 0) == self.revision)
+        return await current_source_read(brain, scope_id, self.revision, self.turn)
 
 
 def _source(row: Row) -> MemorySource:
@@ -277,14 +278,13 @@ async def discover_convictions(brain: BrainEngine, scope_id: str, *, observer_id
     _validate_ids(observer_id=observer_id)
     if not (await brain.profile_for(scope_id)).memory_routing:
         return Convictions("disabled", scope_id, 0)
+    turn = await dialogue_turn(brain, scope_id)
     state = await brain.store.get_expectation_state(scope_id) or {}
     rev = state.get("rev", 0)
     groups: dict[str, list[Row]] = defaultdict(list)
     via: set[str] = set()
     if state.get("source_heads", {}).get("observer_id") == observer_id:
-        rows = await brain.store.find_memory_entries(scope_id, [_MEMBER], limit=_LIMIT + 1)
-        if len(rows) > _LIMIT:
-            return Convictions("incomplete", scope_id, rev)
+        rows = await journal(brain.store, scope_id, observer_id, _MEMBER)
         for row in reversed(rows):
             topics = _values(row, _TOPIC)
             if len(topics) == 1 and _eligible(row, observer_id):
@@ -292,8 +292,8 @@ async def discover_convictions(brain: BrainEngine, scope_id: str, *, observer_id
                 via.update(_values(row, _VIA))
     reports = {}
     if via:
-        found = await brain.store.find_memory_entries(scope_id, (), source_ids=sorted(via), limit=len(via))
+        found = await by_source(brain.store, scope_id, sorted(via))
         reports = {r["source"]["source_id"]: r for r in found}
     items = tuple(item for topic, group in groups.items() if (item := _fold(topic, group, reports, observer_id)))
-    result = Convictions("ok", scope_id, rev, items)
+    result = Convictions("ok", scope_id, rev, items, turn=turn)
     return result if await result.is_current(brain, scope_id) else Convictions("stale", scope_id, rev)

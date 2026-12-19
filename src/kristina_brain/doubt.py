@@ -7,9 +7,10 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from ._journal import journal as read_journal
 from .provenance import OpaqueId
 from .reading_change import _key
-from .reflection import _LIMIT, _LINK, Decision, review_decision
+from .reflection import _LINK, Decision, review_decision
 from .state_store import SnapshotStore
 from .value_conflicts import Edge, Plan, Situation, _compare, situation_binding
 
@@ -125,7 +126,7 @@ async def preview_doubt(
             return DoubtView("disabled")
         if report.status not in ("ok", "unexecuted"):
             return invalid
-        rows = await brain.store.find_memory_entries(scope_id, [_LINK + decision.link(scope_id)], limit=_LIMIT + 1)
+        rows = await read_journal(brain.store, scope_id, observer_id, _LINK + decision.link(scope_id))
         deliveries = [r for r in rows if r["source"].get("delivery_id") == decision.delivery_id
                       and r["source"]["revision"] == decision.turn + 1]
         if len(deliveries) != 1:

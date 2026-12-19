@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Literal
 
+from ._journal import journal
 from .authoring import _before, _values
 from .authoring_ru import _clean
 from .expectations import _validate_ids
@@ -20,7 +21,6 @@ if TYPE_CHECKING:
 Pattern = Literal["insufficient", "varies", "usually", "rarely"]
 Status = Literal["ok", "disabled", "stale", "incomplete", "unverified"]
 _LABEL, _KIND, _SEAL = "sm1.p.", "sm1.k.", "sm1.s."
-_LIMIT = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,10 +155,8 @@ async def _read(
 ) -> SelfView:
     invalid = SelfView("unverified", revision, turn)
     missing = SelfView("incomplete", revision, turn)
-    claims = await brain.store.find_memory_entries(scope, [_LABEL + label], limit=_LIMIT + 1)
-    choices = await brain.store.find_memory_entries(scope, [_GROUP + group], limit=_LIMIT + 1)
-    if max(len(choices), len(claims), len(history)) > _LIMIT:
-        return missing
+    claims = await journal(brain.store, scope, observer, _LABEL + label)
+    choices = await journal(brain.store, scope, observer, _GROUP + group)
     # Revisions establish journal order. Late imports cannot reverse a correction
     # or count a choice made before an aspiration as subsequent practice.
     timeline = sorted((r["source"] for r in claims + choices), key=lambda s: s["revision"])

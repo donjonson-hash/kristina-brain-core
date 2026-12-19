@@ -27,7 +27,7 @@ The reader compares the whole normalized proposition, handling a single direct p
 | An explicit admission of acting against an established principle | unchanged | Conflict is recorded without a vote |
 | Explicit withdrawal of the current position | withdrawn | History remains. Prior episodes cannot be replayed to reactivate it |
 
-The two-example rule is an experimental choice, with no probability interpretation. A contested position needs another consistent pair before a current view is returned. Further reversals are possible. Only a targeted withdrawal affects the current side. When an interpretation is invalidated or a scope cleared, affected sources cease to support discovery. A result is suppressed if the history would be truncated above 128 indexed entries per scope. Private cues contain scoped hashes, tags and opaque references. No new table, prompt, autonomous action, prediction weight or goal is introduced. The existing expectation counts still describe observed predictive outcomes.
+The two-example rule is an experimental choice, with no probability interpretation. A contested position needs another consistent pair before a current view is returned. Further reversals are possible. Only a targeted withdrawal affects the current side. When an interpretation is invalidated or a scope cleared, affected sources cease to support discovery. The reader pages through all indexed entries for the observer. A new dialogue turn or a changed memory revision invalidates the earlier report. Private cues contain scoped hashes, tags and opaque references. No new table, prompt, autonomous action, prediction weight or goal is introduced. The existing expectation counts still describe observed predictive outcomes.
 
 ## Evaluation on 19 December 2026
 

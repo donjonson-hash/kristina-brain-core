@@ -127,3 +127,19 @@ async def test_new_dialogue_turn_inside_read_discards_options(tmp_path, demo, mo
         monkeypatch.setattr(future, "replay_events", race)
         view = await future.preview_future(brain, "demo", **args)
         assert view.status == "stale" and not view.options and not view.records
+
+
+async def test_open_pledge_still_accepts_changes_after_64_events(tmp_path, demo):
+    async with setup(tmp_path, demo) as (brain, args):
+        for minute in range(2, 66, 2):
+            await demo["append"](brain, args, "offer", minute)
+            await demo["append"](brain, args, "withdraw", minute + 1)
+        await demo["append"](brain, args, "release", 66)
+        pending = await future.preview_future(brain, "demo", **args)
+        assert pending.event_count == 65 and pending.records[0].pending.kind == "release"
+        assert pending.prior == (("reply.first", Term("season")),)
+        await demo["append"](brain, args, "accept", 67)
+        released = await future.preview_future(brain, "demo", **args)
+        assert released.status == "ok" and not released.prior
+        partial = await future.preview_future(brain, "demo", **(args | dict(events=args["events"][2:])))
+        assert partial.status == "incomplete" and not partial.records

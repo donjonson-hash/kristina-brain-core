@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Literal, cast
 
+from ._journal import journal
 from .authoring import _before, _values
 from .authoring_ru import _clean
 from .change_choice import _boundary
@@ -22,7 +23,6 @@ if TYPE_CHECKING:
 
 RULE = "близость требует первого звонка с моей стороны"
 _TOPIC, _ACT, _LINK, _SEAL = "qn1.t.", "qn1.a.", "qn1.l.", "qn1.s."
-_LIMIT = 32
 _INDEX = VALUES.index("closeness")
 Signal = Literal["question", "support", "mixed", "unknown", "cost", "insufficient"]
 Position = Literal["original", "qualified", "retained", "withdrawn"]
@@ -176,9 +176,7 @@ async def _read(
     if not origin:
         return invalid
     first = origin["source"]["revision"]
-    rows = await brain.store.find_memory_entries(scope, [_TOPIC + view.binding], limit=_LIMIT + 1)
-    if len(rows) > _LIMIT:
-        return replace(view, status="incomplete")
+    rows = await journal(brain.store, scope, observer, _TOPIC + view.binding)
     steps: list[Step] = []
     previous = None
     for row in sorted(rows, key=lambda r: r["source"]["revision"]):

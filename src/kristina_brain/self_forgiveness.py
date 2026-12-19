@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ._journal import journal
 from .authoring import _before, _values
 from .dialogue import dialogue_proactive_block_reason
 from .expectations import _validate_ids
@@ -19,7 +20,6 @@ if TYPE_CHECKING:
     from .engine import BrainEngine
 
 _INDEX, _LINK = "sf1.act.", "sf1.link."
-_LIMIT = 32
 _WORDS = {
     "Я сожалею об этом поступке.": ("regret", "expressed"),
     "Я больше не сожалею об этом поступке.": ("regret", "withdrawn"),
@@ -66,7 +66,7 @@ class Position:
 
     def _next(self, scope: str, turn: int, words: Statement) -> Position | None:
         _validate_ids(delivery_id=words.delivery_id, source_id="reply." + words.delivery_id)
-        if (self.status != "ok" or words.text not in _WORDS or len(self.history) >= _LIMIT
+        if (self.status != "ok" or words.text not in _WORDS
                 or any(p.delivery_id == words.delivery_id for p in self.history)):
             return None
         axis, value = _WORDS[words.text]
@@ -135,8 +135,8 @@ async def _replay(
         return Position("no_breach", origin)
     binding = _binding(scope, view.observer, origin, incident)
     position = Position("ok", origin, incident, binding, turn=view.portrait.turn)
-    records = await brain.store.find_memory_entries(scope, [_INDEX + binding], limit=_LIMIT + 1)
-    if len(records) > _LIMIT or len(records) != len(statements):
+    records = await journal(brain.store, scope, view.observer, _INDEX + binding)
+    if len(records) != len(statements):
         return Position("incomplete", origin)
     anchor = await brain.store.find_memory_entries(scope, (), source_ids=(incident,), limit=1)
     if not anchor:

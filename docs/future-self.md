@@ -63,7 +63,7 @@ authentic delivery. Cue digests bind scope, speaker, recipient, topic, term, wor
 turn and delivery ID against accidental substitution. They are not authentication.
 An unbound legacy promise in the stage 19 history blocks comparison rather than
 guessing a recipient. Missing or altered receipts, stale snapshots and disabled
-routing produce no options. The stage 19 history bound of 32 tagged writings applies.
+routing produce no options. Replay includes every tagged writing and every prior pledge in the observer's journal.
 Changing an ideal or a present aim never erases an earlier duty. For explicit renegotiation
 and reported outcomes see [stage 21](promises.md). No production wiring or migration.
 

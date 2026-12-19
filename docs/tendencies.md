@@ -51,10 +51,9 @@ historical window separately from today's `days`.
 
 ## Selection and limits
 
-1. Query the shared stage 13 decision marker before matching any receipts.
-   Require the observer's complete journal in this scope. The pilot withholds
-   results above 64 indexed decisions per scope or eight response entries
-   per observer. Reject missing, altered or duplicated receipts, invalid
+1. Filter the stage 13 decision marker by scope and observer before paging.
+   Require the observer's complete journal across every page. The protocol
+   allows up to two responses per value, eight in total per observer. Reject missing, altered or duplicated receipts, invalid
    sources, duplicate executed scenes within a partner/context pair,
    future results and inconsistent ordering. Unexecuted intentions are
    listed separately. Never pool unrelated scopes or infer that two

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from ._journal import journal
 from .authoring import _before, _values
 from .clarification import _observed
 from .expectations import _validate_ids
@@ -20,7 +22,6 @@ Effects = tuple[int | None, ...]
 Signal = Literal["pending", "partial", "mixed", "satisfaction", "regret", "neutral"]
 Status = Literal["ok", "unexecuted", "unverified", "conflict", "incomplete", "stale", "disabled"]
 _LINK, _GROUP, _ROLE, _SEAL, _RESULT = "rf1.l.", "rf1.g.", "rf1.r.", "rf1.s.", "rf1.v."
-_LIMIT = 32
 _CODES = {-1: "m", 0: "z", 1: "p", None: "u"}
 _DECODE = {code: value for value, code in _CODES.items()}
 
@@ -261,12 +262,13 @@ async def _review(brain: BrainEngine, scope: str, d: Decision, rev: int) -> Refl
     invalid = Reflection("unverified", rev)
     if d.scope_key != _key(scope, "reflection"):
         return invalid
-    rows = await brain.store.find_memory_entries(scope, [_LINK + d.link(scope)], limit=_LIMIT + 1)
-    if len(rows) > _LIMIT:
-        return Reflection("incomplete", rev)
+    rows = await journal(brain.store, scope, d.observer_id, _LINK + d.link(scope))
     if not rows:
         return invalid
     rows.sort(key=lambda row: row["source"]["revision"])
+    # A receipt dated after the replay clock cannot establish even an unexecuted act.
+    if datetime.fromisoformat(rows[-1]["source"]["occurred_at"]) > brain.clock.now_utc():
+        return invalid
     seal = d._seal(scope)
     for row in rows:
         if _values(row, _SEAL) != {seal} or _values(row, _LINK) != {d.link(scope)}:

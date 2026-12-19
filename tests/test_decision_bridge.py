@@ -27,6 +27,7 @@ async def scene(monkeypatch, tmp_path):
     brain = engine(tmp_path / "scene.db")
     await brain.start()
     try:
+        brain.clock.advance(minutes=12)
         await teach(brain)
         for n, text in enumerate(EVENTS[:2], 9):
             await deliver(brain, n, text)
@@ -67,6 +68,10 @@ async def test_host_can_choose_the_second_branch_without_a_forecast_and_restore_
     try:
         link = DecisionBridge.model_validate_json(saved[0])
         decision = Decision.model_validate_json(saved[1])
+        # A restart with a clock earlier than the delivery must not validate it.
+        assert not await link.is_recorded(restored, "demo", decision)
+        assert (await review_decision(restored, "demo", decision)).status == "unverified"
+        restored.clock.advance(minutes=12)
         assert await link.is_recorded(restored, "demo", decision)
         reviewed = await review_forecast(restored, "demo", **SCENE, delivery_id="reply")
         assert reviewed.status == "ok" and reviewed.strategy == link.strategy

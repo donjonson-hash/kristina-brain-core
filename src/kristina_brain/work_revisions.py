@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from ._source_read import current_source_read, dialogue_turn
 from .expectations import _validate_ids
 from .provenance import MemorySource, RevisionRef, WorkRevision
 from .routing import active_zones, work_cue
@@ -33,13 +34,13 @@ class WorkVersions:
     status: Literal["ok", "unavailable", "stale"]
     first: WorkEntry | None = None
     latest: WorkEntry | None = None
+    turn: int | None = field(default=None, kw_only=True)
 
     async def is_current(self, brain: BrainEngine, scope_id: str) -> bool:
         """Call again after resolving exact words and delivery in the host journal."""
-        if self.status != "ok" or self.scope_id != scope_id or not (await brain.profile_for(scope_id)).memory_routing:
+        if self.status != "ok" or self.scope_id != scope_id:
             return False
-        state = await brain.store.get_expectation_state(scope_id) or {}
-        return bool(state.get("rev", 0) == self.revision)
+        return await current_source_read(brain, scope_id, self.revision, self.turn)
 
 
 def _entry(row: dict[str, Any], scope: str, observer: str, work: str, *, endpoint: bool = True) -> WorkEntry | None:
@@ -68,6 +69,7 @@ async def read_work_versions(
     if not isinstance(scope_id, str) or not scope_id.strip():
         raise ValueError("scope_id must be non-empty")
     _validate_ids(observer_id=observer_id, work_id=work_id)
+    turn = await dialogue_turn(brain, scope_id)
     state = await brain.store.get_expectation_state(scope_id) or {}
     rev = state.get("rev", 0)
     unavailable = WorkVersions(scope_id, observer_id, work_id, rev, "unavailable")
@@ -98,7 +100,7 @@ async def read_work_versions(
             or (parent.previous is None) != (parent == first)
         ):
             return unavailable
-    result = WorkVersions(scope_id, observer_id, work_id, rev, "ok", first, latest)
+    result = WorkVersions(scope_id, observer_id, work_id, rev, "ok", first, latest, turn=turn)
     if not await result.is_current(brain, scope_id):
         return WorkVersions(scope_id, observer_id, work_id, rev, "stale")
     return result

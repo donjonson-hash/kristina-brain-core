@@ -34,6 +34,7 @@ from .state_store import (
     _inherits_signals,
     _memory_batches,
     _memory_search,
+    _observer_page,
 )
 from .world import WorldStateAnchor
 
@@ -1289,6 +1290,16 @@ class AsyncPostgresStateStore:
         if not (source_ids or cues) or limit < 1:
             return []
         sql, args = _memory_search(scope_id, cues, limit, source_ids, postgres=True)
+        async with self._connection() as conn:
+            rows = await conn.fetch(sql, *args)
+        return _decode_memory_search(rows)
+
+    async def find_observer_page(
+        self, scope_id: str, cue: str, observer_id: str, *, after: tuple[int, str] | None = None, limit: int = 64,
+    ) -> list[dict[str, Any]]:
+        if limit < 1:
+            return []
+        sql, args = _observer_page(scope_id, cue, observer_id, after, limit, postgres=True)
         async with self._connection() as conn:
             rows = await conn.fetch(sql, *args)
         return _decode_memory_search(rows)
