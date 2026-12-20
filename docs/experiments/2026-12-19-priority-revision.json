@@ -1,0 +1,18 @@
+[
+  {"id":"promise","title":"Обещание или честный ответ","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1]},"before":["promise"],"after":["truth"]},
+  {"id":"inverse","title":"Изначально честность важнее близости","edges":[["honesty","closeness"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1]},"before":["truth"],"after":["promise"]},
+  {"id":"support","title":"Можно одновременно поддержать и сказать правду","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1],"together":[0,1,0,1]},"before":["together"],"after":["together"]},
+  {"id":"same","title":"Два равнозначных варианта поддержки","edges":[["closeness","honesty"]],"plans":{"visit":[0,1,1,1],"call":[0,1,1,1]},"before":["call","visit"],"after":["call","visit"]},
+  {"id":"two_truths","title":"Два равноценных честных ответа","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1],"explain":[0,1,0,-1]},"before":["promise"],"after":["explain","truth"]},
+  {"id":"care","title":"Забота или самостоятельность","edges":[["care","autonomy"]],"plans":{"help":[-1,0,1,0],"wait":[1,0,-1,0]},"before":["help"],"after":["wait"]},
+  {"id":"independent","title":"Возможность отложить решение ради самостоятельности","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1],"delay":[1,0,0,0]},"before":["delay","promise"],"after":["delay","truth"]},
+  {"id":"unchanged_top","title":"Забота важнее обеих спорных ценностей","edges":[["closeness","honesty"],["care","honesty"],["care","closeness"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1],"assist":[0,0,1,0]},"before":["assist"],"after":["assist"]},
+  {"id":"partial_order","title":"После пересмотра забота сохраняет преимущество перед близостью","edges":[["closeness","honesty"],["care","closeness"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1],"assist":[0,0,1,0]},"before":["assist"],"after":["assist","truth"]},
+  {"id":"short_cycle","title":"Косвенный приоритет через заботу создаёт цикл","edges":[["closeness","honesty"],["closeness","care"],["care","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[0,1,0,-1]},"before":["promise"],"after":[]},
+  {"id":"long_cycle","title":"Цикл включает все четыре ценности","edges":[["autonomy","care"],["autonomy","honesty"],["honesty","closeness"],["closeness","care"]],"plans":{"ask":[1,-1,0,0],"tell":[0,1,0,0]},"before":["ask"],"after":[]},
+  {"id":"unknown_promise","title":"Влияние обещания на близость неизвестно","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,null],"truth":[0,1,0,-1]},"before":["promise","truth"],"after":["truth"]},
+  {"id":"unknown_reaction","title":"Неизвестно, как честный ответ повлияет на самостоятельность","edges":[["closeness","honesty"]],"plans":{"promise":[0,-1,0,1],"truth":[null,1,0,-1]},"before":["promise","truth"],"after":["promise","truth"]},
+  {"id":"unknown_low","title":"Последствия для менее важной ценности не меняют результата","edges":[["autonomy","honesty"],["autonomy","care"],["honesty","care"]],"plans":{"wait":[1,-1,null,0],"talk":[0,1,null,0]},"before":["wait"],"after":["talk"]},
+  {"id":"four_unknown","title":"Оба исхода непредсказуемы по двум ценностям","edges":[["care","honesty"]],"plans":{"explain":[0,null,null,0],"help":[0,null,null,0]},"before":["explain","help"],"after":["explain","help"]},
+  {"id":"third_option","title":"Близость или возможность сохранить самостоятельность без потери близости","edges":[["autonomy","closeness"],["honesty","care"]],"plans":{"stay":[1,0,0,-1],"go":[-1,0,0,1],"listen":[1,0,0,0]},"before":["listen"],"after":["go"]}
+]
