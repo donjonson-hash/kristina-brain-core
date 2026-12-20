@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from ._locks import TaskLock
 from .clock import ClockProvider, SystemClock
 from .modes import ModeState
 
@@ -303,23 +304,22 @@ class SynapticGraphEngine:
     ) -> None:
         self.store = store
         self.clock: ClockProvider = clock or SystemClock("UTC")
-        self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._scope_locks: dict[str, TaskLock] = {}
 
-    def _lock_for(self, scope_id: str) -> asyncio.Lock:
-        """Per-scope asyncio.Lock: сериализует load->compute->persist RMW одного scope_id.
+    def _lock_for(self, scope_id: str) -> TaskLock:
+        """Сериализует чтение, расчёт и сохранение схемы одного scope_id.
 
         Устраняет lost-update гонку: конкурентные propagate_stimuli / reset_circuit /
         register_custom_synapse / consolidate для одного scope_id не теряют pulse_seq,
         last_packets и обновления весов (замер: 20 конкурентных импульсов давали
         pulse_seq=1 вместо 20).
 
-        ВАЖНО: вызывать ТОЛЬКО на внешних entry-точках. ensure_circuit и _persist
-        остаются без лока, т.к. они вызываются под локом владельца — asyncio.Lock
-        не реентерабелен, вложенное взятие дало бы deadlock.
+        При обработке входа propagate_stimuli повторно берёт блокировку той же
+        задачи. Другие задачи ждут завершения всей обработки.
         """
         lock = self._scope_locks.get(scope_id)
         if lock is None:
-            lock = asyncio.Lock()
+            lock = TaskLock()
             self._scope_locks[scope_id] = lock
         return lock
 
