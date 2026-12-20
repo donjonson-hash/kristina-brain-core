@@ -84,3 +84,5 @@ participants were performed. Follow up with a pinned isolated Kristina build
 and matched scenes varying workload and urgency. Count spontaneous return
 separately from expiry, silence, participant abstention and technical failure.
 Keep the blind imagination trial unchanged.
+
+See [Returning to one interrupted task](return-to-work.md) for a separate opt-in decision after the timer ends.

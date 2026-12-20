@@ -112,6 +112,8 @@ class PersonaProfile:
     memory_routing: bool = False
     # Track transient conflict responses and allow voluntary pauses per relationship.
     daytime_recovery: bool = False
+    # Keep a paused, planned intention on hold until the character opts back in.
+    voluntary_return: bool = False
 
     def __post_init__(self) -> None:
         if type(self.memory_neurons) is not bool:
@@ -120,6 +122,8 @@ class PersonaProfile:
             raise ValueError("scene_clock must be a boolean")
         if type(self.daytime_recovery) is not bool:
             raise ValueError("daytime_recovery must be a boolean")
+        if type(self.voluntary_return) is not bool or (self.voluntary_return and not self.daytime_recovery):
+            raise ValueError("voluntary_return must be a boolean and requires daytime_recovery when enabled")
         if type(self.memory_routing) is not bool:
             raise ValueError("memory_routing must be a boolean")
         ZoneInfo(self.timezone)
@@ -224,6 +228,7 @@ class PersonaProfile:
             language=str(data.get("language", "en")),
             memory_neurons=data.get("memory_neurons", False),
             scene_clock=data.get("scene_clock", False),
+            voluntary_return=data.get("voluntary_return", False),
             daytime_recovery=data.get("daytime_recovery", False),
             memory_routing=data.get("memory_routing", False),
         )

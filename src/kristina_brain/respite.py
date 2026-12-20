@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from ._source_read import dialogue_turn
 from .clock import FixedClock
 from .homeostasis import NeurotransmitterPool, PersistentHomeostasisManager, ScopeHomeostasisState
-from .state_store import AtomicIngestStore, SnapshotStore
+from .state_store import AtomicIngestStore, PlannedIntentionStore, SnapshotStore
 
 if TYPE_CHECKING:
     from .engine import BrainEngine
@@ -24,6 +24,7 @@ class RespiteView:
     until: datetime | None
     cognitive: float
     pressure: float
+    voluntary_return: bool = False
 
     @property
     def active(self) -> bool:
@@ -42,9 +43,9 @@ def advance(state: ScopeHomeostasisState, at: datetime, *, quiet: bool) -> None:
     PersistentHomeostasisManager.recover_at(state, nt, now=at.timestamp(), is_quiet=quiet)
 
 
-def _view(scope: str, now: datetime, enabled: bool, turn: int, state: ScopeHomeostasisState) -> RespiteView:
+def _view(scope: str, now: datetime, enabled: bool, turn: int, state: ScopeHomeostasisState, voluntary: bool) -> RespiteView:
     until = datetime.fromtimestamp(state.respite_until, UTC) if state.respite_until is not None else None
-    return RespiteView(scope, now, enabled, turn, state.respite_version, until, state.energy.v_cognitive, state.pressure)
+    return RespiteView(scope, now, enabled, turn, state.respite_version, until, state.energy.v_cognitive, state.pressure, voluntary)
 
 
 async def _read(brain: BrainEngine, scope: str) -> tuple[RespiteView, ScopeHomeostasisState]:
@@ -62,7 +63,7 @@ async def _read(brain: BrainEngine, scope: str) -> tuple[RespiteView, ScopeHomeo
             hours_since_contact=_contact_gap(schedule, now),
         )
         advance(state, now, quiet=bool(fast["is_night"]))
-    return _view(scope, now, profile.daytime_recovery, turn, state), state
+    return _view(scope, now, profile.daytime_recovery, turn, state, profile.voluntary_return), state
 
 
 async def preview_respite(brain: BrainEngine, scope_id: str) -> RespiteView:
@@ -106,8 +107,17 @@ async def _commit_respite(
             raise ValueError("stale respite choice")
         if current.active != (minutes == 0):
             raise ValueError("start a new pause only when inactive or resume an active pause with zero")
+        if current.voluntary_return != view.voluntary_return:
+            raise ValueError("return policy changed")
+        if current.voluntary_return and minutes:
+            if not isinstance(brain.store, PlannedIntentionStore):
+                raise RuntimeError("voluntary return requires planned_intention support")
+            task = await brain.store.planned_intention(scope_id)
+            state.held_intention = task.intention_id if task and task.due_at > current.as_of else None
+        # Ending the timer, or choosing an unrelated activity, never opts back into a job.
+        state.return_action, state.return_turn, state.return_at = "pending", -1, None
         # The preceding interval has already been accounted for under the old deadline.
         state.respite_until = (current.as_of + timedelta(minutes=minutes)).timestamp() if minutes else None
         state.respite_version += 1
         await brain.homeostasis.save_state(scope_id, state)
-        return _view(scope_id, current.as_of, True, current.turn, state)
+        return _view(scope_id, current.as_of, True, current.turn, state, current.voluntary_return)

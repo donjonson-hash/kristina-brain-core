@@ -85,6 +85,7 @@ from .shadow import AsyncShadowTelemetryStore
 from .sleep import SleepConsolidationWorker
 from .state_store import (
     AtomicIngestStore,
+    PlannedIntentionStore,
     ProactiveContact,
     ProactiveContactStore,
     ProactiveScheduleRecord,
@@ -1930,14 +1931,26 @@ class BrainEngine:
     @asynccontextmanager
     async def _intention_window(self, scope_id: str) -> AsyncIterator[bool]:
         """A new background job must not start inside a committed pause."""
-        if not (await self.profile_for(scope_id)).daytime_recovery:
+        profile = await self.profile_for(scope_id)
+        if not profile.daytime_recovery:
             yield True
             return
         if not isinstance(self.store, AtomicIngestStore):
             raise RuntimeError("daytime recovery requires transactional storage")
         async with self.store.ingest_transaction(scope_id, scope_id):
             state = await self.homeostasis.load_state(scope_id)
-            yield not state.resting_at(self.clock.now_utc().timestamp())
+            now = self.clock.now_utc()
+            if state.resting_at(now.timestamp()):
+                yield False
+                return
+            if profile.voluntary_return and state.held_intention:
+                if not isinstance(self.store, PlannedIntentionStore):
+                    raise RuntimeError("voluntary return requires planned_intention support")
+                task = await self.store.planned_intention(scope_id)
+                if task and task.intention_id == state.held_intention and task.due_at > now:
+                    yield False
+                    return
+            yield True
 
     async def complete_intention(
         self,

@@ -68,6 +68,13 @@ class SnapshotStore(Protocol):
 
 
 @runtime_checkable
+class PlannedIntentionStore(Protocol):
+    """Peek at the next planned intention without expiring or claiming it."""
+
+    async def planned_intention(self, scope_id: str) -> DurableIntention | None: ...
+
+
+@runtime_checkable
 class AtomicIngestStore(Protocol):
     """Optional capability for a single durable commit across all ingest writes."""
 
@@ -319,6 +326,14 @@ def _decode_contact(row: Any, parse_time: Callable[[Any], datetime | None]) -> P
         status=row["status"], reserved_at=reserved_at, delivery_id=row["delivery_id"],
         delivered_at=parse_time(row["delivered_at"]), outcome=row["outcome"],
     )
+
+
+_PLANNED_INTENTION_SQL = """
+    SELECT * FROM brain_durable_intentions
+    WHERE scope_id = {} AND status = 'planned'
+    ORDER BY created_at ASC, intention_id ASC
+    LIMIT 1
+"""
 
 
 _CONTACT_UPSERT = """
@@ -1639,6 +1654,13 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def planned_intention(self, scope_id: str) -> DurableIntention | None:
+        def _op(conn: sqlite3.Connection) -> DurableIntention | None:
+            row = conn.execute(_PLANNED_INTENTION_SQL.format("?"), (scope_id,)).fetchone()
+            return self._decode_intention_row(row) if row else None
+
+        return await self._run(_op)
+
     async def claim_planned_intention(self, scope_id: str, now_iso: str, run_due_iso: str) -> DurableIntention | None:
         def _op(conn: sqlite3.Connection) -> DurableIntention | None:
             with _write(conn):
@@ -1649,14 +1671,7 @@ class AsyncSQLiteStateStore:
                 if running is not None:
                     return None
 
-                cand = conn.execute(
-                    """
-                    SELECT * FROM brain_durable_intentions
-                    WHERE scope_id = ? AND status = 'planned'
-                    ORDER BY created_at ASC LIMIT 1
-                    """,
-                    (scope_id,),
-                ).fetchone()
+                cand = conn.execute(_PLANNED_INTENTION_SQL.format("?"), (scope_id,)).fetchone()
                 if cand is None:
                     return None
 

@@ -804,6 +804,10 @@ class ScopeHomeostasisState:
     recovered_at: float | None = None
     respite_until: float | None = None
     respite_version: int = 0
+    held_intention: str | None = None
+    return_action: str = "pending"
+    return_turn: int = -1
+    return_at: float | None = None
     # Имя канала -> (уровень до конфликта, оставшееся фактическое смещение).
     pressure_terms: dict[str, tuple[float, float]] = field(default_factory=dict)
 
@@ -854,6 +858,10 @@ class ScopeHomeostasisState:
             "recovered_at": self.recovered_at,
             "respite_until": self.respite_until,
             "respite_version": self.respite_version,
+            "held_intention": self.held_intention,
+            "return_action": self.return_action,
+            "return_turn": self.return_turn,
+            "return_at": self.return_at,
             "pressure_terms": {name: list(pair) for name, pair in self._active_terms().items()},
             "energy": self.energy.to_dict(),
             "energy_budget": self.energy_budget.to_dict(),
@@ -887,6 +895,10 @@ class ScopeHomeostasisState:
             pressure_terms=pressure_terms,
             respite_until=(float(raw["respite_until"]) if isinstance(raw.get("respite_until"), (int, float)) else None),
             respite_version=int(raw.get("respite_version", 0)),
+            held_intention=raw["held_intention"] if isinstance(raw.get("held_intention"), str) else None,
+            return_action=str(raw.get("return_action", "pending")),
+            return_turn=int(raw.get("return_turn", -1)),
+            return_at=float(raw["return_at"]) if isinstance(raw.get("return_at"), (int, float)) else None,
             energy=EnergyHomeostasis.from_dict(
                 raw.get("energy", {})
                 if isinstance(raw.get("energy"), Mapping)

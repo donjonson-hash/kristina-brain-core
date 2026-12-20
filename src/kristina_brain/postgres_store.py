@@ -22,6 +22,7 @@ from .state_store import (
     _CONTACT_UPSERT,
     _MEMORY_DDL,
     _MEMORY_ENTRY_SQL,
+    _PLANNED_INTENTION_SQL,
     AsyncSQLiteStateStore,
     ProactiveContact,
     ProactiveScheduleRecord,
@@ -909,6 +910,11 @@ class AsyncPostgresStateStore:
             )
             return tag.endswith(" 1")
 
+    async def planned_intention(self, scope_id: str) -> DurableIntention | None:
+        async with self._connection() as conn:
+            row = await conn.fetchrow(_PLANNED_INTENTION_SQL.format("$1"), scope_id)
+            return self._decode_pg_intention(row) if row else None
+
     async def claim_planned_intention(self, scope_id: str, now_iso: str, run_due_iso: str) -> DurableIntention | None:
         now_dt = _dt_utc(now_iso) or datetime.now(UTC)
         due_dt = _dt_utc(run_due_iso) or now_dt
@@ -921,14 +927,7 @@ class AsyncPostgresStateStore:
                 return None
 
             cand = await conn.fetchrow(
-                """
-                SELECT intention_id FROM brain_durable_intentions
-                WHERE scope_id = $1 AND status = 'planned'
-                ORDER BY created_at ASC
-                LIMIT 1
-                FOR UPDATE SKIP LOCKED
-                """,
-                scope_id,
+                _PLANNED_INTENTION_SQL.format("$1") + " FOR UPDATE SKIP LOCKED", scope_id
             )
             if cand is None:
                 return None
