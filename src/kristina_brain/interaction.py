@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from ._interaction_guard import Stamp, snapshot
 from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
+from .image_affect import Feeling, Judge, State, _apply, _project, _Pulse
 from .image_value import Revisit, _revisit
 from .image_value import _Trace as _ImageTrace
 from .imagination import AspirationContext, Budget, Preview, _preview, _Trail
@@ -158,6 +159,8 @@ class Interaction:
         self._study: CostStudy | None = None
         self._trail: _Trail | None = _Trail() if settings.uses_trail else None
         self._images: tuple[_ImageTrace, ...] = ()
+        self._pulses: tuple[_Pulse, ...] = ()
+        self._judging = False
         self._window: Window | None = None
         self._ticket: ReturnView | None = None
         self._closed = False
@@ -258,10 +261,48 @@ class Interaction:
                 raise ValueError("no open post-rest observation")
             return await self._read()
 
+    async def _check_image_frame(self, frame: Frame) -> None:
+        if not self._settings.value_imagery or frame is not self._last:
+            raise ValueError("expected the current private image frame")
+        await self._require(self._stamp)
+
+    async def image_state(self, frame: Frame) -> State:
+        """Read private affect and its no-reaction control at exactly the same time."""
+        async with self._lock:
+            await self._check_image_frame(frame)
+            return _project(self._brain, self._scope, self._stamp, self._pulses)
+
+    async def appraise_image(self, frame: Frame, judge: Judge) -> State:
+        """One explicit appraisal per new scene. Never reappraise a return or variation."""
+        async with self._lock:
+            await self._check_image_frame(frame)
+            if not self._images or self._images[-1].source is not frame.imagination:
+                raise ValueError("expected the original formation frame")
+            if self._pulses and self._pulses[-1].at == frame.at:
+                return _project(self._brain, self._scope, self._stamp, self._pulses)
+            if self._judging:
+                raise ValueError("appraisal in progress")
+            image = self._images[-1].image
+            self._judging = True
+        try:
+            feeling = await judge(image)
+            if type(feeling) is not Feeling:
+                raise ValueError("expected an image feeling")
+            async with self._lock:
+                await self._check_image_frame(frame)
+                before = _project(self._brain, self._scope, self._stamp, self._pulses)
+                pulses = (*self._pulses, _apply(before, feeling))
+                result = _project(self._brain, self._scope, self._stamp, pulses)
+                self._pulses = pulses
+                return result
+        finally:
+            self._judging = False
+
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
         self._trail = None
         self._images = ()
+        self._pulses = ()
         if self._last.revisit:
             self._last.revisit._superseded.set()
         self._last = Frame(at, reason, "unavailable")
@@ -282,6 +323,8 @@ class Interaction:
             self._images = ()
         self._stamp, self._trail, self._window = end, None, None
         self._closed = result.status == "spent"
+        if self._closed or result.status in ("expired", "incomplete"):
+            self._pulses = ()
         if self._last.revisit:
             self._last.revisit._superseded.set()
         self._last = Frame(now, "reflecting", "unavailable", revisit=result)
@@ -375,6 +418,7 @@ class Interaction:
             if plan.action != "abstain":
                 self._trail = None
                 self._images = ()
+                self._pulses = ()
                 self._ticket = ticket
                 self._closed = True
             return ticket
