@@ -51,3 +51,21 @@ def test_reject_incomplete_or_duplicated_history_and_malformed_checkpoints():
         raw[index] = value
         with pytest.raises(ValueError):
             TasteMemory.restore(json.dumps(raw))
+
+
+def test_disagreement_with_a_past_choice_never_erases_either_record():
+    memory = TasteMemory.capture(comparisons({}), **OWNER)
+    saved = memory.checkpoint()
+    later = {**KEY, "at": AT + timedelta(days=1)}
+    changed = memory.compare((1, 1), **later)
+    assert (changed.previous, changed.current, changed.outcome) == (0, (1, 1), "opposite")
+    assert memory.compare((0, None), **later).outcome == "unstable"
+    assert memory.compare((None, None), **later).outcome == "tie"
+    assert memory.compare((0, 0), **later).outcome == "same"
+    unknown = memory.compare((1, 1), **{**later, "observer": "other"})
+    assert unknown.previous is None and unknown.outcome == "decisive"
+    assert memory.checkpoint() == saved
+    assert changed.outcome == "opposite"
+    for invalid in ((1,), (False, 1), (1, 2), [1, 1]):
+        with pytest.raises(ValueError):
+            memory.compare(invalid, **later)

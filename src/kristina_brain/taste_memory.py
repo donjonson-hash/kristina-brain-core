@@ -5,8 +5,9 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Literal
 
-from .context_taste import Comparison, summarize
+from .context_taste import Comparison, Vote, summarize
 
 
 def _identifier(value: str) -> bool:
@@ -17,6 +18,31 @@ def _utc(at: datetime) -> datetime:
     if not isinstance(at, datetime) or at.utcoffset() is None:
         raise ValueError("expected a timezone-aware time")
     return at.astimezone(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class Revisit:
+    """A separate record. Neither a present choice nor an old one overrides the other."""
+
+    previous: Vote
+    current: tuple[Vote, Vote]
+
+    def __post_init__(self) -> None:
+        if (type(self.current) is not tuple or len(self.current) != 2
+                or any(v is not None and (type(v) is not int or v not in (0, 1))
+                       for v in (self.previous, *self.current))):
+            raise ValueError("expected two canonical choices or ties")
+
+    @property
+    def outcome(self) -> Literal["unstable", "tie", "decisive", "same", "opposite"]:
+        first, second = self.current
+        if first != second:
+            return "unstable"
+        if first is None:
+            return "tie"
+        if self.previous is None:
+            return "decisive"
+        return "same" if first == self.previous else "opposite"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -57,6 +83,12 @@ class TasteMemory:
             return None
         marker = self._choices[self._subjects.index(subject) * 12 + axis * 4 + fixed]
         return None if marker == "." else int(marker)
+
+    def compare(self, current: tuple[Vote, Vote], *, observer: str, at: datetime, level: int,
+                subject: str, axis: int, fixed: int) -> Revisit:
+        """Look up the past only after accepting a completed pair of new ratings."""
+        old = self.recall(observer=observer, at=at, level=level, subject=subject, axis=axis, fixed=fixed)
+        return Revisit(old, current)
 
     def checkpoint(self) -> str:
         return json.dumps(["taste.v1", self.observer, self.at.isoformat(), self.level, self._subjects, self._choices],

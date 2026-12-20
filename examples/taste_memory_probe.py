@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import timedelta
 
 from context_taste_probe import DATA
 from memory_cards import AT, CONDITIONS, OBSERVER, layout, snapshot
@@ -27,17 +28,6 @@ def decode(series):
     return votes
 
 
-def outcome(old, votes):
-    first, second = votes
-    if first != second:
-        return "unstable"
-    if first is None:
-        return "tie"
-    if old is None:
-        return "decisive"
-    return "same" if first == old else "opposite"
-
-
 def analyze(answers):
     if set(answers) != set(NAMES):
         raise ValueError("incomplete or unexpected conditions")
@@ -45,9 +35,15 @@ def analyze(answers):
     pools = {name: decode(answers[name]) for name in NAMES}
     rows = []
     for s, axis, fixed, _ in sorted(layout(0)):
-        old = memory.recall(observer=OBSERVER, at=AT, level=0, subject=str(s), axis=axis, fixed=fixed)
-        results = {name: outcome(old, pool[s, axis, fixed]) for name, pool in pools.items()}
-        rows.append({"key": [s, axis, fixed], "old": old, **results})
+        results = {}
+        for name, pool in pools.items():
+            at = AT if name.startswith("now_") else AT + timedelta(days=1)
+            results[name] = memory.compare(tuple(pool[s, axis, fixed]), observer=OBSERVER, at=at,
+                                           level=0, subject=str(s), axis=axis, fixed=fixed)
+        if len({result.previous for result in results.values()}) != 1:
+            raise ValueError("reference changed between conditions")
+        rows.append({"key": [s, axis, fixed], "old": results["now_hidden"].previous,
+                     **{name: result.outcome for name, result in results.items()}})
     known = [row for row in rows if row["old"] is not None]
     unknown = [row for row in rows if row["old"] is None]
 
