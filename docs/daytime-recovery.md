@@ -83,3 +83,5 @@ relief. Check whether work resumes without a prompt, whether pending commitments
 survive and whether new concerns can still raise pressure. Do not score the
 agent for selecting a pause, for describing tears or for returning early.
 Keep the existing blind imagination trial's conditions unchanged.
+
+See [Choosing how to spend time](recovery-choice.md) for the optional actor and isolated trial.

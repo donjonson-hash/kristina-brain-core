@@ -85,6 +85,14 @@ async def choose_respite(
     """Start a bounded pause or resume early (zero). Continuing normally needs no call."""
     if type(minutes) is not int or not 0 <= minutes <= 60:
         raise ValueError("expected 0 to 60 whole minutes")
+    return await _commit_respite(brain, scope_id, view, minutes=minutes)
+
+
+async def _commit_respite(
+    brain: BrainEngine, scope_id: str, view: RespiteView, *, minutes: int | None,
+    max_age: timedelta | None = None,
+) -> RespiteView:
+    """None consumes an explicit decision to remain active without starting a timer."""
     if not scope_id.strip() or scope_id != view.scope_id or not view.enabled:
         raise ValueError("unavailable respite choice")
     if not isinstance(brain.store, AtomicIngestStore):
@@ -93,6 +101,7 @@ async def choose_respite(
         current, state = await _read(brain, scope_id)
         if (not current.enabled or current.turn != view.turn or current.version != view.version
                 or current.active != view.active or current.as_of < view.as_of
+                or (max_age is not None and current.as_of - view.as_of >= max_age)
                 or (state.recovered_at is not None and state.recovered_at > current.as_of.timestamp())):
             raise ValueError("stale respite choice")
         if current.active != (minutes == 0):
