@@ -76,3 +76,5 @@ with an existing internal activity loop, a matched no-task control and
 an audited prompt history. Keep the observation cadence independent of
 that loop. A scheduled instruction to finish a draft belongs to the prompted
 condition. No automatic permission to work follows from this research.
+
+See [Internal impulses](internal-impulse.md) for the separate read-only competition between unresolved observations.
