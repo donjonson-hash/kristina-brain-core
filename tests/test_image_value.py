@@ -40,6 +40,10 @@ async def prepare(brain, scope, case):
     for day in range(2):
         if day and case != "one_day":
             brain.clock.advance(hours=24)
+        if case in ("vary", "known"):
+            fog = f"Туман скрывает причал номер {day + 1}."
+            await observation(brain, scope, f"fog{day}", fog, image_cues(place="pier", detail="fog"),
+                              Appraisal("curiosity", 0.7, fog, "keep", "", ""))
         for name, text, cues in (
             ("sound", f"Под шум дождя читают главу {day + 1}.", image_cues(activity="read", detail="rain")),
             ("shore", f"Дождь стучит по настилу причала номер {day + 1}.", image_cues(place="pier", detail="rain")),
@@ -55,6 +59,11 @@ async def prepare(brain, scope, case):
     await history(brain, scope, "three_days")
     await reply(brain, scope, "practice", "По вечерам я читаю вслух.", "statement", image_cues(activity="read"))
     await observation(brain, scope, "weather", "За окном дождь.", image_cues(detail="rain"))
+    if case in ("vary", "unsupported", "known"):
+        await observation(brain, scope, "haze", "Утром опустился туман.", image_cues(detail="fog"))
+    if case == "known":
+        await reply(brain, scope, "archive", "В тумане на причале я читала вслух.", "fiction",
+                    image_cues(activity="read", place="pier", detail="fog"))
     await reply(brain, scope, "story", "В моём рассказе наступил вечер.", "fiction", ["theme.story"])
     await reply(brain, scope, "place", "Возможно, я окажусь на причале.", "hypothesis",
                 ["theme.story", "topic.a", *image_cues(place="pier")])
@@ -117,3 +126,26 @@ async def test_withdrawing_a_donor_invalidates_the_pending_image(database):
         frame = await cycle.observe()
         assert frame.status == "stale"
         assert frame.revisit is frame.imagination is frame.reading is frame.outreach is None
+
+
+@pytest.mark.parametrize("case", ["vary", "unsupported", "known"])
+async def test_variation_keeps_the_original_and_excludes_past_fiction(database, case):
+    scope = uuid4().hex
+    async with session(database, ENABLED) as brain:
+        cycle = await prepare(brain, scope, case)
+        original = (await cycle.observe()).imagination.composition.image
+        brain.clock.advance(hours=3)
+        result = (await cycle.observe()).revisit
+        assert result.image is original and original.key == ("read", "pier", "rain")
+        if case == "vary":
+            variation = result.variation.image
+            assert variation.key == ("read", "pier", "fog")
+            assert variation.detail.source_id == "haze"
+            assert (variation.activity, variation.place) == (original.activity, original.place)
+            assert variation.origin == "imagination"
+        else:
+            assert result.variation.image is None
+            if case == "known":
+                assert result.variation.recalled == 1
+            else:
+                assert result.variation.status == "unsupported"

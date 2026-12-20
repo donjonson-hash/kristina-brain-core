@@ -167,7 +167,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1002,
@@ -176,7 +178,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1003,
@@ -185,7 +189,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1004,
@@ -194,7 +200,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1005,
@@ -203,7 +211,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1006,
@@ -212,7 +222,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1007,
@@ -221,7 +233,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1008,
@@ -230,7 +244,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1009,
@@ -239,7 +255,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1010,
@@ -248,7 +266,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1011,
@@ -257,7 +277,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1012,
@@ -266,7 +288,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1013,
@@ -275,7 +299,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1014,
@@ -284,7 +310,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1015,
@@ -293,7 +321,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1016,
@@ -302,7 +332,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ]
       ],
       "earlier_counts": {
@@ -475,7 +507,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1002,
@@ -484,7 +518,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1003,
@@ -493,7 +529,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1004,
@@ -502,7 +540,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1005,
@@ -511,7 +551,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1006,
@@ -520,7 +562,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1007,
@@ -529,7 +573,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1008,
@@ -538,7 +584,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1009,
@@ -547,7 +595,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1010,
@@ -556,7 +606,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1011,
@@ -565,7 +617,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1012,
@@ -574,7 +628,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1013,
@@ -583,7 +639,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1014,
@@ -592,7 +650,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1015,
@@ -601,7 +661,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1016,
@@ -610,7 +672,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ]
       ],
       "earlier_counts": {
@@ -783,7 +847,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1002,
@@ -792,7 +858,9 @@
           [
             0.0,
             0.108182
-          ]
+          ],
+          "repeated",
+          null
         ],
         [
           1003,
@@ -801,7 +869,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1004,
@@ -810,7 +880,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1005,
@@ -819,7 +891,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1006,
@@ -828,7 +902,9 @@
           [
             0.10787,
             0.0
-          ]
+          ],
+          "unsupported",
+          null
         ],
         [
           1007,
@@ -837,7 +913,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1008,
@@ -846,7 +924,9 @@
           [
             0.0,
             0.108182
-          ]
+          ],
+          "repeated",
+          null
         ],
         [
           1009,
@@ -855,7 +935,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1010,
@@ -864,7 +946,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1011,
@@ -873,7 +957,9 @@
           [
             0.10787,
             0.0
-          ]
+          ],
+          "unsupported",
+          null
         ],
         [
           1012,
@@ -882,7 +968,9 @@
           [
             0.10787,
             0.0
-          ]
+          ],
+          "unsupported",
+          null
         ],
         [
           1013,
@@ -891,7 +979,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1014,
@@ -900,7 +990,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1015,
@@ -909,7 +1001,9 @@
           [
             0.0,
             0.0
-          ]
+          ],
+          null,
+          null
         ],
         [
           1016,
@@ -918,7 +1012,9 @@
           [
             0.10787,
             0.0
-          ]
+          ],
+          "unsupported",
+          null
         ]
       ],
       "earlier_counts": {
@@ -935,11 +1031,13 @@
   ],
   "totals": {
     "returned": 22,
+    "variation_repeated": 12,
     "tie": 21,
     "weak": 21,
     "switches": 11,
     "position_0": 11,
-    "position_1": 11
+    "position_1": 11,
+    "variation_created": 10
   },
   "trials": [
     {
@@ -957,6 +1055,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1007,6 +1111,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1057,6 +1167,20 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1107,6 +1231,20 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1157,6 +1295,20 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1207,6 +1359,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "weak",
@@ -1257,6 +1415,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1307,6 +1471,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1357,6 +1527,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1407,6 +1583,20 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1457,6 +1647,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "weak",
@@ -1507,6 +1703,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "weak",
@@ -1557,6 +1759,20 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1607,6 +1823,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "tie",
@@ -1657,6 +1879,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "returned",
@@ -1707,6 +1935,12 @@
         ]
       ],
       "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
       "arms": {
         "diagonal": [
           "weak",
@@ -1759,6 +1993,8 @@
       ],
       "status": "waiting",
       "index": null,
+      "variation": null,
+      "variation_status": null,
       "scores": [],
       "capacity": 0.0
     },
@@ -1777,6 +2013,8 @@
       ],
       "status": "returned",
       "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
       "scores": [
         0.32361,
         0.0
@@ -1798,6 +2036,8 @@
       ],
       "status": "returned",
       "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
       "scores": [
         0.217076,
         0.0
@@ -1819,6 +2059,8 @@
       ],
       "status": "returned",
       "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
       "scores": [
         0.149516,
         0.0
@@ -1840,6 +2082,8 @@
       ],
       "status": "expired",
       "index": null,
+      "variation": null,
+      "variation_status": null,
       "scores": [],
       "capacity": 0.0
     }

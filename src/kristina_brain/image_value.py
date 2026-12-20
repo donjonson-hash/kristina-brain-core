@@ -8,7 +8,7 @@ from itertools import combinations
 from typing import TYPE_CHECKING, Literal
 
 from .clock import FixedClock
-from .composition import _INDEX, _LIMIT, _ROLES, Image, _labels
+from .composition import _INDEX, _LIMIT, _ROLES, Composition, Image, _assemble, _labels
 from .engine import BrainEngine, _contact_gap
 from .private_intention import HORIZON
 from .respite import advance
@@ -46,6 +46,7 @@ class Revisit:
     options: tuple[Value, ...] = field(default=(), repr=False)
     _selected: _Trace | None = field(default=None, repr=False)
     _at: datetime | None = field(default=None, repr=False)
+    variation: Composition | None = field(default=None, repr=False)
     _superseded: asyncio.Event = field(default_factory=asyncio.Event, compare=False, repr=False)
 
     @property
@@ -119,7 +120,17 @@ async def _compare(
         return Revisit("weak", capacity, options)
     if len(order) > 1 and options[lead].score - options[order[1]].score < _MARGIN:
         return Revisit("tie", capacity, options)
-    return Revisit("returned", capacity, options, traces[lead], now)
+    # Only after fixing the winner, look for a different impression linked
+    # to its activity or place. Neither candidate can influence the return.
+    chosen = traces[lead]
+    scene = chosen.image
+    prefixes = (f"activity={scene.activity.value}|detail=", f"place={scene.place.value}|detail=")
+    supported = frozenset(label.split("|detail=")[1] for label, days in daily.items()
+                          if label.startswith(prefixes) and _support(len(days), sum(days.values())) > 0)
+    variant = _assemble(entries, observer, anchor=scene.place.source_id, reset=int(state.get("scene_cleared_at", 0)),
+                        turn=turn, now=chosen.at, seen=frozenset(t.image.key for t in traces), seed=chosen.source.seed,
+                        original=scene, supported=supported)
+    return Revisit("returned", capacity, options, chosen, now, variant)
 
 
 async def _revisit(

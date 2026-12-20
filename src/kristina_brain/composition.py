@@ -61,7 +61,7 @@ class Image:
 
 @dataclass(frozen=True, slots=True)
 class Composition:
-    status: Literal["created", "known", "missing", "incomplete", "budget", "repeated"]
+    status: Literal["created", "known", "missing", "incomplete", "budget", "repeated", "unsupported"]
     image: Image | None = field(default=None, repr=False)
     available: int = 0
     recalled: int = 0
@@ -104,9 +104,17 @@ async def _compose_image(
 ) -> Composition:
     """Called inside the same read snapshot and deadline as the selected association."""
     entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
+    return _assemble(entries, observer, anchor=anchor, reset=reset, turn=turn, now=reader.clock.now_utc(),
+                     seen=seen, seed=seed)
+
+
+def _assemble(
+    entries: list[dict[str, Any]], observer: str, *, anchor: str, reset: int, turn: int, now: datetime,
+    seen: frozenset[Key], seed: int, original: Image | None = None, supported: frozenset[str] = frozenset(),
+) -> Composition:
+    """Select from one detached journal. A variation must keep both original sources."""
     if len(entries) > _LIMIT:
         return Composition("incomplete")
-    now = reader.clock.now_utc()
     scenes: dict[tuple[str, str], dict[str, str]] = {}
     donors: dict[str, dict[str, Part]] = {role: {} for role in _ROLES}
     for entry in entries:
@@ -140,8 +148,11 @@ async def _compose_image(
     links = {(a, scene[a], b, scene[b]) for scene in scenes.values() for a, b in pairs if a in scene and b in scene}
     options: list[Image] = []
     recalled = repeated = 0
+    unsupported = False
     place, = donors["place"].values()
     for activity, detail in product(sorted(donors["activity"]), sorted(donors["detail"])):
+        if original and (donors["activity"][activity] != original.activity or place != original.place):
+            continue
         key = (activity, place.value, detail)
         if key in old:
             recalled += 1
@@ -149,10 +160,15 @@ async def _compose_image(
         if key in seen:
             repeated += 1
             continue
+        if original and detail not in supported:
+            unsupported = True
+            continue
         values = dict(zip(_ROLES, key, strict=True))
         new = tuple(f"{a}_{b}" for a, b in pairs if (a, values[a], b, values[b]) not in links)
         options.append(Image(donors["activity"][activity], place, donors["detail"][detail], new))
     if not options:
+        if unsupported:
+            return Composition("unsupported", recalled=recalled, repeated=repeated)
         return Composition("repeated" if repeated else "known", recalled=recalled, repeated=repeated)
     # Prefer an unseen activity/place link. For equal novelty on this axis,
     # retain as many familiar contextual links as possible.

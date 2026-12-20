@@ -131,15 +131,26 @@ async def sample(path, seed, *, delay=180, enabled=True, early=False):
                     or frame.assessment or frame.work or await brain.store.list_intentions(SCOPE)):
                 raise AssertionError("changed frame or unintended action")
             selected = None
+            variation = None
+            if result.image is None and result.variation is not None:
+                raise AssertionError("variation without return")
             if result.image is not None:
                 selected, = [i for i, old in enumerate(originals) if result.image is old]
                 if (not await result.is_current(brain, SCOPE, observer_id=AUTHOR)
                         or result.created_at != AT + timedelta(minutes=30 + selected)):
                     raise AssertionError("wrong source or time")
+                variant = result.variation.image
+                if variant:
+                    if (variant.origin != "imagination" or variant.key in {old.key for old in originals}
+                            or variant.activity != result.image.activity or variant.place != result.image.place
+                            or variant.detail == result.image.detail):
+                        raise AssertionError("changed an anchor or repeated an existing image")
+                    variation = variant.key
                 brain.clock.advance(minutes=1)
                 if (await cycle.observe()).revisit.status != "spent" or await result.is_current(brain, SCOPE, observer_id=AUTHOR):
                     raise AssertionError("self-reinforcement")
             return {"images": [im.key for im in originals], "status": result.status, "index": selected,
+                    "variation": variation, "variation_status": result.variation.status if result.variation else None,
                     "scores": [round(v.score, 6) for v in result.options], "capacity": round(result.capacity, 6)}
 
 
@@ -168,6 +179,8 @@ async def replay():
                 raise AssertionError(trials)
             for arm in ARMS:
                 totals[trials[arm]["status"]] += 1
+                if trials[arm]["variation_status"]:
+                    totals["variation_" + trials[arm]["variation_status"]] += 1
             a, b = trials["diagonal"], trials["crossed"]
             if a["index"] is not None and b["index"] is not None:
                 if a["index"] == b["index"]:
@@ -183,6 +196,7 @@ async def replay():
                         raise AssertionError("unsupported return")
                     totals[f"position_{selected}"] += 1
             rows.append({"seed": seed, "images": first["images"], "capacity": first["capacity"],
+                         "variations": {a: t["variation"] for a, t in trials.items()},
                          "arms": {arm: [r["status"], r["index"], r["scores"]] for arm, r in trials.items()}})
         for arm in ARMS:
             early = await run(arm, 1001, early=True)
@@ -207,7 +221,7 @@ async def replay():
                 # Exploratory follow-up after the three-hour null. Fresh copies,
                 # unchanged ratings/thresholds, first eligible minute.
                 probe = await run(code, seed, delay=121)
-                earlier.append([seed, probe["status"], probe["index"], probe["scores"]])
+                earlier.append([seed, probe["status"], probe["index"], probe["scores"], probe["variation_status"], probe["variation"]])
             panel[code] = {"curious_days": [tags[i::6].count("curiosity") for i in range(6)],
                            "counts": Counter(r[1] for r in reads), "readings": reads,
                            "exploratory_121_min": earlier, "earlier_counts": Counter(r[1] for r in earlier)}
