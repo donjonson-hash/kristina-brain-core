@@ -9,6 +9,7 @@ from typing import Literal
 
 from ._source_read import current_source_read, dialogue_turn
 from .clock import FixedClock
+from .composition import Composition, Key, _compose_image
 from .engine import BrainEngine, _contact_gap
 from .episodes import tags
 from .expectations import _validate_ids
@@ -79,6 +80,7 @@ class Preview:
     _at: datetime | None = field(default=None, repr=False)
     _session: object | None = field(default=None, repr=False, compare=False)
     interest: Interest | None = field(default=None, repr=False)
+    composition: Composition | None = field(default=None, repr=False)
 
     async def is_current(self, brain: BrainEngine, scope_id: str, *, observer_id: str) -> bool:
         """Recheck before resolving private references in the host journal."""
@@ -184,20 +186,24 @@ class _Trail:
     path: tuple[str, ...] = ()
     seen: frozenset[str] = frozenset()
     visits: tuple[str, ...] = ()
+    images: frozenset[Key] = frozenset()
 
     def advance(self, view: Preview) -> tuple[_Trail | None, str]:
         if view.status != "imagined":
             return None, "ended" if view.status == "quiet" else view.status
         branch, = view.branches
         ids = tuple(f.source_id for f in branch.fragments)
+        images = self.images
+        if view.composition and view.composition.image:
+            images |= {view.composition.image.key}
         visits = self.visits
         if view.interest and view.interest.selected and view.interest.selected.topic:
             visits += (view.interest.selected.topic,)
         if not self.path:
-            return _Trail(ids, frozenset(ids), visits), "start"
+            return _Trail(ids, frozenset(ids), visits, images), "start"
         anchor, new = ids
         prefix = self.path[:self.path.index(anchor) + 1]
-        return _Trail((*prefix, new), self.seen | {new}, visits), "extend" if prefix == self.path else "alternative"
+        return _Trail((*prefix, new), self.seen | {new}, visits, images), "extend" if prefix == self.path else "alternative"
 
 
 async def _follow(
@@ -284,6 +290,7 @@ async def _preview(
     brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
     aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
     stop: asyncio.Event | None = None, trail: _Trail | None = None, selective: bool = False,
+    compose: bool = False,
 ) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
@@ -340,6 +347,7 @@ async def _preview(
                     budget = Budget(1, min(2, budget.depth), min(4, budget.steps), budget.milliseconds)
                 starts: tuple[str, ...]
                 interest = None
+                composition = None
                 if selective and trail is not None:
                     if budget.steps < 4 or budget.depth < 2:
                         return Preview("stopped", seed)
@@ -354,6 +362,17 @@ async def _preview(
                         return Preview(status, seed, steps=steps, interest=interest)
                     pool = {trace.ref.source_id: trace for trace in pair}
                     starts = (pair[0].ref.source_id,)
+                    if compose:
+                        # Two steps are reserved for the association itself. A
+                        # separate journal scan and composition cost two more.
+                        if steps + 4 > budget.steps:
+                            composition = Composition("budget")
+                        else:
+                            steps += 2
+                            composition = await _compose_image(
+                                reader, scope_id, observer_id, anchor=pair[1].ref.source_id,
+                                reset=reset, turn=turn, seen=trail.images, seed=seed,
+                            )
                 elif trail and trail.path:
                     neighbours, steps = await _follow(reader, scope_id, observer_id, trail, reset, chem, budget)
                     if not neighbours:
@@ -399,7 +418,8 @@ async def _preview(
             await asyncio.sleep(0)
             if stop and stop.is_set():
                 return Preview("stopped", seed)
-            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now, session, interest)
+            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now, session,
+                           interest, composition)
     except TimeoutError:
         if not deadline.expired():
             raise

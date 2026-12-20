@@ -51,15 +51,16 @@ class Settings:
     continuous_imagination: bool = False
     imagination_budget: Budget = Budget()
     selective_imagination: bool = False
+    compose_imagery: bool = False
 
     @property
     def uses_trail(self) -> bool:
-        return self.continuous_imagination or self.selective_imagination
+        return self.continuous_imagination or self.selective_imagination or self.compose_imagery
 
     def __post_init__(self) -> None:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
-        if type(self.continuous_imagination) is not bool or type(self.selective_imagination) is not bool:
+        if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery)):
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -201,7 +202,8 @@ class Interaction:
     async def _imagine(self, trail: _Trail | None = None) -> Preview:
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
-                              trail=trail, selective=self._settings.selective_imagination)
+                              trail=trail, selective=self._settings.selective_imagination or self._settings.compose_imagery,
+                              compose=self._settings.compose_imagery)
 
     async def _require(self, stamp: Stamp) -> None:
         if (self._closed or self._session is not self._brain._imagination_session
