@@ -158,7 +158,7 @@ def _brief(frame: Frame, context: str) -> str:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class _Second:
+class _PendingEpisode:
     """Only exclusions, prior visits and the current topic's sustained interest."""
     trail: _Trail
     leader: str | None = None
@@ -183,8 +183,9 @@ class Interaction:
         self._ticket: ReturnView | None = None
         self._closed = False
         self._runner: asyncio.Task[str] | None = None
-        self._allow_second = False
-        self._second: _Second | None = None
+        self._remaining_episodes = 0
+        self._past_episodes = _Trail()
+        self._pending_episode: _PendingEpisode | None = None
         self._original: float | None = None
         self._initial: Frame
         self._last: Frame
@@ -246,7 +247,7 @@ class Interaction:
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
                               trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
                               compose=self._settings.uses_composition, link=link,
-                              interest_only=interest_only, daytime_only=self._second is not None)
+                              interest_only=interest_only, daytime_only=self._pending_episode is not None)
 
     def _check_owner(self) -> None:
         if self._runner is not None and self._runner is not asyncio.current_task():
@@ -346,7 +347,8 @@ class Interaction:
 
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
-        self._second = None
+        self._pending_episode = None
+        self._past_episodes = _Trail()
         self._trail = None
         self._images = ()
         self._pulses = ()
@@ -372,16 +374,20 @@ class Interaction:
         if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
                 or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):
             return self._end(now, "stale")
-        if result.status == "returned" and self._allow_second:
+        if result.status == "returned" and self._remaining_episodes:
             # Carry exclusions and topic visits, never the first episode’s reward.
             visits = tuple(t.source.interest.selected.topic for t in self._images
                            if t.source.interest and t.source.interest.selected and t.source.interest.selected.topic)
-            self._second = _Second(_Trail(visits=visits, images=frozenset(t.image.key for t in self._images)))
-            self._allow_second = False
+            self._past_episodes = _Trail(
+                visits=self._past_episodes.visits + visits,
+                images=self._past_episodes.images.union(t.image.key for t in self._images),
+            )
+            self._pending_episode = _PendingEpisode(self._past_episodes)
+            self._remaining_episodes -= 1
         if result.status in ("returned", "expired", "incomplete"):
             self._images = ()
         self._stamp, self._trail, self._window = end, None, None
-        self._closed = result.status == "spent" and self._second is None
+        self._closed = result.status == "spent" and self._pending_episode is None
         if result.status in ("spent", "expired", "incomplete"):
             self._pulses = ()
         if self._last.revisit:
@@ -389,7 +395,7 @@ class Interaction:
         self._last = Frame(now, "reflecting", "unavailable", revisit=result)
         return self._last
 
-    async def _next_episode(self, now: datetime, state: _Second) -> Frame:
+    async def _next_episode(self, now: datetime, state: _PendingEpisode) -> Frame:
         """The old cost study is over. No synthetic rest, new input, work or outreach."""
         trail = state.trail
         opening = not trail.path
@@ -399,7 +405,7 @@ class Interaction:
             credit = 0.0
             if lead:
                 credit = lead.score + (state.credit if state.leader == lead.source_id else 0.0)
-            state = _Second(trail, lead.source_id if lead else None, credit)
+            state = _PendingEpisode(trail, lead.source_id if lead else None, credit)
             if lead and credit >= DWELL / STEP:
                 view = await self._imagine(trail)
                 if view.status == "imagined" and (not view.interest or view.interest.selected != lead):
@@ -410,8 +416,8 @@ class Interaction:
             return self._end(now, "stale")
         self._stamp = expected
         if opening and view.status == "quiet":
-            self._second = state
-            self._last = Frame(now, "between", "unavailable", thought_step="between")
+            self._pending_episode = state
+            self._last = Frame(now, "between", "unavailable", imagination=view, thought_step="between")
             return self._last
         following, step = trail.advance(view)
         if view.composition and view.composition.status in ("incomplete", "budget"):
@@ -423,8 +429,8 @@ class Interaction:
             self._images += (_ImageTrace(now, image, view),)
         elif opening and view.status == "imagined":
             step, following = "exhausted", None
-        self._second = _Second(following) if following else None
-        self._last = Frame(now, "second", "unavailable", imagination=view, thought_step=step)
+        self._pending_episode = _PendingEpisode(following) if following else None
+        self._last = Frame(now, "episode", "unavailable", imagination=view, thought_step=step)
         return self._last
 
     async def _read(self) -> Frame:
@@ -441,8 +447,8 @@ class Interaction:
         gap = now - self._stamp.at > STEP
         if self._runner is not None and gap:
             return self._end(now, "stale")
-        if self._second and (not self._last.revisit or self._last.revisit.status == "spent"):
-            return await self._next_episode(now, self._second)
+        if self._pending_episode and (not self._last.revisit or self._last.revisit.status == "spent"):
+            return await self._next_episode(now, self._pending_episode)
         reflecting = self._runner is not None and self._last.thought_step == "ended"
         if self._last.revisit is not None or (self._images and (reflecting or (until and (gap or now - until > HORIZON)))):
             return await self._reflect(now)

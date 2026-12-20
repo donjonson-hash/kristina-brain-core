@@ -22,6 +22,7 @@ class Tick:
     image: int | None = None
     basis: str | None = None
     episode: int = 1
+    interest_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -37,12 +38,16 @@ class Run:
 
 def start(
     cycle: Interaction, *, minutes: int, judge: Judge | None = None, interval_seconds: float = 0.0,
-    second_episode: bool = False,
+    second_episode: bool = False, episode_limit: int | None = None,
 ) -> Run:
     """Take over an accepted pause. The caller owns the judge timeout and awaits/cancels the task."""
     clock = cycle._brain.clock
     if type(second_episode) is not bool:
         raise ValueError("expected a boolean second-episode switch")
+    if episode_limit is None:
+        episode_limit = 2 if second_episode else 1
+    elif second_episode or type(episode_limit) is not int or not 1 <= episode_limit <= 3:
+        raise ValueError("use either second_episode=True or an episode limit from 1 to 3")
     if type(minutes) is not int or not 1 <= minutes <= 540:
         raise ValueError("expected 1 to 540 model minutes")
     if not math.isfinite(interval_seconds) or interval_seconds < 0:
@@ -58,7 +63,7 @@ def start(
         name="private-imagery",
     )
     _owners[clock] = cycle._runner = task
-    cycle._allow_second = second_episode
+    cycle._remaining_episodes = episode_limit - 1
 
     def release(done: asyncio.Task[str]) -> None:
         # Also runs if cancelled before the first tick. Never make a partial run resumable.
@@ -107,8 +112,8 @@ async def _drive(
                     return result.status
         elif view and view.composition and view.composition.image:
             image = view.composition.image
-            if frame.status == "second":
-                episode = 2
+            if offset and not images:
+                episode += 1
             if judge is not None:
                 try:
                     await cycle.appraise_image(frame, judge)
@@ -126,7 +131,8 @@ async def _drive(
             images.append(image)
         else:
             kind = frame.thought_step or frame.status
-            log.append(Tick(minute, kind, episode=episode))
+            reason = view.interest.reason if view and view.interest else None
+            log.append(Tick(minute, kind, episode=episode, interest_reason=reason))
             if kind in ("exhausted", "timeout", "stopped", "unavailable", "disabled"):
                 return kind
             if kind == "ended" and not images:
