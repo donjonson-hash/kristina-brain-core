@@ -98,3 +98,5 @@ spontaneous resumption. A free scene is still prompted. Repeat on an isolated
 pinned Kristina build with matched time windows, a neutral task, no contact
 cue and an independent record of self-initiated work. Keep the blind
 imagination schedule unchanged.
+
+See [Initiative after rest](initiative-after-rest.md) for separate observation without a return question.

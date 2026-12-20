@@ -115,6 +115,7 @@ async def _commit_respite(
             task = await brain.store.planned_intention(scope_id)
             state.held_intention = task.intention_id if task and task.due_at > current.as_of else None
         # Ending the timer, or choosing an unrelated activity, never opts back into a job.
+        state.return_origin = "unknown"
         state.return_action, state.return_turn, state.return_at = "pending", -1, None
         # The preceding interval has already been accounted for under the old deadline.
         state.respite_until = (current.as_of + timedelta(minutes=minutes)).timestamp() if minutes else None

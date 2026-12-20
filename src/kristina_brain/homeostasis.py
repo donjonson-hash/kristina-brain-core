@@ -806,6 +806,7 @@ class ScopeHomeostasisState:
     respite_version: int = 0
     held_intention: str | None = None
     return_action: str = "pending"
+    return_origin: str = "unknown"
     return_turn: int = -1
     return_at: float | None = None
     # Имя канала -> (уровень до конфликта, оставшееся фактическое смещение).
@@ -860,6 +861,7 @@ class ScopeHomeostasisState:
             "respite_version": self.respite_version,
             "held_intention": self.held_intention,
             "return_action": self.return_action,
+            "return_origin": self.return_origin,
             "return_turn": self.return_turn,
             "return_at": self.return_at,
             "pressure_terms": {name: list(pair) for name, pair in self._active_terms().items()},
@@ -897,6 +899,7 @@ class ScopeHomeostasisState:
             respite_version=int(raw.get("respite_version", 0)),
             held_intention=raw["held_intention"] if isinstance(raw.get("held_intention"), str) else None,
             return_action=str(raw.get("return_action", "pending")),
+            return_origin=str(raw.get("return_origin", "unknown")),
             return_turn=int(raw.get("return_turn", -1)),
             return_at=float(raw["return_at"]) if isinstance(raw.get("return_at"), (int, float)) else None,
             energy=EnergyHomeostasis.from_dict(

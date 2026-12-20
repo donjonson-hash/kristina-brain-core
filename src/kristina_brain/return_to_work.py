@@ -32,8 +32,12 @@ class ReturnView:
 class ReturnChoice:
     before: ReturnView
     action: str
+    # The producer declares how the decision arose before any worker sees the ticket.
+    origin: str = "unknown"
 
     def __post_init__(self) -> None:
+        if self.origin not in ("unknown", "independent", "prompted", "reminder", "scripted"):
+            raise ValueError("unknown return origin")
         if self.before.status not in _CAN_DECIDE or self.action not in ("return", "later", "switch", "abstain"):
             raise ValueError("invalid return choice")
 
@@ -111,7 +115,7 @@ async def request_return(
         raise ValueError("invalid return response") from None
     if not isinstance(data, dict) or set(data) != {"action"} or not isinstance(data["action"], str):
         raise ValueError("invalid return response")
-    return ReturnChoice(before, data["action"])
+    return ReturnChoice(before, data["action"], origin="prompted")
 
 
 async def _recheck(
@@ -140,6 +144,7 @@ async def commit_return(brain: BrainEngine, scope_id: str, plan: ReturnChoice) -
         state.return_at = current.as_of.timestamp()
         state.return_turn = current.turn
         state.return_action = plan.action
+        state.return_origin = plan.origin
         await brain.homeostasis.save_state(scope_id, state)
         status = "ready" if plan.action == "return" else plan.action
         return replace(current, status=status, version=state.respite_version)
@@ -159,6 +164,7 @@ async def begin_return(
         job = await brain.intentions._claim(scope_id, run_ttl_minutes)
         if job is None or job.intention_id != current.intention_id or job.status != "running":
             raise ValueError("interrupted job is no longer available")
+        # Keep the committed origin through this claim. A later choice or break supersedes it.
         state.held_intention = None
         state.return_action, state.return_turn, state.return_at = "pending", -1, None
         state.respite_version += 1
