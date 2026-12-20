@@ -137,6 +137,8 @@ class SceneMemory:
             inbound = int(dialogue.get("last_user_revision", revision))
             if inbound <= state.get("scene_cleared_at", 0):
                 raise ExpectationConflict("scene memory was cleared, ingest a new observation")
+            if state.get("untyped_revision") == inbound:
+                raise ExpectationConflict("record scene origin before using the turn as evidence")
             link = projection(state, "observation", event_id, inbound, source)
             scene = state.get("scene", {})
             if event_id == scene.get("event_id"):
@@ -213,7 +215,7 @@ class SceneMemory:
             state["scene"] = {
                 **scene, "leads": leads[-_MAX_LEADS:],
                 "indexed_from": scene.get("indexed_from", inbound),
-                "event_id": event_id, "request": signature,
+                "event_id": event_id, "request": signature, "origin": source,
             }
             return True
 
