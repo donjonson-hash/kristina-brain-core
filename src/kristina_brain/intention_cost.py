@@ -62,6 +62,8 @@ class _History:
     defer: float
     review: float
     compare: float
+    original: float
+    frequencies: tuple[float, float]
 
 
 def alternatives(past: tuple[int, ...]) -> tuple[float, float]:
@@ -76,10 +78,11 @@ def _estimate(past: tuple[int, ...], original: float) -> _History:
     # Retrospective shadow predictions. Never score an observation on its own fit.
     rows = [(past[i], *alternatives(past[:i])) for i in range(_WARMUP, len(past))]
     return _History(len(past), fmean((original - y) ** 2 for y, _, _ in rows),
-                    fmean((a - y) ** 2 for y, a, _ in rows), fmean((b - y) ** 2 for y, _, b in rows))
+                    fmean((a - y) ** 2 for y, a, _ in rows), fmean((b - y) ** 2 for y, _, b in rows),
+                    original, alternatives(past))
 
 
-def _evidence(row: Row, role: str, entries: dict[str, Row], watch: Watch) -> datetime | None:
+def _evidence(row: Row, role: str, entries: dict[str, Row], observer: str, opened: datetime) -> datetime | None:
     origin = row.get(role + "_origin") or {}
     entry = entries.get(origin.get("source_id", ""))
     if not entry or origin.get("kind") not in ("observed", "confirmed"):
@@ -87,24 +90,24 @@ def _evidence(row: Row, role: str, entries: dict[str, Row], watch: Watch) -> dat
     source = entry["source"]
     zones = active_zones(entry)
     at = datetime.fromisoformat(source["occurred_at"])
-    if (source["observer_id"] != watch.observer_id or source["channel"] != "observation"
+    if (source["observer_id"] != observer or source["channel"] != "observation"
             or source["kind"] != origin["kind"] or source["revision"] != row[role + "_revision"]
-            or source["event_id"] != row[role + "_event_id"] or at > watch.opened
+            or source["event_id"] != row[role + "_event_id"] or at > opened
             or "semantic" not in zones or "prospective" in zones):
         return None
     return at
 
 
 def _history(item: Row, rows: list[Row], entries: dict[str, Row], watch: Watch, cleared: int) -> _History | None:
-    current = _evidence(item, "source", entries, watch)
+    current = _evidence(item, "source", entries, watch.observer_id, watch.opened)
     if current is None or len(rows) < _MIN_HISTORY or item.get("delivered_reply_id") is not None:
         return None
     previous_rev = cleared
     previous_at = None
     past = []
     for row in rows:
-        start = _evidence(row, "source", entries, watch)
-        end = _evidence(row, "outcome", entries, watch)
+        start = _evidence(row, "source", entries, watch.observer_id, watch.opened)
+        end = _evidence(row, "outcome", entries, watch.observer_id, watch.opened)
         if (start is None or end is None or not start <= end <= current
                 or (previous_at is not None and previous_at > start)
                 or not previous_rev < row["source_revision"] < row["outcome_revision"] < item["source_revision"]
@@ -153,6 +156,15 @@ class CostStudy(Deliberation):
         if row is not self._last or row.status in ("closed", "stale"):
             raise ValueError("expected the current reading of this session")
         return self._assess(row.impulse)
+
+    def forecast(self, row: Reading) -> tuple[float, float] | None:
+        """Compare original and revised estimates only for the actual held step."""
+        self.assessment(row)
+        plan = row.intention
+        if plan is None:
+            return None
+        history = self._histories[plan.expectation_id, plan.source_id]
+        return history.original, history.frequencies[0 if plan.operation == "review_basis" else 1]
 
     def _assess(self, view: Impulse) -> Assessment:
         if view.status != "focused" or view.energy is None or view.pressure is None:

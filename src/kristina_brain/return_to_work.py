@@ -14,6 +14,7 @@ from .recovery_choice import MAX_AGE, Actor, _unique
 from .state_store import AtomicIngestStore, PlannedIntentionStore, SnapshotStore
 
 if TYPE_CHECKING:
+    from ._interaction_guard import Stamp
     from .engine import BrainEngine
 
 
@@ -132,6 +133,12 @@ async def _recheck(
 
 async def commit_return(brain: BrainEngine, scope_id: str, plan: ReturnChoice) -> ReturnView:
     """Persist willingness independently of any worker. A later choice can revoke it."""
+    return await _commit_return(brain, scope_id, plan)
+
+
+async def _commit_return(
+    brain: BrainEngine, scope_id: str, plan: ReturnChoice, *, expected: Stamp | None = None,
+) -> ReturnView:
     if not scope_id.strip() or scope_id != plan.before.scope_id:
         raise ValueError("wrong return scope")
     if plan.action == "abstain":
@@ -139,6 +146,8 @@ async def commit_return(brain: BrainEngine, scope_id: str, plan: ReturnChoice) -
     if not isinstance(brain.store, AtomicIngestStore):
         raise RuntimeError("voluntary return requires transactional storage")
     async with brain.homeostasis._lock_for(scope_id), brain.store.ingest_transaction(scope_id, scope_id):
+        if expected is not None:
+            await expected.require(brain, scope_id)
         current, state = await _recheck(brain, scope_id, plan.before)
         state.respite_version += 1
         state.return_at = current.as_of.timestamp()

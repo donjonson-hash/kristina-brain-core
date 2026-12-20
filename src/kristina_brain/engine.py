@@ -15,7 +15,7 @@ import math
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from . import outreach
@@ -95,6 +95,9 @@ from .state_store import (
 from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .work_revisions import WorkVersions, read_work_versions
 from .world import WorldStateAnchor
+
+if TYPE_CHECKING:
+    from .interaction import Interaction, Settings
 
 logger = logging.getLogger(__name__)
 
@@ -872,6 +875,14 @@ class BrainEngine:
             )
             result["dialogue_state"] = {k: v for k, v in dialogue.items() if k != "_memory_signals"}
             return result
+
+    async def interaction(
+        self, scope_id: str, *, observer_id: str, settings: Settings | None = None,
+    ) -> Interaction:
+        """Open a private fixed-clock interaction. No model, write, claim or delivery on open."""
+        from .interaction import Interaction, Settings
+
+        return await Interaction.open(self, scope_id, observer_id, settings or Settings())
 
     async def preview_proactive(
         self,

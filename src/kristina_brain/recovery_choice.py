@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from .respite import RespiteView, _commit_respite, preview_respite
 
 if TYPE_CHECKING:
+    from ._interaction_guard import Stamp
     from .engine import BrainEngine
     from .llm_provider import LLMProvider
 
@@ -110,9 +111,15 @@ async def request_recovery(
 
 async def commit_recovery(brain: BrainEngine, scope_id: str, plan: RecoveryChoice) -> RespiteView:
     """Apply one fresh choice. Method text is never persisted, interpreted or executed."""
+    return await _commit_recovery(brain, scope_id, plan)
+
+
+async def _commit_recovery(
+    brain: BrainEngine, scope_id: str, plan: RecoveryChoice, *, expected: Stamp | None = None,
+) -> RespiteView:
     if scope_id != plan.before.scope_id:
         raise ValueError("wrong recovery scope")
     if plan.action == "abstain":
         return await preview_respite(brain, scope_id)
     minutes = None if plan.action in ("continue", "switch") else plan.minutes
-    return await _commit_respite(brain, scope_id, plan.before, minutes=minutes, max_age=MAX_AGE)
+    return await _commit_respite(brain, scope_id, plan.before, minutes=minutes, max_age=MAX_AGE, expected=expected)

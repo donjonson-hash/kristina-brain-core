@@ -11,6 +11,7 @@ from .homeostasis import NeurotransmitterPool, PersistentHomeostasisManager, Sco
 from .state_store import AtomicIngestStore, PlannedIntentionStore, SnapshotStore
 
 if TYPE_CHECKING:
+    from ._interaction_guard import Stamp
     from .engine import BrainEngine
 
 
@@ -91,7 +92,7 @@ async def choose_respite(
 
 async def _commit_respite(
     brain: BrainEngine, scope_id: str, view: RespiteView, *, minutes: int | None,
-    max_age: timedelta | None = None,
+    max_age: timedelta | None = None, expected: Stamp | None = None,
 ) -> RespiteView:
     """None consumes an explicit decision to remain active without starting a timer."""
     if not scope_id.strip() or scope_id != view.scope_id or not view.enabled:
@@ -99,6 +100,8 @@ async def _commit_respite(
     if not isinstance(brain.store, AtomicIngestStore):
         raise RuntimeError("respite requires transactional storage")
     async with brain.homeostasis._lock_for(scope_id), brain.store.ingest_transaction(scope_id, scope_id):
+        if expected is not None:
+            await expected.require(brain, scope_id)
         current, state = await _read(brain, scope_id)
         if (not current.enabled or current.turn != view.turn or current.version != view.version
                 or current.active != view.active or current.as_of < view.as_of
