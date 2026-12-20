@@ -170,7 +170,7 @@ class _FailingAsyncClient:
         raise httpx.ConnectError("refused")
 
 
-MESSAGE_TICK: dict[str, Any] = {"effective_decision": {"action": "message"}}
+MESSAGE_TICK: dict[str, Any] = {"effective_decision": {"action": "message"}, "reservation_id": "reserved"}
 
 
 class TestWebhookSsrf(unittest.TestCase):

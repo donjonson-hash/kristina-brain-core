@@ -109,3 +109,31 @@ async def test_slash_and_literal_percent_escape_cannot_clear_each_other(
         assert erased.json()["applied"]
         assert not (await c.get(f"{ROOT}/a%252Fb", headers=tenant)).json()["pending"]
         assert (await c.get(f"{ROOT}/a%2Fb", headers=tenant)).json()["pending"][0]["source_event_id"] == "e0"
+
+
+def test_synthetic_result_is_rejected_without_consuming_the_tenant_question(client: TestClient) -> None:
+    headers = _tenant(client, "gamma")
+    source = {
+        "author_id": "guest", "observer_id": "guide", "channel": "observation",
+        "occurred_at": "2026-12-19T00:00:00Z",
+    }
+    for event, kind in (("invite", "reported"), ("check", "synthetic"), ("roster", "confirmed")):
+        _event(client, headers, event)
+        record = dict(source, event_id=event, source_id=f"s.{event}", kind=kind)
+        assert client.post(f"/v1/memory/source/{SCOPE}", headers=headers, json=record).status_code == 200
+        if event == "invite":
+            assert client.post(f"{ROOT}/open/{SCOPE}", headers=headers, json=OPEN).json()["applied"]
+            continue
+        answer = client.post(
+            f"{ROOT}/resolve/{SCOPE}", headers=headers, json=dict(RESOLVE, outcome_event_id=event),
+        )
+        if kind == "synthetic":
+            assert answer.status_code == 409
+            pending = client.get(f"{ROOT}/{SCOPE}", headers=headers).json()
+            assert len(pending["pending"]) == 1 and not pending["beliefs"] and not pending["history"]
+        else:
+            assert answer.status_code == 200
+            assert answer.json()["history"][0]["outcome_origin"]["source_id"] == "s.roster"
+    assert client.delete(f"{ROOT}/{SCOPE}", headers=headers).json()["applied"]
+    stale = dict(OPEN, source_event_id="roster")
+    assert client.post(f"{ROOT}/open/{SCOPE}", headers=headers, json=stale).status_code == 409

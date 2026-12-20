@@ -1,0 +1,760 @@
+{
+  "blind": {
+    "h01": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.5,
+        "compare_outcomes": 0.8461538461538461
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "close",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265378,
+              0.17011
+            ],
+            "net": [
+              -0.041588,
+              0.009613
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h02": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.8846153846153846,
+        "compare_outcomes": 0.8695652173913043
+      },
+      "arms": [
+        {
+          "operation": "review_basis",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.114978,
+              0.135734
+            ],
+            "net": [
+              0.081251,
+              0.037689
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h03": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.38461538461538464,
+        "compare_outcomes": 0.7
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.346742,
+              0.270524
+            ],
+            "net": [
+              -0.108041,
+              -0.0724
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h04": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.8076923076923077,
+        "compare_outcomes": 0.4
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "close",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.159237,
+              0.115656
+            ],
+            "net": [
+              0.045102,
+              0.054087
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h05": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.4230769230769231,
+        "compare_outcomes": 0.5454545454545454
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.255258,
+              0.241603
+            ],
+            "net": [
+              -0.033323,
+              -0.048779
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h06": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.46153846153846156,
+        "compare_outcomes": 0.5
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.269303,
+              0.297815
+            ],
+            "net": [
+              -0.044794,
+              -0.09469
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h07": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.4230769230769231,
+        "compare_outcomes": 0.26666666666666666
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.255309,
+              0.215648
+            ],
+            "net": [
+              -0.033364,
+              -0.02758
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h08": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.6153846153846154,
+        "compare_outcomes": 0.3
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.299165,
+              0.212112
+            ],
+            "net": [
+              -0.069183,
+              -0.024692
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h09": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.6923076923076923,
+        "compare_outcomes": 0.7222222222222222
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.228098,
+              0.237814
+            ],
+            "net": [
+              -0.01114,
+              -0.045684
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h10": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.6538461538461539,
+        "compare_outcomes": 0.6666666666666666
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.23103,
+              0.239662
+            ],
+            "net": [
+              -0.013534,
+              -0.047193
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h11": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.4230769230769231,
+        "compare_outcomes": 0.7333333333333333
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.26194,
+              0.119402
+            ],
+            "net": [
+              -0.03878,
+              0.051028
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "compare_outcomes",
+          "minute": 8,
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "h12": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.3076923076923077,
+        "compare_outcomes": 0.2777777777777778
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.260662,
+              0.259095
+            ],
+            "net": [
+              -0.037736,
+              -0.063065
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    }
+  },
+  "controls": {
+    "constant": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.9615384615384616,
+        "compare_outcomes": 0.96
+      },
+      "arms": [
+        {
+          "operation": "review_basis",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              0.171791,
+              0.144634
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.001,
+            0.002
+          ]
+        },
+        {
+          "operation": "review_basis",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              0.171791,
+              -0.133552
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.001,
+            0.012
+          ]
+        },
+        {
+          "operation": "compare_outcomes",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              -0.147517,
+              0.144634
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.012,
+            0.002
+          ]
+        },
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              -0.147517,
+              -0.133552
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.012,
+            0.012
+          ]
+        }
+      ]
+    },
+    "alternating": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.5,
+        "compare_outcomes": 0.07692307692307693
+      },
+      "arms": [
+        {
+          "operation": "compare_outcomes",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265386,
+              0.015541
+            ],
+            "net": [
+              -0.041595,
+              0.135856
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.001,
+            0.002
+          ]
+        },
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265386,
+              0.015541
+            ],
+            "net": [
+              -0.041595,
+              -0.142329
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.012
+          ]
+        },
+        {
+          "operation": "compare_outcomes",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265386,
+              0.015541
+            ],
+            "net": [
+              -0.360903,
+              0.135856
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.012,
+            0.002
+          ]
+        },
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265386,
+              0.015541
+            ],
+            "net": [
+              -0.360903,
+              -0.142329
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.012,
+            0.012
+          ]
+        }
+      ]
+    },
+    "usually_right": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.8,
+        "review_basis": 0.9615384615384616,
+        "compare_outcomes": 0.96
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "no_gain",
+            "capacity": 0.826787,
+            "weight": 0.790397,
+            "defer_loss": 0.04,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              -0.00067,
+              -0.02781
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "defer",
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "usually_wrong": {
+      "old": "compare_outcomes",
+      "probabilities": {
+        "defer": 0.8,
+        "review_basis": 0.038461538461538464,
+        "compare_outcomes": 0.04
+      },
+      "arms": [
+        {
+          "operation": "review_basis",
+          "minute": 7,
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.826787,
+            "weight": 0.790397,
+            "defer_loss": 0.64,
+            "loss": [
+              0.004122,
+              0.004794
+            ],
+            "net": [
+              0.473568,
+              0.446428
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    },
+    "reduced": {
+      "old": "defer",
+      "probabilities": {
+        "defer": 0.5,
+        "review_basis": 0.5,
+        "compare_outcomes": 0.07692307692307693
+      },
+      "arms": [
+        {
+          "at_8": {
+            "reason": "chosen",
+            "capacity": 0.546622,
+            "weight": 0.816744,
+            "defer_loss": 0.25,
+            "loss": [
+              0.265386,
+              0.015541
+            ],
+            "net": [
+              -0.056473,
+              0.10734
+            ],
+            "affordable": [
+              true,
+              true
+            ]
+          },
+          "operation": "compare_outcomes",
+          "minute": 8,
+          "prices": [
+            0.001,
+            0.002
+          ]
+        }
+      ]
+    }
+  }
+}
