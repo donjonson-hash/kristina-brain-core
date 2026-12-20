@@ -100,17 +100,17 @@ def _donor(entry: dict[str, Any], role: str, observer: str, anchor: str) -> bool
 
 async def _compose_image(
     reader: BrainEngine, scope: str, observer: str, *, anchor: str, reset: int, turn: int,
-    seen: frozenset[Key], seed: int,
+    seen: frozenset[Key], seed: int, keep: Part | None = None,
 ) -> Composition:
     """Called inside the same read snapshot and deadline as the selected association."""
     entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
     return _assemble(entries, observer, anchor=anchor, reset=reset, turn=turn, now=reader.clock.now_utc(),
-                     seen=seen, seed=seed)
+                     seen=seen, seed=seed, keep=keep)
 
 
 def _assemble(
     entries: list[dict[str, Any]], observer: str, *, anchor: str, reset: int, turn: int, now: datetime,
-    seen: frozenset[Key], seed: int, original: Image | None = None, supported: frozenset[str] = frozenset(),
+    seen: frozenset[Key], seed: int, keep: Part | None = None, original: Image | None = None, supported: frozenset[str] = frozenset(),
 ) -> Composition:
     """Select from one detached journal. A variation must keep both original sources."""
     if len(entries) > _LIMIT:
@@ -151,6 +151,8 @@ def _assemble(
     unsupported = False
     place, = donors["place"].values()
     for activity, detail in product(sorted(donors["activity"]), sorted(donors["detail"])):
+        if keep is not None and keep not in (donors["activity"][activity], donors["detail"][detail]):
+            continue
         if original and (donors["activity"][activity] != original.activity or place != original.place):
             continue
         key = (activity, place.value, detail)

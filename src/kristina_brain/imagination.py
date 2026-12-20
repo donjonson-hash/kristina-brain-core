@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from random import Random
 from typing import Literal
@@ -14,6 +14,7 @@ from .engine import BrainEngine, _contact_gap
 from .episodes import tags
 from .expectations import _validate_ids
 from .homeostasis import CognitiveRegime
+from .image_feedback import Feedback
 from .neuro import NeuromodulatorField
 from .reading_change import _key
 from .reflection import Decision
@@ -81,6 +82,7 @@ class Preview:
     _session: object | None = field(default=None, repr=False, compare=False)
     interest: Interest | None = field(default=None, repr=False)
     composition: Composition | None = field(default=None, repr=False)
+    feedback: Feedback | None = field(default=None, repr=False)
 
     async def is_current(self, brain: BrainEngine, scope_id: str, *, observer_id: str) -> bool:
         """Recheck before resolving private references in the host journal."""
@@ -196,6 +198,9 @@ class _Trail:
         images = self.images
         if view.composition and view.composition.image:
             images |= {view.composition.image.key}
+        if view.feedback:
+            # Reuse the original graph edge as provenance. No new topic visit.
+            return replace(self, images=images), "develop"
         visits = self.visits
         if view.interest and view.interest.selected and view.interest.selected.topic:
             visits += (view.interest.selected.topic,)
@@ -290,7 +295,7 @@ async def _preview(
     brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
     aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
     stop: asyncio.Event | None = None, trail: _Trail | None = None, selective: bool = False,
-    compose: bool = False,
+    compose: bool = False, link: tuple[Preview, Feedback] | None = None,
 ) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
@@ -357,6 +362,27 @@ async def _preview(
                     except _IncompleteSelection:
                         return Preview("unavailable", seed, interest=Interest("incomplete", capacity))
                     steps = 2
+                    if not pair and link and interest.reason in ("exhausted", "insufficient"):
+                        # A supported ordinary association always has priority. A
+                        # private continuation cannot resolve a tie or repair missing data.
+                        parent, feedback = link
+                        assert parent.composition and parent.composition.image
+                        original = parent.composition.image
+                        if budget.steps < 6:
+                            feedback = replace(feedback, reason="budget")
+                        if feedback.reason != "continue":
+                            return Preview("quiet", seed, steps=steps, interest=interest, feedback=feedback)
+                        result = await _compose_image(
+                            reader, scope_id, observer_id, anchor=original.place.source_id,
+                            reset=reset, turn=turn, seen=trail.images, seed=seed,
+                            keep=original.activity if feedback.change == "detail" else original.detail,
+                        )
+                        if result.image is None:
+                            return Preview("unavailable" if result.status == "incomplete" else "quiet", seed,
+                                           steps=4, interest=interest, composition=result,
+                                           feedback=replace(feedback, reason="material"))
+                        return Preview("imagined", seed, parent.branches, None, 6, _key(scope_id, observer_id),
+                                       rev, turn, now, session, interest, result, feedback)
                     if not pair:
                         status: Literal["unavailable", "quiet"] = "unavailable" if interest.reason == "incomplete" else "quiet"
                         return Preview(status, seed, steps=steps, interest=interest)

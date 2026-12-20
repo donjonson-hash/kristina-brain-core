@@ -10,6 +10,7 @@ from ._interaction_guard import Stamp, snapshot
 from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
 from .image_affect import Feeling, Judge, State, _apply, _project, _Pulse
+from .image_feedback import _feedback
 from .image_value import Revisit, _revisit
 from .image_value import _Trace as _ImageTrace
 from .imagination import AspirationContext, Budget, Preview, _preview, _Trail
@@ -56,10 +57,15 @@ class Settings:
     selective_imagination: bool = False
     compose_imagery: bool = False
     value_imagery: bool = False
+    image_feedback: bool = False
+
+    @property
+    def uses_value(self) -> bool:
+        return self.value_imagery or self.image_feedback
 
     @property
     def uses_composition(self) -> bool:
-        return self.compose_imagery or self.value_imagery
+        return self.compose_imagery or self.uses_value
 
     @property
     def uses_trail(self) -> bool:
@@ -68,7 +74,8 @@ class Settings:
     def __post_init__(self) -> None:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
-        if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery, self.value_imagery)):
+        if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery,
+                                                      self.value_imagery, self.image_feedback)):
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -212,10 +219,19 @@ class Interaction:
         return float(item["prediction"])
 
     async def _imagine(self, trail: _Trail | None = None) -> Preview:
+        link = None
+        if (trail and self._settings.image_feedback and self._images and self._pulses
+                and self._images[-1].source is self._last.imagination and self._pulses[-1].at == self._last.at
+                and self._brain.clock.now_utc() - self._last.at == STEP):
+            stamp = replace(self._stamp, at=self._brain.clock.now_utc())
+            before = _project(self._brain, self._scope, stamp, self._pulses[:-1])
+            after = _project(self._brain, self._scope, stamp, self._pulses)
+            parent = self._images[-1]
+            link = (parent.source, _feedback(parent.image.key, before, after, len(trail.images)))
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
                               trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
-                              compose=self._settings.uses_composition)
+                              compose=self._settings.uses_composition, link=link)
 
     async def _require(self, stamp: Stamp) -> None:
         if (self._closed or self._session is not self._brain._imagination_session
@@ -262,7 +278,7 @@ class Interaction:
             return await self._read()
 
     async def _check_image_frame(self, frame: Frame) -> None:
-        if not self._settings.value_imagery or frame is not self._last:
+        if not self._settings.uses_value or frame is not self._last:
             raise ValueError("expected the current private image frame")
         await self._require(self._stamp)
 
@@ -377,7 +393,7 @@ class Interaction:
         # Publish the step only with the validated frame, even after a failed read and retry.
         frame = Frame(now, row.status, task.status, view, rest, dream, row, study.assessment(row),
                       outlook, work, outreach, step)
-        if self._settings.value_imagery and dream and dream.composition and dream.composition.image:
+        if self._settings.uses_value and dream and dream.composition and dream.composition.image:
             self._images += (_ImageTrace(now, dream.composition.image, dream),)
         self._stamp, self._last, self._trail = end, frame, trail
         return frame
