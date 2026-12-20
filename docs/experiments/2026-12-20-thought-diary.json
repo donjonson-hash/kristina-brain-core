@@ -1,0 +1,1157 @@
+{
+  "mode": "offline_replay_of_model_ratings",
+  "profiles": {
+    "931": [
+      {
+        "days": 1,
+        "curious_days": {
+          "harbor": 0,
+          "stage": 1,
+          "studio": 0
+        },
+        "first": "insufficient",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "harbor",
+                1,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "stage",
+                1,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                1,
+                0,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 2,
+        "curious_days": {
+          "stage": 2,
+          "harbor": 0,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                2,
+                2,
+                0,
+                0.404914
+              ],
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                2,
+                2,
+                1,
+                0.20236
+              ],
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 3,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 0,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                3,
+                3,
+                0,
+                0.485897
+              ],
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                3,
+                3,
+                1,
+                0.242833
+              ],
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 4,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 0,
+          "studio": 2
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                4,
+                3,
+                0,
+                0.269943
+              ],
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                4,
+                3,
+                1,
+                0.134907
+              ],
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "weak",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 5,
+        "curious_days": {
+          "stage": 3,
+          "studio": 3,
+          "harbor": 0
+        },
+        "first": "tie",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "tie",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "studio",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "harbor",
+                5,
+                0,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "932": [
+      {
+        "days": 1,
+        "curious_days": {
+          "harbor": 0,
+          "stage": 1,
+          "studio": 0
+        },
+        "first": "insufficient",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "harbor",
+                1,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "stage",
+                1,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                1,
+                0,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 2,
+        "curious_days": {
+          "stage": 2,
+          "harbor": 0,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                2,
+                2,
+                0,
+                0.404914
+              ],
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                2,
+                2,
+                1,
+                0.20236
+              ],
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                2,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 3,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 0,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                3,
+                3,
+                0,
+                0.485897
+              ],
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                3,
+                3,
+                1,
+                0.242833
+              ],
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                3,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 4,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 0,
+          "studio": 2
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                4,
+                3,
+                0,
+                0.269943
+              ],
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                4,
+                3,
+                1,
+                0.134907
+              ],
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "weak",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                4,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 5,
+        "curious_days": {
+          "stage": 3,
+          "studio": 3,
+          "harbor": 0
+        },
+        "first": "tie",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "tie",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "studio",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "harbor",
+                5,
+                0,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      }
+    ],
+    "933": [
+      {
+        "days": 1,
+        "curious_days": {
+          "harbor": 0,
+          "stage": 1,
+          "studio": 0
+        },
+        "first": "insufficient",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "harbor",
+                1,
+                0,
+                0,
+                0.0
+              ],
+              [
+                "stage",
+                1,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                1,
+                0,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 2,
+        "curious_days": {
+          "stage": 2,
+          "harbor": 1,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                2,
+                2,
+                0,
+                0.404914
+              ],
+              [
+                "harbor",
+                2,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                2,
+                2,
+                1,
+                0.20236
+              ],
+              [
+                "harbor",
+                2,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                2,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                2,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 3,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 1,
+          "studio": 1
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                3,
+                3,
+                0,
+                0.485897
+              ],
+              [
+                "harbor",
+                3,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                3,
+                3,
+                1,
+                0.242833
+              ],
+              [
+                "harbor",
+                3,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "insufficient",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                3,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                3,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 4,
+        "curious_days": {
+          "stage": 3,
+          "harbor": 1,
+          "studio": 2
+        },
+        "first": "stage",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "start",
+            "reason": "selected",
+            "path": [
+              "story",
+              "stage"
+            ],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                4,
+                3,
+                0,
+                0.269943
+              ],
+              [
+                "harbor",
+                4,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 1,
+            "step": "extend",
+            "reason": "selected",
+            "path": [
+              "stage",
+              "curtain"
+            ],
+            "capacity": 0.809442,
+            "options": [
+              [
+                "curtain",
+                4,
+                3,
+                1,
+                0.134907
+              ],
+              [
+                "harbor",
+                4,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          },
+          {
+            "minute": 2,
+            "step": "ended",
+            "reason": "weak",
+            "path": [],
+            "capacity": 0.809056,
+            "options": [
+              [
+                "harbor",
+                4,
+                1,
+                0,
+                0.0
+              ],
+              [
+                "studio",
+                4,
+                2,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "days": 5,
+        "curious_days": {
+          "stage": 3,
+          "studio": 3,
+          "harbor": 1
+        },
+        "first": "tie",
+        "trajectory": [
+          {
+            "minute": 0,
+            "step": "ended",
+            "reason": "tie",
+            "path": [],
+            "capacity": 0.809828,
+            "options": [
+              [
+                "stage",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "studio",
+                5,
+                3,
+                0,
+                0.11569
+              ],
+              [
+                "harbor",
+                5,
+                1,
+                0,
+                0.0
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
