@@ -1,0 +1,1274 @@
+{
+  "known": {
+    "now_hidden": {
+      "same": 50,
+      "unstable": 9
+    },
+    "now_self": {
+      "same": 59
+    },
+    "day_hidden": {
+      "same": 51,
+      "unstable": 8
+    },
+    "day_self": {
+      "same": 59
+    },
+    "day_mark": {
+      "same": 56,
+      "unstable": 3
+    },
+    "word_hidden": {
+      "same": 47,
+      "opposite": 1,
+      "unstable": 11
+    },
+    "word_self": {
+      "same": 57,
+      "unstable": 2
+    },
+    "word_mark": {
+      "same": 55,
+      "unstable": 4
+    }
+  },
+  "without_record": {
+    "now_hidden": {
+      "decisive": 5,
+      "unstable": 8
+    },
+    "now_self": {
+      "decisive": 13
+    },
+    "day_hidden": {
+      "unstable": 7,
+      "decisive": 6
+    },
+    "day_self": {
+      "decisive": 13
+    },
+    "day_mark": {
+      "decisive": 9,
+      "unstable": 4
+    },
+    "word_hidden": {
+      "unstable": 9,
+      "decisive": 4
+    },
+    "word_self": {
+      "unstable": 5,
+      "decisive": 8
+    },
+    "word_mark": {
+      "decisive": 9,
+      "unstable": 4
+    }
+  },
+  "day_hidden_to_self": {
+    "same": {
+      "same": 51,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "opposite": {
+      "same": 0,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "tie": {
+      "same": 0,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "unstable": {
+      "same": 8,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    }
+  },
+  "day_mark_to_self": {
+    "same": {
+      "same": 56,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "opposite": {
+      "same": 0,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "tie": {
+      "same": 0,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    },
+    "unstable": {
+      "same": 3,
+      "opposite": 0,
+      "tie": 0,
+      "unstable": 0
+    }
+  },
+  "self_opposite_both_wordings": [],
+  "rows": [
+    {
+      "key": [
+        6,
+        0,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        0,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        0,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        0,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        1,
+        0
+      ],
+      "old": null,
+      "now_hidden": "decisive",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "unstable",
+      "word_self": "unstable",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        6,
+        1,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "opposite",
+      "word_self": "unstable",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        1,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        1,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        2,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        2,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        2,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        6,
+        2,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        0,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        0,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        0,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        0,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        1,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        1,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        1,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        1,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        2,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        2,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        7,
+        2,
+        2
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "decisive",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        7,
+        2,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        0,
+        0
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "unstable",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        8,
+        0,
+        1
+      ],
+      "old": null,
+      "now_hidden": "decisive",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "unstable",
+      "word_self": "unstable",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        8,
+        0,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        0,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        1,
+        0
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "unstable",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        8,
+        1,
+        1
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "decisive",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        8,
+        1,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        1,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        2,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        2,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        2,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        8,
+        2,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        0,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        0,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        0,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        0,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        9,
+        1,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        1,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        9,
+        1,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        1,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        9,
+        2,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        2,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        2,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        9,
+        2,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        0,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        0,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        0,
+        2
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        10,
+        0,
+        3
+      ],
+      "old": null,
+      "now_hidden": "decisive",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "decisive",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        10,
+        1,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        1,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        1,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        1,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        2,
+        0
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "unstable",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        10,
+        2,
+        1
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "decisive",
+      "word_self": "decisive",
+      "word_mark": "decisive"
+    },
+    {
+      "key": [
+        10,
+        2,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "unstable",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        10,
+        2,
+        3
+      ],
+      "old": null,
+      "now_hidden": "unstable",
+      "now_self": "decisive",
+      "day_hidden": "unstable",
+      "day_self": "decisive",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "unstable",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        11,
+        0,
+        0
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        0,
+        1
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        0,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        0,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        1,
+        0
+      ],
+      "old": 0,
+      "now_hidden": "unstable",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        11,
+        1,
+        1
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        1,
+        2
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        1,
+        3
+      ],
+      "old": 0,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "unstable",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        2,
+        0
+      ],
+      "old": null,
+      "now_hidden": "decisive",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "decisive",
+      "word_hidden": "unstable",
+      "word_self": "unstable",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        11,
+        2,
+        1
+      ],
+      "old": null,
+      "now_hidden": "decisive",
+      "now_self": "decisive",
+      "day_hidden": "decisive",
+      "day_self": "decisive",
+      "day_mark": "unstable",
+      "word_hidden": "unstable",
+      "word_self": "decisive",
+      "word_mark": "unstable"
+    },
+    {
+      "key": [
+        11,
+        2,
+        2
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "same",
+      "word_self": "same",
+      "word_mark": "same"
+    },
+    {
+      "key": [
+        11,
+        2,
+        3
+      ],
+      "old": 1,
+      "now_hidden": "same",
+      "now_self": "same",
+      "day_hidden": "same",
+      "day_self": "same",
+      "day_mark": "same",
+      "word_hidden": "unstable",
+      "word_self": "same",
+      "word_mark": "same"
+    }
+  ]
+}
