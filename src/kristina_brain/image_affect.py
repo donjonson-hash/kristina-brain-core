@@ -81,6 +81,14 @@ class State:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class Contribution:
+    """One accepted appraisal's remaining effect at the requested frame, without scene content."""
+    created_at: datetime
+    feeling: Feeling
+    delta: Mapping[str, float]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _Pulse:
     at: datetime
     feeling: Feeling
@@ -104,10 +112,24 @@ def _project(brain: BrainEngine, scope: str, stamp: Stamp, pulses: tuple[_Pulse,
         profile=cast(PersonaProfile, stamp.profile),
         hours_since_contact=_contact_gap(cast(ProactiveScheduleRecord, stamp.schedule), stamp.at),
     )["state"]
+    return _overlay(baseline, stamp.at, pulses)
+
+
+def _overlay(baseline: dict[str, float], at: datetime, pulses: tuple[_Pulse, ...]) -> State:
     state: dict[str, float] = {}
     for i, key in enumerate(FAST_STATE_KEYS):
-        offset = sum(p.applied[i] * 2 ** (-(stamp.at - p.at) / _HALF_LIFE) for p in pulses)
+        offset = sum(p.applied[i] * 2 ** (-(at - p.at) / _HALF_LIFE) for p in pulses)
         state[key] = _clamp01(baseline[key] + offset)
     delta = {k: round(state[k] - baseline[k], 4) for k in state}
-    current = pulses[-1].feeling if pulses and pulses[-1].at == stamp.at else None
-    return State(stamp.at, current, MappingProxyType(baseline), MappingProxyType(state), MappingProxyType(delta))
+    current = pulses[-1].feeling if pulses and pulses[-1].at == at else None
+    return State(at, current, MappingProxyType(baseline), MappingProxyType(state), MappingProxyType(delta))
+
+
+def _contributions(full: State, pulses: tuple[_Pulse, ...]) -> tuple[Contribution, ...]:
+    """Remove one applied pulse at a time. Keep later pulses fixed, even after saturation."""
+    rows = []
+    for i, pulse in enumerate(pulses):
+        without = _overlay(dict(full.baseline), full.at, pulses[:i] + pulses[i + 1:])
+        delta = {k: round(full.state[k] - without.state[k], 4) for k in full.state}
+        rows.append(Contribution(pulse.at, pulse.feeling, MappingProxyType(delta)))
+    return tuple(rows)

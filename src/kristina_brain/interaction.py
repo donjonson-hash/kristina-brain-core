@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ._interaction_guard import Stamp, snapshot
 from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
-from .image_affect import Feeling, Judge, State, _apply, _project, _Pulse
+from .image_affect import Contribution, Feeling, Judge, State, _apply, _contributions, _project, _Pulse
 from .image_feedback import _feedback
 from .image_value import Revisit, _revisit
 from .image_value import _Trace as _ImageTrace
@@ -287,6 +287,15 @@ class Interaction:
         async with self._lock:
             await self._check_image_frame(frame)
             return _project(self._brain, self._scope, self._stamp, self._pulses)
+
+    async def image_contributions(self, frame: Frame) -> tuple[Contribution, ...]:
+        """Current private effects in creation order. Unrated images have no row, neutral ones do."""
+        async with self._lock:
+            await self._check_image_frame(frame)
+            if not self._pulses:
+                return ()
+            full = _project(self._brain, self._scope, self._stamp, self._pulses)
+            return _contributions(full, self._pulses)
 
     async def appraise_image(self, frame: Frame, judge: Judge) -> State:
         """One explicit appraisal per new scene. Never reappraise a return or variation."""
