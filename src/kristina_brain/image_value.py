@@ -1,0 +1,144 @@
+"""Delayed, private attention to an image actually formed in this interaction."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from itertools import combinations
+from typing import TYPE_CHECKING, Literal
+
+from .clock import FixedClock
+from .composition import _INDEX, _LIMIT, _ROLES, Image, _labels
+from .engine import BrainEngine, _contact_gap
+from .private_intention import HORIZON
+from .respite import advance
+from .state_store import SnapshotStore
+from .thought_interest import _FLOOR, _MARGIN, _history, _support
+
+if TYPE_CHECKING:
+    from .imagination import Preview
+
+# Experimental, measured from the images themselves, never from the last poll.
+_DELAY = HORIZON
+_LIFETIME = timedelta(hours=8)
+_HALF_LIFE = timedelta(hours=4)
+Status = Literal["waiting", "returned", "weak", "tie", "spent", "expired", "quiet", "incomplete", "timeout"]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Trace:
+    at: datetime
+    image: Image
+    source: Preview
+
+
+@dataclass(frozen=True, slots=True)
+class Value:
+    created_at: datetime
+    links: tuple[float, ...]
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class Revisit:
+    status: Status
+    capacity: float = 0.0
+    options: tuple[Value, ...] = field(default=(), repr=False)
+    _selected: _Trace | None = field(default=None, repr=False)
+    _at: datetime | None = field(default=None, repr=False)
+    _superseded: asyncio.Event = field(default_factory=asyncio.Event, compare=False, repr=False)
+
+    @property
+    def image(self) -> Image | None:
+        return self._selected.image if self._selected else None
+
+    @property
+    def created_at(self) -> datetime | None:
+        return self._selected.at if self._selected else None
+
+    async def is_current(self, brain: BrainEngine, scope_id: str, *, observer_id: str) -> bool:
+        """Only the current read may resolve the original private references."""
+        return bool(self._selected and self._at == brain.clock.now_utc()
+                    and await self._selected.source.is_current(brain, scope_id, observer_id=observer_id)
+                    and self._at == brain.clock.now_utc() and not self._superseded.is_set())
+
+
+def _pair(cues: list[str]) -> str | None:
+    # Do not reuse a place vote, an ambiguous fragment, or a whole scene.
+    if any(c.startswith("topic.") for c in cues):
+        return None
+    labels = _labels(cues)
+    if len(labels) != 2 or "episode" in labels:
+        return None
+    return "|".join(f"{r}={labels[r]}" for r in _ROLES if r in labels)
+
+
+def _value(trace: _Trace, daily: dict[str, dict[date, bool]], capacity: float, now: datetime) -> Value:
+    keys = [f"{role}={v}" for role, v in zip(_ROLES, trace.image.key, strict=True)]
+    links = []
+    for a, b in combinations(keys, 2):
+        days = daily.get(f"{a}|{b}", {})
+        links.append(_support(len(days), sum(days.values())))
+    # The second strongest link requires evidence spanning all three components.
+    strength = sorted(links)[1]
+    freshness = 2 ** (-(now - trace.at) / _HALF_LIFE)
+    return Value(trace.at, tuple(links), capacity * strength * freshness)
+
+
+async def _compare(
+    brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
+) -> Revisit:
+    if not isinstance(brain.store, SnapshotStore):
+        return Revisit("incomplete")
+    async with brain.store.read_snapshot():
+        reader = BrainEngine(brain.store, profile=brain.profile, clock=FixedClock(now))
+        profile = await reader.profile_for(scope)
+        schedule = await reader.store.get_proactive_schedule(scope)
+        fast = reader.emotions.project_state(
+            scope, await reader.store.load_fast_state(scope), at=now, profile=profile,
+            hours_since_contact=_contact_gap(schedule, now),
+        )
+        local = await reader.homeostasis.load_state(scope)
+        if fast["is_night"] or local.resting_at(now.timestamp()):
+            return Revisit("quiet")
+        advance(local, now, quiet=False)
+        capacity = float(fast["state"]["curiosity"]) * local.energy.v_cognitive * max(0.0, 1 - local.pressure)
+        state = await reader.store.get_expectation_state(scope) or {}
+        entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
+        if len(entries) > _LIMIT:
+            return Revisit("incomplete")
+        try:
+            daily = _history(entries, observer, int(state.get("scene_cleared_at", 0)), turn, now,
+                             classify=_pair, observed_by=traces[0].at)
+        except ValueError:
+            return Revisit("incomplete")
+    options = tuple(_value(t, daily, capacity, now) for t in traces)
+    order = sorted(range(len(options)), key=lambda i: -options[i].score)
+    lead = order[0]
+    if options[lead].score < _FLOOR:
+        return Revisit("weak", capacity, options)
+    if len(order) > 1 and options[lead].score - options[order[1]].score < _MARGIN:
+        return Revisit("tie", capacity, options)
+    return Revisit("returned", capacity, options, traces[lead], now)
+
+
+async def _revisit(
+    brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
+    milliseconds: int,
+) -> Revisit:
+    if not traces:
+        return Revisit("spent")
+    if now - traces[-1].at <= _DELAY:
+        return Revisit("waiting")
+    # Expire the comparison together. Dropping the older image alone would
+    # briefly break a tie in favour of the one formed one minute later.
+    if now - traces[0].at >= _LIFETIME:
+        return Revisit("expired")
+    deadline = asyncio.timeout(milliseconds / 1000)
+    try:
+        async with deadline:
+            return await _compare(brain, scope, observer, traces, now, turn)
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        return Revisit("timeout")

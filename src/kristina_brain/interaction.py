@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 from ._interaction_guard import Stamp, snapshot
 from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
+from .image_value import Revisit, _revisit
+from .image_value import _Trace as _ImageTrace
 from .imagination import AspirationContext, Budget, Preview, _preview, _Trail
 from .initiative import Observation, Window, WorkTrace, inspect_window, start_window
 from .intention_cost import Assessment, CostStudy, Prices, _evidence, begin_cost_study
 from .interaction_context import Context as Context
 from .interaction_context import Perspective, read_context
-from .private_intention import Reading
+from .private_intention import HORIZON, STEP, Reading
 from .recovery_choice import Actor, _commit_recovery, request_recovery
 from .respite import RespiteView, preview_respite
 from .return_to_work import ReturnView, _commit_return, preview_return, request_return
@@ -52,15 +54,20 @@ class Settings:
     imagination_budget: Budget = Budget()
     selective_imagination: bool = False
     compose_imagery: bool = False
+    value_imagery: bool = False
+
+    @property
+    def uses_composition(self) -> bool:
+        return self.compose_imagery or self.value_imagery
 
     @property
     def uses_trail(self) -> bool:
-        return self.continuous_imagination or self.selective_imagination or self.compose_imagery
+        return self.continuous_imagination or self.selective_imagination or self.uses_composition
 
     def __post_init__(self) -> None:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
-        if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery)):
+        if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery, self.value_imagery)):
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -94,6 +101,7 @@ class Frame:
     work: Observation | None = field(default=None, repr=False)
     outreach: str | None = None
     thought_step: str | None = None
+    revisit: Revisit | None = field(default=None, repr=False)
 
 
 def _outlook(
@@ -149,6 +157,7 @@ class Interaction:
         self._lock = asyncio.Lock()
         self._study: CostStudy | None = None
         self._trail: _Trail | None = _Trail() if settings.uses_trail else None
+        self._images: tuple[_ImageTrace, ...] = ()
         self._window: Window | None = None
         self._ticket: ReturnView | None = None
         self._closed = False
@@ -202,8 +211,8 @@ class Interaction:
     async def _imagine(self, trail: _Trail | None = None) -> Preview:
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
-                              trail=trail, selective=self._settings.selective_imagination or self._settings.compose_imagery,
-                              compose=self._settings.compose_imagery)
+                              trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
+                              compose=self._settings.uses_composition)
 
     async def _require(self, stamp: Stamp) -> None:
         if (self._closed or self._session is not self._brain._imagination_session
@@ -252,7 +261,30 @@ class Interaction:
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
         self._trail = None
+        self._images = ()
+        if self._last.revisit:
+            self._last.revisit._superseded.set()
         self._last = Frame(at, reason, "unavailable")
+        return self._last
+
+    async def _reflect(self, now: datetime) -> Frame:
+        # A gap ends the minute-by-minute study irrevocably. Only a bounded,
+        # read-only comparison survives, with no work or decision capability.
+        if (now - self._stamp.at) % STEP:
+            raise ValueError("expected monotonic whole minutes from pause end")
+        result = await _revisit(self._brain, self._scope, self._observer, self._images, now,
+                                self._stamp.turn, self._settings.imagination_budget.milliseconds)
+        end = await snapshot(self._brain, self._scope)
+        if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
+                or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):
+            return self._end(now, "stale")
+        if result.status in ("returned", "expired", "incomplete"):
+            self._images = ()
+        self._stamp, self._trail, self._window = end, None, None
+        self._closed = result.status == "spent"
+        if self._last.revisit:
+            self._last.revisit._superseded.set()
+        self._last = Frame(now, "reflecting", "unavailable", revisit=result)
         return self._last
 
     async def _read(self) -> Frame:
@@ -263,8 +295,12 @@ class Interaction:
                 or brain.store is not self._store or not isinstance(brain.clock, FixedClock)
                 or now < self._stamp.at or replace(self._stamp, at=now) != await snapshot(brain, scope)):
             return self._end(now, "stale")
-        if self._last.at == now and self._last.reading is not None:
+        if self._last.at == now and (self._last.reading is not None or self._last.revisit is not None):
             return self._last
+        until = self._last.recovery.until if self._last.recovery else None
+        gap = now - self._stamp.at > STEP
+        if self._last.revisit is not None or (self._images and until and (gap or now - until > HORIZON)):
+            return await self._reflect(now)
         row = await study.observe(brain)
         if row.status in ("closed", "stale"):
             return self._end(now, row.status)
@@ -298,6 +334,8 @@ class Interaction:
         # Publish the step only with the validated frame, even after a failed read and retry.
         frame = Frame(now, row.status, task.status, view, rest, dream, row, study.assessment(row),
                       outlook, work, outreach, step)
+        if self._settings.value_imagery and dream and dream.composition and dream.composition.image:
+            self._images += (_ImageTrace(now, dream.composition.image, dream),)
         self._stamp, self._last, self._trail = end, frame, trail
         return frame
 
@@ -336,6 +374,7 @@ class Interaction:
             ticket = await _commit_return(self._brain, self._scope, plan, expected=stamp)
             if plan.action != "abstain":
                 self._trail = None
+                self._images = ()
                 self._ticket = ticket
                 self._closed = True
             return ticket
