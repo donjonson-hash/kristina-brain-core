@@ -7,14 +7,15 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
+from ._locks import TaskLock
 from .clock import ClockProvider, SystemClock
 from .profile import ModeSpec
 from .state_store import StateStore
@@ -109,7 +110,7 @@ class AsyncOrganismModes:
     ) -> None:
         self.store = store
         self.clock: ClockProvider = clock or SystemClock("UTC")
-        self._scope_locks: dict[str, asyncio.Lock] = {}
+        self._scope_locks: dict[str, TaskLock] = {}
         self._custom_specs: Mapping[str, ModeSpec] | None = custom_specs
         self.definitions: Mapping[str, ModeDefinition] = self.definitions_for(custom_specs)
 
@@ -127,16 +128,16 @@ class AsyncOrganismModes:
                 merged[name] = ModeDefinition(baseline=spec.baseline, half_life_hours=spec.half_life_hours)
         return merged
 
-    def scope_lock(self, scope_id: str) -> asyncio.Lock:
+    def scope_lock(self, scope_id: str) -> TaskLock:
         """Per-scope lock for load -> compute -> upsert of the 12 modes.
 
         Concurrent events on one scope (e.g. a shared soul) otherwise overwrite each
-        other's amplitudes. asyncio.Lock is not re-entrant: take it only at entry
-        points and call the ``_unlocked`` helpers inside.
+        other's amplitudes. The task applying an ingest can re-enter this lock
+        while applying an event and reading its resulting snapshot.
         """
         lock = self._scope_locks.get(scope_id)
         if lock is None:
-            lock = asyncio.Lock()
+            lock = TaskLock()
             self._scope_locks[scope_id] = lock
         return lock
 
@@ -168,6 +169,46 @@ class AsyncOrganismModes:
             await self.store.upsert_modes_atomic(scope_id, missing)
         return len(missing)
 
+    @staticmethod
+    def _relax_row(name: str, row: Mapping[str, Any], now: datetime) -> tuple[ModeState, float]:
+        prev_dt = datetime.fromisoformat(str(row["updated_at"]))
+        if prev_dt.tzinfo is None:
+            prev_dt = prev_dt.replace(tzinfo=UTC)
+        dt_hours = max(0.0, (now - prev_dt.astimezone(UTC)).total_seconds() / 3600.0)
+        new_amp = _decay_towards_baseline(
+            float(row["amplitude"]),
+            float(row["baseline"]),
+            dt_hours,
+            float(row["half_life_hours"]),
+        )
+        state = ModeState(
+            name=name,
+            baseline=float(row["baseline"]),
+            amplitude=new_amp,
+            phase=float(row["phase"]),
+            half_life_hours=float(row["half_life_hours"]),
+            updated_at=now,
+        )
+        return state, dt_hours
+
+    def project_states(
+        self,
+        raw: Mapping[str, dict[str, Any]],
+        *,
+        at: datetime,
+        custom_specs: Mapping[str, ModeSpec] | None = None,
+    ) -> dict[str, ModeState]:
+        """Match a live projection, retaining stored modes and filling absent defaults in memory."""
+        now = at.astimezone(UTC)
+        result = {name: self._relax_row(name, row, now)[0] for name, row in raw.items()}
+        for name, defn in self.definitions_for(custom_specs).items():
+            if name not in result:
+                result[name] = ModeState(
+                    name=name, baseline=defn.baseline, amplitude=_clamp01(defn.baseline),
+                    phase=0.0, half_life_hours=defn.half_life_hours, updated_at=now,
+                )
+        return result
+
     async def relax_to_baseline(
         self,
         scope_id: str = "default",
@@ -193,24 +234,7 @@ class AsyncOrganismModes:
         result: dict[str, ModeState] = {}
 
         for name, row in raw_map.items():
-            prev_dt = datetime.fromisoformat(str(row["updated_at"]))
-            if prev_dt.tzinfo is None:
-                prev_dt = prev_dt.replace(tzinfo=UTC)
-            dt_hours = max(0.0, (now - prev_dt.astimezone(UTC)).total_seconds() / 3600.0)
-            new_amp = _decay_towards_baseline(
-                float(row["amplitude"]),
-                float(row["baseline"]),
-                dt_hours,
-                float(row["half_life_hours"]),
-            )
-            state = ModeState(
-                name=name,
-                baseline=float(row["baseline"]),
-                amplitude=new_amp,
-                phase=float(row["phase"]),
-                half_life_hours=float(row["half_life_hours"]),
-                updated_at=now,
-            )
+            state, dt_hours = self._relax_row(name, row, now)
             result[name] = state
             if dt_hours > 0.0:
                 updates.append(
@@ -254,24 +278,7 @@ class AsyncOrganismModes:
                     updated_at=now,
                 )
                 continue
-            prev_dt = datetime.fromisoformat(str(row["updated_at"]))
-            if prev_dt.tzinfo is None:
-                prev_dt = prev_dt.replace(tzinfo=UTC)
-            dt_hours = max(0.0, (now - prev_dt.astimezone(UTC)).total_seconds() / 3600.0)
-            new_amp = _decay_towards_baseline(
-                float(row["amplitude"]),
-                float(row["baseline"]),
-                dt_hours,
-                float(row["half_life_hours"]),
-            )
-            result[name] = ModeState(
-                name=name,
-                baseline=float(row["baseline"]),
-                amplitude=new_amp,
-                phase=float(row["phase"]),
-                half_life_hours=float(row["half_life_hours"]),
-                updated_at=now,
-            )
+            result[name], _ = self._relax_row(name, row, now)
         return result
 
     async def dominant(
@@ -352,6 +359,11 @@ class AsyncOrganismModes:
     ) -> OrganismProjection:
         """Строит проекцию отклонений 12 медленных мод на оси проактивного выбора."""
         snap = await self.relax_to_baseline(scope_id, at=at, custom_specs=custom_specs)
+        return self.projection_from(snap)
+
+    @staticmethod
+    def projection_from(snap: Mapping[str, ModeState]) -> OrganismProjection:
+        """Compute the decision biases of an already relaxed snapshot."""
         devs = {name: st.deviation for name, st in snap.items()}
 
         def d(key: str) -> float:

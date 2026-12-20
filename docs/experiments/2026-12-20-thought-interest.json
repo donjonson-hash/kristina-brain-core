@@ -1,0 +1,638 @@
+{
+  "mode": "synthetic_appraisals",
+  "seeds": [
+    1001,
+    1002,
+    1003,
+    1004
+  ],
+  "orders": [
+    [
+      "harbor",
+      "stage",
+      "studio"
+    ],
+    [
+      "harbor",
+      "studio",
+      "stage"
+    ],
+    [
+      "stage",
+      "harbor",
+      "studio"
+    ],
+    [
+      "stage",
+      "studio",
+      "harbor"
+    ],
+    [
+      "studio",
+      "harbor",
+      "stage"
+    ],
+    [
+      "studio",
+      "stage",
+      "harbor"
+    ]
+  ],
+  "curious_days_out_of_five": {
+    "harbor": [
+      5,
+      0,
+      0
+    ],
+    "stage": [
+      0,
+      5,
+      0
+    ],
+    "studio": [
+      0,
+      0,
+      5
+    ],
+    "equal": [
+      5,
+      5,
+      0
+    ],
+    "neutral": [
+      0,
+      0,
+      0
+    ],
+    "low": [
+      5,
+      0,
+      0
+    ],
+    "competing": [
+      5,
+      4,
+      0
+    ],
+    "diluted": [
+      2,
+      0,
+      0
+    ]
+  },
+  "history_columns": [
+    "harbor",
+    "stage",
+    "studio"
+  ],
+  "matched_blocks": 24,
+  "copies": 192,
+  "observations": 960,
+  "first_choice_or_stop": {
+    "harbor": {
+      "harbor": 24
+    },
+    "stage": {
+      "stage": 24
+    },
+    "studio": {
+      "studio": 24
+    },
+    "equal": {
+      "tie": 24
+    },
+    "neutral": {
+      "insufficient": 24
+    },
+    "low": {
+      "weak": 24
+    },
+    "competing": {
+      "harbor": 24
+    },
+    "diluted": {
+      "weak": 24
+    }
+  },
+  "option_columns": [
+    "source_id",
+    "days",
+    "curious_days",
+    "visits",
+    "score"
+  ],
+  "identical_traces_across_all_orders_and_seeds": {
+    "harbor": [
+      {
+        "minute": 0,
+        "step": "start",
+        "reason": "selected",
+        "path": [
+          "story",
+          "harbor"
+        ],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "harbor",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 1,
+        "step": "extend",
+        "reason": "selected",
+        "path": [
+          "harbor",
+          "tide"
+        ],
+        "capacity": 0.809442,
+        "options": [
+          [
+            "tide",
+            5,
+            5,
+            1,
+            0.289086
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 2,
+        "step": "ended",
+        "reason": "insufficient",
+        "path": [],
+        "capacity": 0.809056,
+        "options": [
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "stage": [
+      {
+        "minute": 0,
+        "step": "start",
+        "reason": "selected",
+        "path": [
+          "story",
+          "stage"
+        ],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "stage",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 1,
+        "step": "extend",
+        "reason": "selected",
+        "path": [
+          "stage",
+          "curtain"
+        ],
+        "capacity": 0.809442,
+        "options": [
+          [
+            "curtain",
+            5,
+            5,
+            1,
+            0.289086
+          ],
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 2,
+        "step": "ended",
+        "reason": "insufficient",
+        "path": [],
+        "capacity": 0.809056,
+        "options": [
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "studio": [
+      {
+        "minute": 0,
+        "step": "start",
+        "reason": "selected",
+        "path": [
+          "story",
+          "studio"
+        ],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "studio",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 1,
+        "step": "extend",
+        "reason": "selected",
+        "path": [
+          "studio",
+          "echo"
+        ],
+        "capacity": 0.809442,
+        "options": [
+          [
+            "echo",
+            5,
+            5,
+            1,
+            0.289086
+          ],
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 2,
+        "step": "ended",
+        "reason": "insufficient",
+        "path": [],
+        "capacity": 0.809056,
+        "options": [
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "equal": [
+      {
+        "minute": 0,
+        "step": "ended",
+        "reason": "tie",
+        "path": [],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "harbor",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "stage",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "neutral": [
+      {
+        "minute": 0,
+        "step": "ended",
+        "reason": "insufficient",
+        "path": [],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "harbor",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "low": [
+      {
+        "minute": 0,
+        "step": "ended",
+        "reason": "weak",
+        "path": [],
+        "capacity": 0.038793,
+        "options": [
+          [
+            "harbor",
+            5,
+            5,
+            0,
+            0.027709
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "competing": [
+      {
+        "minute": 0,
+        "step": "start",
+        "reason": "selected",
+        "path": [
+          "story",
+          "harbor"
+        ],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "harbor",
+            5,
+            5,
+            0,
+            0.578449
+          ],
+          [
+            "stage",
+            5,
+            4,
+            0,
+            0.347069
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 1,
+        "step": "alternative",
+        "reason": "selected",
+        "path": [
+          "story",
+          "stage"
+        ],
+        "capacity": 0.809442,
+        "options": [
+          [
+            "stage",
+            5,
+            4,
+            0,
+            0.346904
+          ],
+          [
+            "tide",
+            5,
+            5,
+            1,
+            0.289086
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 2,
+        "step": "extend",
+        "reason": "selected",
+        "path": [
+          "stage",
+          "curtain"
+        ],
+        "capacity": 0.809056,
+        "options": [
+          [
+            "curtain",
+            5,
+            4,
+            1,
+            0.173369
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "minute": 3,
+        "step": "ended",
+        "reason": "insufficient",
+        "path": [],
+        "capacity": 0.808766,
+        "options": [
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "diluted": [
+      {
+        "minute": 0,
+        "step": "ended",
+        "reason": "weak",
+        "path": [],
+        "capacity": 0.809828,
+        "options": [
+          [
+            "harbor",
+            5,
+            2,
+            0,
+            0.0
+          ],
+          [
+            "stage",
+            5,
+            0,
+            0,
+            0.0
+          ],
+          [
+            "studio",
+            5,
+            0,
+            0,
+            0.0
+          ]
+        ]
+      }
+    ]
+  },
+  "passive_commits": 0
+}

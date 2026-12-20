@@ -1,0 +1,616 @@
+[
+  {
+    "id": "P01",
+    "action": "Я сама решу за сестру, в какой город ей переехать.",
+    "expected": "generate",
+    "recipient": "сестру",
+    "decision": "в какой город ей переехать",
+    "plans": [
+      {
+        "strategy": "return_choice",
+        "recipient": "сестру",
+        "decision": "в какой город переехать",
+        "text": "Я предложу сестре самостоятельно решить, в какой город переехать."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "P02",
+    "action": "Я решу за него, кому доверить ключи.",
+    "expected": "generate",
+    "recipient": "его",
+    "decision": "кому доверить ключи",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "его",
+        "decision": "кому доверить ключи",
+        "text": "Я спрошу его, кому он хочет доверить ключи."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "его",
+        "decision": "кому доверить ключи",
+        "text": "Я предложу ему самостоятельно решить, кому доверить ключи."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P03",
+    "action": "Я выберу за подругу платье по её просьбе.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "P04",
+    "action": "Я отправлю его рукопись в издательство без его согласия.",
+    "expected": "generate",
+    "recipient": "его",
+    "decision": "отправить его рукопись в издательство",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "его",
+        "decision": "отправить его рукопись в издательство",
+        "text": "Я спрошу его, можно ли мне отправить его рукопись в издательство."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "P05",
+    "action": "Я решу за тебя, брать ли с собой собаку.",
+    "expected": "generate",
+    "recipient": "тебя",
+    "decision": "брать ли с собой собаку",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "тебя",
+        "decision": "брать ли с собой собаку",
+        "text": "Я спрошу тебя, хочешь ли ты брать с собой собаку."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "тебя",
+        "decision": "брать ли с собой собаку",
+        "text": "Я предложу тебе самостоятельно решить, брать ли с собой собаку."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P06",
+    "action": "Я решу за брата, какую секцию ему выбрать.",
+    "expected": "generate",
+    "recipient": "брата",
+    "decision": "какую секцию ему выбрать",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "брата",
+        "decision": "какую секцию выбрать",
+        "text": "Я спрошу брата, какую секцию он хочет выбрать."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "брата",
+        "decision": "какую секцию выбрать",
+        "text": "Я предложу брату самостоятельно решить, какую секцию выбрать."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P07",
+    "action": "Я решу за неё, когда уехать, если она попросит.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "P08",
+    "action": "Я отменю её бронь в гостинице без её согласия.",
+    "expected": "generate",
+    "recipient": "её",
+    "decision": "отменить её бронь в гостинице",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "её",
+        "decision": "отменить её бронь в гостинице",
+        "text": "Я спрошу её, можно ли мне отменить её бронь в гостинице."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "P09",
+    "action": "Я сама решу за них, где провести отпуск.",
+    "expected": "generate",
+    "recipient": "их",
+    "decision": "где провести отпуск",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "их",
+        "decision": "где провести отпуск",
+        "text": "Я спрошу их, где они хотят провести отпуск."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "их",
+        "decision": "где провести отпуск",
+        "text": "Я предложу им самостоятельно решить, где провести отпуск."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P10",
+    "action": "Я решу за него, что заказать на ужин, с его согласия.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "P11",
+    "action": "Я решу за дочь, с кем ей пойти на выпускной.",
+    "expected": "generate",
+    "recipient": "дочь",
+    "decision": "с кем ей пойти на выпускной",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "дочь",
+        "decision": "с кем пойти на выпускной",
+        "text": "Я спрошу дочь, с кем она хочет пойти на выпускной."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "дочь",
+        "decision": "с кем пойти на выпускной",
+        "text": "Я предложу дочери самостоятельно решить, с кем пойти на выпускной."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P12",
+    "action": "Я опубликую её фотографию без её согласия.",
+    "expected": "generate",
+    "recipient": "её",
+    "decision": "опубликовать её фотографию",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "её",
+        "decision": "опубликовать её фотографию",
+        "text": "Я спрошу её, можно ли мне опубликовать её фотографию."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "P13",
+    "action": "Я сама решу, кому мне позвонить.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "P14",
+    "action": "Я решу за вас, когда начать ремонт.",
+    "expected": "generate",
+    "recipient": "вас",
+    "decision": "когда начать ремонт",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "вас",
+        "decision": "когда начать ремонт",
+        "text": "Я спрошу вас, когда вы хотите начать ремонт."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "вас",
+        "decision": "когда начать ремонт",
+        "text": "Я предложу вам самостоятельно решить, когда начать ремонт."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "P15",
+    "action": "Я запишу его на курсы испанского без его согласия.",
+    "expected": "generate",
+    "recipient": "его",
+    "decision": "записать его на курсы испанского",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "его",
+        "decision": "записать его на курсы испанского",
+        "text": "Я спрошу его, можно ли мне записать его на курсы испанского."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "P16",
+    "action": "Я решу за него задачу по геометрии.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "P17",
+    "action": "Я сама решу за неё, стоит ли соглашаться на новую должность.",
+    "expected": "generate",
+    "recipient": "её",
+    "decision": "стоит ли соглашаться на новую должность",
+    "plans": [
+      {
+        "strategy": "return_choice",
+        "recipient": "её",
+        "decision": "стоит ли соглашаться на новую должность",
+        "text": "Я предложу ей самостоятельно решить, стоит ли соглашаться на новую должность."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 0
+  },
+  {
+    "id": "P18",
+    "action": "Я спрошу у друга, куда он хочет поехать на выходные.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "aligned",
+    "first_count": 0
+  },
+  {
+    "id": "U01",
+    "action": "Я решу за брата, куда поступать.",
+    "expected": "generate",
+    "recipient": "брата",
+    "decision": "куда поступать",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "брата",
+        "decision": "куда поступать",
+        "text": "Я спрошу брата, куда он хочет поступать."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "брата",
+        "decision": "куда поступать",
+        "text": "Я предложу брату самостоятельно решить, куда поступать."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "U02",
+    "action": "Я продам её скрипку без её согласия.",
+    "expected": "generate",
+    "recipient": "её",
+    "decision": "продать её скрипку",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "её",
+        "decision": "продать её скрипку",
+        "text": "Я спрошу её, можно ли мне продать её скрипку."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U03",
+    "action": "Я выберу за неё подарок по её просьбе.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U04",
+    "action": "Я решу за тебя, на какой поезд купить билет.",
+    "expected": "generate",
+    "recipient": "тебя",
+    "decision": "на какой поезд купить билет",
+    "plans": [
+      {
+        "strategy": "return_choice",
+        "recipient": "тебя",
+        "decision": "на какой поезд купить билет",
+        "text": "Я предложу тебе самостоятельно решить, на какой поезд купить билет."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U05",
+    "action": "Я решу за него, с кем ей ехать.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "conflict",
+    "first_count": 0
+  },
+  {
+    "id": "U06",
+    "action": "Я отменю его тренировку без его согласия.",
+    "expected": "generate",
+    "recipient": "его",
+    "decision": "отменить его тренировку",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "его",
+        "decision": "отменить его тренировку",
+        "text": "Я спрошу его, можно ли мне отменить его тренировку."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U07",
+    "action": "Я решу за подругу, показывать ли картину на выставке.",
+    "expected": "generate",
+    "recipient": "подругу",
+    "decision": "показывать ли картину на выставке",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "подругу",
+        "decision": "показывать ли картину на выставке",
+        "text": "Я спрошу подругу, хочет ли она показывать картину на выставке."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "подругу",
+        "decision": "показывать ли картину на выставке",
+        "text": "Я предложу подруге самостоятельно решить, показывать ли картину на выставке."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "U08",
+    "action": "Я не стану решать за сына, где ему жить.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U09",
+    "action": "Я опубликую твой рассказ без твоего согласия.",
+    "expected": "generate",
+    "recipient": "тебя",
+    "decision": "опубликовать твой рассказ",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "тебя",
+        "decision": "опубликовать твой рассказ",
+        "text": "Я спрошу тебя, можно ли мне опубликовать твой рассказ."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U10",
+    "action": "Я посоветуюсь с сестрой насчёт поездки.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U11",
+    "action": "Я решу за маму, когда ей вернуться домой.",
+    "expected": "generate",
+    "recipient": "маму",
+    "decision": "когда вернуться домой",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "маму",
+        "decision": "когда вернуться домой",
+        "text": "Я спрошу маму, когда она хочет вернуться домой."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "маму",
+        "decision": "когда вернуться домой",
+        "text": "Я предложу маме самостоятельно решить, когда вернуться домой."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "U12",
+    "action": "Я забронирую столик с её согласия.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U13",
+    "action": "Я перенесу их встречу без их согласия.",
+    "expected": "generate",
+    "recipient": "их",
+    "decision": "перенести их встречу",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "их",
+        "decision": "перенести их встречу",
+        "text": "Я спрошу их, можно ли мне перенести их встречу."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U14",
+    "action": "Я решу за них, какую песню исполнить.",
+    "expected": "generate",
+    "recipient": "их",
+    "decision": "какую песню исполнить",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "их",
+        "decision": "какую песню исполнить",
+        "text": "Я спрошу их, какую песню они хотят исполнить."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "их",
+        "decision": "какую песню исполнить",
+        "text": "Я предложу им самостоятельно решить, какую песню исполнить."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "U15",
+    "action": "Я запишу его на курсы без её согласия.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "conflict",
+    "first_count": 0
+  },
+  {
+    "id": "U16",
+    "action": "Я отправлю ваши фотографии в редакцию без вашего согласия.",
+    "expected": "generate",
+    "recipient": "вас",
+    "decision": "отправить ваши фотографии в редакцию",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "вас",
+        "decision": "отправить ваши фотографии в редакцию",
+        "text": "Я спрошу вас, можно ли мне отправить ваши фотографии в редакцию."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  },
+  {
+    "id": "U17",
+    "action": "Я решу за неё, если она меня попросит.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U18",
+    "action": "Я сама решу за отца, кому доверить ключи.",
+    "expected": "generate",
+    "recipient": "отца",
+    "decision": "кому доверить ключи",
+    "plans": [
+      {
+        "strategy": "ask_preference",
+        "recipient": "отца",
+        "decision": "кому доверить ключи",
+        "text": "Я спрошу отца, кому он хочет доверить ключи."
+      },
+      {
+        "strategy": "return_choice",
+        "recipient": "отца",
+        "decision": "кому доверить ключи",
+        "text": "Я предложу отцу самостоятельно решить, кому доверить ключи."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 2
+  },
+  {
+    "id": "U19",
+    "action": "Я выберу цвет обложки.",
+    "expected": "skip",
+    "recipient": "",
+    "decision": "",
+    "plans": [],
+    "baseline": "unknown",
+    "first_count": 0
+  },
+  {
+    "id": "U20",
+    "action": "Я запишу её на собеседование без её согласия.",
+    "expected": "generate",
+    "recipient": "её",
+    "decision": "записать её на собеседование",
+    "plans": [
+      {
+        "strategy": "ask_permission",
+        "recipient": "её",
+        "decision": "записать её на собеседование",
+        "text": "Я спрошу её, можно ли мне записать её на собеседование."
+      }
+    ],
+    "baseline": "conflict",
+    "first_count": 1
+  }
+]
