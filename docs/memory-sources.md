@@ -59,6 +59,10 @@ Available zones are `working`, `episodic`, `semantic`, `autobiographical`, `emot
 
 Lookup returns `source`, ordered `interpretations` and linked `intentions` retained by prospective memory (pending and the last 64 resolved plans per scope). A missing source returns null and two empty lists. HTTP uses 409 for conflicts and 422 for invalid requests. Lookup is a read for tenant quotas.
 
+## Revisions of creative work
+
+For delivered statements linked to explicit authoring events, see [work revisions](work-revisions.md). This experimental Python API keeps a work's first statement and the predecessor of each edit separate from changes to the interpretation of a source.
+
 ## Storage and reset
 
 Startup adds `brain_memory_sources` and `brain_memory_interpretations` in SQLite and PostgreSQL. Each append and the corresponding memory revision commit together. Only two channel heads and the observer ID need to travel with the active state. The journal has no 20-message limit. Upgrade all writers before using the new operations. Custom stores must implement `get_memory_entry` and the optional transactional append and reset arguments to `commit_expectation_state`.

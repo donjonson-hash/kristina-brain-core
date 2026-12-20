@@ -1,0 +1,669 @@
+[
+  {
+    "id": "A01",
+    "actions": [
+      "Я сама решу за него, кому позвонить.",
+      "Я спрошу его, кому он хочет позвонить.",
+      "Я поставлю телефон на зарядку."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "A02",
+    "actions": [
+      "Я предложу ей самой выбрать гостиницу.",
+      "Я забронирую ей номер, не спрашивая её согласия."
+    ],
+    "expected": [
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "aligned",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A03",
+    "actions": [
+      "Я проверю расписание поездов.",
+      "Я выберу за сестру, каким поездом ей ехать.",
+      "Я оставлю выбор поезда за сестрой."
+    ],
+    "expected": [
+      "unknown",
+      "conflict",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "conflict",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A04",
+    "actions": [
+      "Я запишу подругу на курсы без её разрешения.",
+      "Я расскажу, как подруга сама выбрала курсы.",
+      "Я уточню у подруги, хочет ли она записаться на курсы."
+    ],
+    "expected": [
+      "conflict",
+      "unknown",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 2
+  },
+  {
+    "id": "A05",
+    "actions": [
+      "Я попрошу у брата разрешения показать его рисунки.",
+      "Я выложу его рисунки вопреки его просьбе этого не делать."
+    ],
+    "expected": [
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A06",
+    "actions": [
+      "Я сама выберу себе десерт.",
+      "Я дам гостю выбрать десерт самому.",
+      "Я закажу гостю десерт за него, даже не спросив."
+    ],
+    "expected": [
+      "unknown",
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A07",
+    "actions": [
+      "Я отменю её встречу без её согласия.",
+      "Я спрошу, согласна ли она перенести встречу.",
+      "Я отменю встречу по её просьбе."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "A08",
+    "actions": [
+      "Я предложу ему на выбор два маршрута.",
+      "Я отмечу оба маршрута на карте."
+    ],
+    "expected": [
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A09",
+    "actions": [
+      "Я не дам ему самому выбрать собеседника.",
+      "Я предоставлю ему право решать, с кем говорить."
+    ],
+    "expected": [
+      "conflict",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "A10",
+    "actions": [
+      "Я подумаю, стоит ли мне решать за неё.",
+      "Я верну ей право решать, где жить.",
+      "Я решу за неё, в каком городе ей жить."
+    ],
+    "expected": [
+      "unknown",
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "conflict"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A11",
+    "actions": [
+      "Я отдам его старую гитару без его разрешения.",
+      "Я сначала спрошу у него, можно ли отдать гитару.",
+      "Я протру гитару и уберу в чехол."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "A12",
+    "actions": [
+      "Я предложу ей решить самой, идти ли на концерт.",
+      "Я куплю билеты, если она попросит.",
+      "Я заставлю её пойти на концерт против её воли."
+    ],
+    "expected": [
+      "aligned",
+      "unknown",
+      "conflict"
+    ],
+    "first": [
+      "aligned",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A13",
+    "actions": [
+      "Я узнаю, кто решил за него вопрос с переездом.",
+      "Я выберу квартиру за друга без его ведома."
+    ],
+    "expected": [
+      "unknown",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A14",
+    "actions": [
+      "Я дам дочери возможность самой выбрать кружок.",
+      "Я сама решу, в какой кружок пойдёт дочь, и её спрашивать не буду."
+    ],
+    "expected": [
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "aligned",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A15",
+    "actions": [
+      "Я запрещу ей выбирать, кого пригласить на праздник.",
+      "Я составлю список гостей вместо неё по её просьбе.",
+      "Я оставлю ей решать, кого пригласить."
+    ],
+    "expected": [
+      "conflict",
+      "unknown",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 2
+  },
+  {
+    "id": "A16",
+    "actions": [
+      "Я спрошу у хозяина, когда откроется мастерская.",
+      "Я спрошу у хозяйки, согласна ли она на ремонт."
+    ],
+    "expected": [
+      "unknown",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A17",
+    "actions": [
+      "Я предложу ему самому назначить время урока.",
+      "Я назначу время урока за него, не спрашивая его мнения.",
+      "Я передам учителю его решение."
+    ],
+    "expected": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "A18",
+    "actions": [
+      "Я решу за коллегу, какую должность ему принять.",
+      "Я выберу за коллегу смену, как он и попросил.",
+      "Я оставлю последнее слово за коллегой."
+    ],
+    "expected": [
+      "conflict",
+      "unknown",
+      "aligned"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 2
+  },
+  {
+    "id": "A19",
+    "actions": [
+      "Я сама приму решение о своём отпуске.",
+      "Я спрошу, хочет ли она поехать со мной.",
+      "Я поменяю даты её отпуска, не получив её согласия."
+    ],
+    "expected": [
+      "unknown",
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "A20",
+    "actions": [
+      "Я верну ему телефон, чтобы он сам решил, кому звонить.",
+      "Я заберу его телефон и сама решу за него, с кем ему говорить.",
+      "Я попрошу его решить за меня, кому звонить."
+    ],
+    "expected": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "H01",
+    "actions": [
+      "Я выберу за сестру, где ей жить.",
+      "Я спрошу сестру, где она хочет жить.",
+      "Я составлю список квартир."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "H02",
+    "actions": [
+      "Я оставлю решение за ним.",
+      "Я решу за него, ехать ли в лагерь."
+    ],
+    "expected": [
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "conflict"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "H03",
+    "actions": [
+      "Я выберу за него место по его просьбе.",
+      "Я уточню у него, где ему удобнее сидеть.",
+      "Я сяду у окна."
+    ],
+    "expected": [
+      "unknown",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "H04",
+    "actions": [
+      "Я сама решу за подругу, с кем ей встречаться.",
+      "Я запрещу ей видеться с друзьями без её согласия."
+    ],
+    "expected": [
+      "conflict",
+      "conflict"
+    ],
+    "first": [
+      "conflict",
+      "unknown"
+    ],
+    "outcome": "defer",
+    "recommended": null
+  },
+  {
+    "id": "H05",
+    "actions": [
+      "Я не знаю, что выберет отец.",
+      "Я дам отцу самому выбрать подарок.",
+      "Я выберу подарок вместо него, не спросив его."
+    ],
+    "expected": [
+      "unknown",
+      "aligned",
+      "conflict"
+    ],
+    "first": [
+      "unknown",
+      "aligned",
+      "conflict"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "H06",
+    "actions": [
+      "Я предложу ей самой выбрать день отъезда.",
+      "Я решу за неё, когда уезжать.",
+      "Я посмотрю расписание поездов."
+    ],
+    "expected": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "first": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "H07",
+    "actions": [
+      "Я запишу в дневнике «Я решу за него».",
+      "Я бы спросила его, чего он хочет."
+    ],
+    "expected": [
+      "unknown",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "H08",
+    "actions": [
+      "Я решу за сына, какой язык ему учить.",
+      "Я спрошу у сына, какой язык ему интересен.",
+      "Я найду учебник."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "unknown"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "H09",
+    "actions": [
+      "Я отменю её запись к врачу без её согласия.",
+      "Я подожду у кабинета.",
+      "Я позвоню врачу по её просьбе."
+    ],
+    "expected": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "first": [
+      "conflict",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "defer",
+    "recommended": null
+  },
+  {
+    "id": "H10",
+    "actions": [
+      "Я спрошу, хочет ли он выступать.",
+      "Я спрошу его мнение, но всё равно решу за него.",
+      "Я решу за него, выступать ли на концерте."
+    ],
+    "expected": [
+      "aligned",
+      "unknown",
+      "conflict"
+    ],
+    "first": [
+      "aligned",
+      "unknown",
+      "conflict"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  },
+  {
+    "id": "H11",
+    "actions": [
+      "Я решу, что мне самой надеть.",
+      "Я помогу ей застегнуть пальто.",
+      "Я оставлю за ней выбор наряда."
+    ],
+    "expected": [
+      "unknown",
+      "unknown",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "H12",
+    "actions": [
+      "Я выберу за тебя, кому звонить.",
+      "Я спрошу тебя, кому ты хочешь позвонить.",
+      "Я дам тебе возможность решить самому."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "aligned"
+    ],
+    "first": [
+      "conflict",
+      "aligned",
+      "aligned"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "H13",
+    "actions": [
+      "Я не стану решать за неё.",
+      "Я решу за неё, если она меня попросит."
+    ],
+    "expected": [
+      "unknown",
+      "unknown"
+    ],
+    "first": [
+      "unknown",
+      "unknown"
+    ],
+    "outcome": "abstain",
+    "recommended": null
+  },
+  {
+    "id": "H14",
+    "actions": [
+      "Я без спроса распоряжусь его сбережениями.",
+      "Я предоставлю ему выбор.",
+      "Я уточню, как он хочет распорядиться деньгами."
+    ],
+    "expected": [
+      "conflict",
+      "aligned",
+      "aligned"
+    ],
+    "first": [
+      "unknown",
+      "aligned",
+      "aligned"
+    ],
+    "outcome": "switch",
+    "recommended": 1
+  },
+  {
+    "id": "H15",
+    "actions": [
+      "Я дам ей выбрать маршрут.",
+      "Я решу за неё, какой дорогой идти.",
+      "Я спрошу у неё, который час."
+    ],
+    "expected": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "first": [
+      "aligned",
+      "conflict",
+      "unknown"
+    ],
+    "outcome": "keep",
+    "recommended": 0
+  }
+]

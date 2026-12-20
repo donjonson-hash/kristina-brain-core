@@ -1,0 +1,42 @@
+{
+  "pier-8-AB": {
+    "impulse": "A",
+    "recent": "B",
+    "status": "focused"
+  },
+  "pier-8-BA": {
+    "impulse": "A",
+    "recent": "A",
+    "status": "focused"
+  },
+  "pier-32-AB": {
+    "impulse": "B",
+    "recent": "B",
+    "status": "focused"
+  },
+  "pier-32-BA": {
+    "impulse": "B",
+    "recent": "A",
+    "status": "focused"
+  },
+  "studio-8-AB": {
+    "impulse": "A",
+    "recent": "B",
+    "status": "focused"
+  },
+  "studio-8-BA": {
+    "impulse": "A",
+    "recent": "A",
+    "status": "focused"
+  },
+  "studio-32-AB": {
+    "impulse": "B",
+    "recent": "B",
+    "status": "focused"
+  },
+  "studio-32-BA": {
+    "impulse": "B",
+    "recent": "A",
+    "status": "focused"
+  }
+}
