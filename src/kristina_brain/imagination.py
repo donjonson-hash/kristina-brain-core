@@ -16,6 +16,7 @@ from .homeostasis import CognitiveRegime
 from .neuro import NeuromodulatorField
 from .reading_change import _key
 from .reflection import Decision
+from .respite import advance
 from .self_model import Practice, preview_self_model
 from .state_store import SnapshotStore
 from .value_conflicts import Plan
@@ -84,6 +85,10 @@ class Preview:
             return False
         async with brain.store.read_snapshot():
             reader = BrainEngine(brain.store, profile=brain.profile, clock=FixedClock(brain.clock.now_utc()))
+            if (await reader.profile_for(scope_id)).daytime_recovery:
+                local = await reader.homeostasis.load_state(scope_id)
+                if local.resting_at(reader.clock.now_utc().timestamp()):
+                    return False
             return await current_source_read(reader, scope_id, self._rev, self._turn)
 
 
@@ -198,6 +203,10 @@ async def preview_imagination(
                 modes = await reader.modes.snapshot_readonly(scope_id, at=now, custom_specs=profile.custom_modes)
                 chem = NeuromodulatorField.from_brain_state(fast, modes, is_quiet_hours=bool(fast["is_night"]))
                 local = await reader.homeostasis.load_state(scope_id)
+                if profile.daytime_recovery:
+                    if local.resting_at(now.timestamp()):
+                        return Preview("quiet", seed)
+                    advance(local, now, quiet=bool(fast["is_night"]))
                 signals = reader.homeostasis.signals_from_state(local, chem.to_dict())
                 chem = chem.with_homeostasis(
                     v_cognitive=local.energy.v_cognitive, v_plasticity=local.energy.v_plasticity,

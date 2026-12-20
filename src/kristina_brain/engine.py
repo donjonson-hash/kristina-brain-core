@@ -59,7 +59,7 @@ from .governor import (
     inherit_traits,
     maladaptation_reset,
 )
-from .homeostasis import CognitiveRegime, PersistentHomeostasisManager, ScopeHomeostasisState
+from .homeostasis import CognitiveRegime, NeurotransmitterPool, PersistentHomeostasisManager, ScopeHomeostasisState
 from .intentions import DurableIntentionEngine
 from .learning import (
     IGNORED_REWARD,
@@ -78,6 +78,7 @@ from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource, WorkRevision
 from .reading_change import signals as reading_change_signals
+from .respite import advance, outreach_block, projected_respite
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -203,7 +204,7 @@ class BrainEngine:
             min_delay_seconds=profile.pacing_min_delay_seconds,
             max_delay_seconds=profile.pacing_max_delay_seconds,
         )
-        self.intentions = DurableIntentionEngine(store, clock=self.clock)
+        self.intentions = DurableIntentionEngine(store, clock=self.clock, claim_window=self._intention_window)
         self.prior_provider = prior_provider
         self.synapses = SynapticGraphEngine(store, clock=self.clock)
         # Лестница регулятора поведения (MATHSPEC §11) — по одному Governor на агента
@@ -789,6 +790,7 @@ class BrainEngine:
                 chem_dict=chem.to_dict(),
                 used_llm=_hm_used_llm,
                 causal_id=event_id,
+                daytime_recovery=profile.daytime_recovery,
             )
             chem = chem.with_homeostasis(v_cognitive=_vc, v_plasticity=_vp)
             neural_pulse = await self.synapses.propagate_stimuli(stim_map, chem, scope_id=scope_id, at=utc_now)
@@ -924,7 +926,7 @@ class BrainEngine:
             anchor=await self.store.get_world_anchor(scope_id),
             dialogue=await self.store.get_dialogue_state(scope_id),
             fast=fast, modes=await self.store.load_modes(affect), fired=fired, multiplier=multiplier,
-            homeostasis=await self.store.get_homeostasis_state(scope_id) if profile.homeostasis_in_decisions else None,
+            homeostasis=await self.store.get_homeostasis_state(scope_id) if profile.homeostasis_in_decisions or profile.daytime_recovery else None,
             governor=await self.store.get_governor_state(affect) if profile.governor_in_decisions else None,
         )
 
@@ -941,10 +943,15 @@ class BrainEngine:
         projection = self.modes.projection_from(modes)
         dual = _dual_clock(frame.anchor, profile, at)
         signals = None
-        if profile.homeostasis_in_decisions:
-            chem = NeuromodulatorField.from_brain_state(fast, modes, is_quiet_hours=bool(fast["is_night"]))
+        block = dialogue_proactive_block_reason(frame.dialogue, at)
+        if profile.homeostasis_in_decisions or profile.daytime_recovery:
             state = ScopeHomeostasisState.from_dict(frame.homeostasis) if frame.homeostasis else ScopeHomeostasisState()
-            signals = self.homeostasis.signals_from_state(state, chem.to_dict())
+            if profile.daytime_recovery:
+                advance(state, at, quiet=bool(fast["is_night"]))
+                block = outreach_block(block, state, at)
+            if profile.homeostasis_in_decisions:
+                chem = NeuromodulatorField.from_brain_state(fast, modes, is_quiet_hours=bool(fast["is_night"]))
+                signals = self.homeostasis.signals_from_state(state, chem.to_dict())
         report, gates, drive = self._policy_report(
             profile, frame.schedule, fast, projection, dual, at, hours, frame.multiplier, frame.fired, signals,
         )
@@ -955,7 +962,7 @@ class BrainEngine:
                 governor.import_state(frame.governor)
         decision, silence, _, intervention = self._govern_outreach(
             profile, affect, report, fast, projection, dual, at, hours,
-            dialogue_proactive_block_reason(frame.dialogue, at), gates, drive, governor,
+            block, gates, drive, governor,
         )
         return {
             "name": variant.name, "hours_ahead": variant.hours_ahead, "at": at.isoformat(),
@@ -1155,16 +1162,32 @@ class BrainEngine:
 
         fired = await self.synapses.gate_last_fired(scope_id) if profile.neural_gates_in_decisions else {}
         signals = None
+        _hb_hm = None
+        resting = False
+        if profile.daytime_recovery:
+            # Settle before this decision. Keep the same lock order as ingest and pause choices.
+            if not isinstance(self.store, AtomicIngestStore):
+                raise RuntimeError("daytime recovery requires transactional storage")
+            async with self.homeostasis._lock_for(scope_id), self.store.ingest_transaction(scope_id, affect):
+                _hb_hm = await self.homeostasis.record_heartbeat(
+                    scope_id=scope_id, chem_dict={}, is_quiet=bool(fast_state["is_night"]),
+                )
+                settled = await self.homeostasis.load_state(scope_id)
+                resting = settled.resting_at(utc_now.timestamp())
+                dialogue_block = outreach_block(dialogue_block, settled, utc_now)
         if profile.homeostasis_in_decisions:
             hb_chem = NeuromodulatorField.from_brain_state(
                 fast_state, await self.modes.snapshot(affect, custom_specs=profile.custom_modes), is_quiet_hours=bool(fast_state.get("is_night"))
             )
-            signals = await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+            signals = (
+                self.homeostasis.signals_from_state(settled, hb_chem.to_dict()) if profile.daytime_recovery
+                else await self.homeostasis.decision_signals(scope_id, hb_chem.to_dict())
+            )
 
         # Attention can wake up on a quiet tick. It has no permission to send a
         # message, consume a slot or confer eligibility on a world action.
         memory: dict[str, Any] | None = None
-        if profile.memory_neurons or profile.memory_routing:
+        if not resting and (profile.memory_neurons or profile.memory_routing):
             modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
             field = NeuromodulatorField.from_brain_state(
                 fast_state, modes, is_quiet_hours=bool(fast_state["is_night"] or dual_clock["counterparty_is_night"]),
@@ -1203,16 +1226,17 @@ class BrainEngine:
                 reservation_id = slot["reservation_id"]
             else:
                 effective = AutonomousDecision(action="none", intention=None, score=0.0, reason=slot["reason"])
+                if slot["reason"] in ("self_respite", "user_requested_space"):
+                    silence = slot["reason"]
 
         for_llm = fast_state["for_llm"]
         if dual_clock["prompt_line"]:
             for_llm = f"{for_llm} {dual_clock['prompt_line']}"
 
-        _hb_hm = await self.homeostasis.record_heartbeat(
-            scope_id=scope_id,
-            chem_dict={},
-            is_quiet=bool(fast_state.get('is_night', False)),
-        )
+        if _hb_hm is None:
+            _hb_hm = await self.homeostasis.record_heartbeat(
+                scope_id=scope_id, chem_dict={}, is_quiet=bool(fast_state.get("is_night", False)),
+            )
         fatigue = fatigue_from_telemetry(_hb_hm, profile.language)
         if fatigue is not None and fatigue["level"] in ("tired", "exhausted"):
             for_llm = f"{for_llm} {fatigue['for_llm']}"
@@ -1282,6 +1306,8 @@ class BrainEngine:
         async with contacts.ingest_transaction(scope, affect):
             # Recheck under the same lock as incoming messages and other claims.
             block = dialogue_proactive_block_reason(await self.store.get_dialogue_state(scope), at)
+            if profile.daytime_recovery:
+                block = outreach_block(block, await self.homeostasis.load_state(scope), self.clock.now_utc())
             if block is not None:
                 return {"scope_id": scope, "claimed": False, "reason": block}
             schedule = await self.store.get_proactive_schedule(scope)
@@ -1805,8 +1831,8 @@ class BrainEngine:
         спонтанную инициативу. Кулдаун и лимит проверяются раньше дистанции и могут её
         скрыть, поэтому дистанция пересчитывается на чистом контексте, без них.
         """
-        if dialogue_block == "user_requested_space":
-            return "user_requested_space"
+        if dialogue_block in ("user_requested_space", "self_respite"):
+            return dialogue_block
         if decision_reason in SILENCE_REASONS:
             return str(decision_reason)
         if bool(fast_state.get("is_night")):
@@ -1823,7 +1849,13 @@ class BrainEngine:
     async def fatigue_state(self, scope_id: str) -> dict[str, Any]:
         """Гомеостаз scope и усталость для клиента; только чтение (без начисления восстановления)."""
         profile = await self.profile_for(scope_id)
-        telemetry = await self.homeostasis.get_telemetry(scope_id, chem_dict={})
+        if profile.daytime_recovery:
+            _, projected = await projected_respite(self, scope_id)
+            telemetry = self.homeostasis.telemetry_from_state(
+                projected, projected.nt_override or NeurotransmitterPool.from_mapping({}),
+            )
+        else:
+            telemetry = await self.homeostasis.get_telemetry(scope_id, chem_dict={})
         return {"homeostasis": telemetry, "fatigue": fatigue_from_telemetry(telemetry, profile.language)}
 
     async def claim_proactive_slot(self, scope_id: str, *, intention: str = "event") -> dict[str, Any]:
@@ -1894,6 +1926,18 @@ class BrainEngine:
             profile=profile,
         )
         return {"scope_id": scope_id, "fast_state": fast_state, "modes_changed": changed}
+
+    @asynccontextmanager
+    async def _intention_window(self, scope_id: str) -> AsyncIterator[bool]:
+        """A new background job must not start inside a committed pause."""
+        if not (await self.profile_for(scope_id)).daytime_recovery:
+            yield True
+            return
+        if not isinstance(self.store, AtomicIngestStore):
+            raise RuntimeError("daytime recovery requires transactional storage")
+        async with self.store.ingest_transaction(scope_id, scope_id):
+            state = await self.homeostasis.load_state(scope_id)
+            yield not state.resting_at(self.clock.now_utc().timestamp())
 
     async def complete_intention(
         self,
