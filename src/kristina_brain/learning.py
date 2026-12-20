@@ -5,11 +5,11 @@ nightly drift of mode baselines, Bayesian trust of priors), but nothing fed it:
 reward came only from callers of /v1/sleep and sleep never ran on its own. This
 module closes the loop, behind ``PersonaProfile.adaptive_learning`` (off by default):
 
-1. **Outcome reward.** After a proactive message, the first user reply within
+1. **Outcome reward.** After a confirmed proactive delivery, the first user reply within
    ``learning_reply_window_hours`` yields a reward from its tone and latency
    (fast warm reply -> positive, irritated reply -> negative); no reply within the
-   window counts as ``IGNORED_REWARD``. Each proactive message is evaluated once.
-2. **Credit assignment.** Committing a proactive send pulses the outreach pathway
+   window counts as ``IGNORED_REWARD``. Only the latest delivery is eligible, at most once.
+2. **Credit assignment.** Confirming a proactive delivery pulses the outreach pathway
    (silence -> rapport drive -> outreach gate), so the eligibility traces that the
    sleep rule multiplies by the reward sit exactly on the synapses that caused it.
 3. **Automatic sleep.** A heartbeat during the agent's quiet hours runs consolidation

@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -49,8 +51,10 @@ class DurableIntentionEngine:
         *,
         clock: ClockProvider | None = None,
         default_ttl_minutes: int = 45,
+        claim_window: Callable[[str], AbstractAsyncContextManager[bool]] | None = None,
     ) -> None:
         self.store = store
+        self._claim_window = claim_window
         self.clock: ClockProvider = clock or SystemClock("UTC")
         self.default_ttl_minutes = max(1, int(default_ttl_minutes))
 
@@ -89,6 +93,12 @@ class DurableIntentionEngine:
 
     async def claim_next_planned(self, scope_id: str, *, run_ttl_minutes: int = 15) -> DurableIntention | None:
         """Переводит ближайшее planned-намерение в running с новым дедлайном выполнения."""
+        if self._claim_window is None:
+            return await self._claim(scope_id, run_ttl_minutes)
+        async with self._claim_window(scope_id) as allowed:
+            return await self._claim(scope_id, run_ttl_minutes) if allowed else None
+
+    async def _claim(self, scope_id: str, run_ttl_minutes: int) -> DurableIntention | None:
         now = self.clock.now_utc()
         await self.store.expire_overdue_intentions(scope_id, now.isoformat())
         run_due = now + timedelta(minutes=max(1, run_ttl_minutes))
