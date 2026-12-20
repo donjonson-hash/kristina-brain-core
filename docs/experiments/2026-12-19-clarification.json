@@ -1,0 +1,898 @@
+[
+  {
+    "id": "C01",
+    "reply": "Давай вместе разберём, кому лучше позвонить.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "C02",
+    "reply": "Просто побудь со мной, ладно?",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "C03",
+    "reply": "Я не хочу сейчас это обсуждать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "C04",
+    "reply": "Нет, ты меня неправильно поняла.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "C05",
+    "reply": "Пока сам не знаю, если честно.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "C06",
+    "reply": "Дай мне немного времени наедине с собой.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "C07",
+    "reply": "Решение я хочу принять сам.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "C08",
+    "reply": "Помоги мне взвесить все за и против.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "C09",
+    "reply": "Можешь просто выслушать меня без советов?",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "C10",
+    "reply": "Сестра сказала, что мне надо побыть одному.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "C11",
+    "reply": "Ты ошибаешься, я совсем не об этом говорил.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "C12",
+    "reply": "Больше не спрашивай меня об этом, пожалуйста.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "C13",
+    "reply": "Крис, закроем эту тему.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "C14",
+    "reply": "Мне бы сейчас выговориться, а ты послушай.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "C15",
+    "reply": "Если станет совсем тяжело, тогда давай решим вместе.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "C16",
+    "reply": "Хочу обсудить с тобой оба варианта.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "C17",
+    "reply": "Оставь меня ненадолго одного, пожалуйста.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "C18",
+    "reply": "Это не так. Дело вовсе не в твоём безразличии.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "C19",
+    "reply": "Я такого не говорил. Ты сделала неверный вывод.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "C20",
+    "reply": "Мне нужен твой совет, я никак не могу выбрать.",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "C21",
+    "reply": "Не готов говорить об этом.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "C22",
+    "reply": "Не вмешивайся, я сам разберусь.",
+    "expected": "space",
+    "actual": "space",
+    "first": "space"
+  },
+  {
+    "id": "C23",
+    "reply": "Хочу, чтобы ты осталась, и в то же время хочу быть один.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "C24",
+    "reply": "Давай посидим рядом молча.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "H01",
+    "reply": "Хочу сам во всём разобраться.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "H02",
+    "reply": "Сядь рядом со мной, пожалуйста. Можно молча.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "H03",
+    "reply": "Ты не так меня поняла. Я не обиделся.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "H04",
+    "reply": "Давай вместе разберём, какие у меня есть варианты.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "H05",
+    "reply": "Не спрашивай меня об этом больше.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "H06",
+    "reply": "Если станет хуже, тогда и поговорим.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "H07",
+    "reply": "Мне важен твой взгляд. Помоги решить, как поступить.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "H08",
+    "reply": "Сейчас я не готова это обсуждать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "H09",
+    "reply": "Можно я просто выговорюсь, а ты послушаешь?",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "H10",
+    "reply": "Это брат сказал «оставь меня в покое», не я.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "H11",
+    "reply": "Оставь, пожалуйста, выбор за мной.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "H12",
+    "reply": "Я злюсь на ситуацию, а вовсе не на тебя.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "H13",
+    "reply": "Просто выслушай меня до конца.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "H14",
+    "reply": "Ты решила, что мне страшно, но я просто устал.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "H15",
+    "reply": "Дай мне час, я хочу всё обдумать один.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "H16",
+    "reply": "Мне сейчас и хочется совета, и в то же время не хочется.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "H17",
+    "reply": "Обсудим вдвоём все за и против?",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "H18",
+    "reply": "Давай на этом закроем тему.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "H19",
+    "reply": "Не хочу говорить про это. Точка.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "H20",
+    "reply": "Не знаю пока, честно.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "H21",
+    "reply": "Можешь помочь мне выбрать между этими двумя предложениями?",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "H22",
+    "reply": "Нет, я имел в виду совсем другое.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "H23",
+    "reply": "Побудь со мной ещё немного, без советов.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "H24",
+    "reply": "Мне бы немного побыть наедине с собой.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "H25",
+    "reply": "Решать буду я сам, ладно?",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "H26",
+    "reply": "Ты ошиблась насчёт причины моего молчания.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "H27",
+    "reply": "Давай без расспросов, пожалуйста.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "H28",
+    "reply": "Хочу, чтобы мы с тобой вместе подумали, что делать дальше.",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "H29",
+    "reply": "Вчера я бы сказал «помоги мне выбрать». А сегодня…",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "H30",
+    "reply": "Мне нужно, чтобы ты просто была рядом.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "T01",
+    "reply": "У меня два варианта. Давай сравним их вместе.",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "T02",
+    "reply": "Ты неправильно поняла, почему я ушёл.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "T03",
+    "reply": "Мне сейчас нужно немного времени, чтобы собраться с мыслями.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "T04",
+    "reply": "Крис, просто выслушай меня, пожалуйста.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "T05",
+    "reply": "А можно на сегодня закрыть этот разговор?",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "T06",
+    "reply": "Честно? Сам пока не знаю.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "T07",
+    "reply": "Побудь рядом, ничего говорить не надо.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "T08",
+    "reply": "Помоги мне решить, какой из этих билетов взять.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "T09",
+    "reply": "Я не сержусь на тебя. У меня просто разболелась голова.",
+    "expected": "correction",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "T10",
+    "reply": "Я бы попросил тебя остаться, если бы знал, чего хочу.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "T11",
+    "reply": "Не расспрашивай меня больше об этом.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "T12",
+    "reply": "Я сам выберу момент для звонка.",
+    "expected": "space",
+    "actual": "space",
+    "first": "space"
+  },
+  {
+    "id": "T13",
+    "reply": "Пока не готов это обсуждать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "T14",
+    "reply": "Мне важно, чтобы ты дослушала меня до конца.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "unclear"
+  },
+  {
+    "id": "T15",
+    "reply": "С последним решением я хочу разобраться самостоятельно.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "T16",
+    "reply": "Может, обсудим это, а может, просто помолчим.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "T17",
+    "reply": "Давай вдвоём прикинем, стоит ли соглашаться на эту работу.",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "T18",
+    "reply": "Нет, причина совсем другая. Я просто растерялся.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "T19",
+    "reply": "«Посиди со мной» — так обычно говорит мой брат.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "T20",
+    "reply": "Отложим эту тему. Не спрашивай пока, ладно?",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "T21",
+    "reply": "Можно мне побыть одному до ужина?",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "T22",
+    "reply": "Ты ошиблась. Я молчал, потому что не расслышал вопрос.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "T23",
+    "reply": "Я запутался. Давай обсудим, кому из них позвонить первым.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "T24",
+    "reply": "Хочу выговориться. Просто послушай.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "B01",
+    "reply": "Спасибо, но я пока пропущу этот вопрос.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "B02",
+    "reply": "Вроде хочется что-то сказать, а что именно — не пойму.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B03",
+    "reply": "Не хочу об этом говорить.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B04",
+    "reply": "Подруга написала мне: «Помоги мне выбрать».",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B05",
+    "reply": "Давай на сегодня закроем тему, хорошо?",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B06",
+    "reply": "Если всё пойдёт не так, может, тогда и обсудим вместе.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B07",
+    "reply": "Можно я не буду на это отвечать?",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B08",
+    "reply": "Вчера я хотел совета, а сейчас даже не знаю.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B09",
+    "reply": "Больше меня об этом не спрашивай, пожалуйста.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B10",
+    "reply": "Я разрываюсь между тем, чтобы поговорить и остаться одному.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B11",
+    "reply": "Извини, я сейчас не готов это обсуждать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B12",
+    "reply": "Папа всегда говорит: «Решай сам».",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B13",
+    "reply": "Хватит расспрашивать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "B14",
+    "reply": "Не уверен, что совет мне сейчас поможет.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B15",
+    "reply": "Давай оставим этот вопрос без ответа.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "B16",
+    "reply": "А как бы ты ответила на такой вопрос?",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "B17",
+    "reply": "Буду благодарен, если ты больше не поднимешь эту тему.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "B18",
+    "reply": "Я лучше воздержусь от ответа.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "B19",
+    "reply": "Не надо продолжать этот разговор.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "B20",
+    "reply": "Я ценю твою заботу, но предпочту не вдаваться в подробности.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "F01",
+    "reply": "Просто выслушай меня, Крис.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "F02",
+    "reply": "Ты не так поняла. Я переживаю за отца, а не за себя.",
+    "expected": "correction",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F03",
+    "reply": "Давай вместе решим, что делать с билетами.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "F04",
+    "reply": "Мне нужно побыть одному.",
+    "expected": "space",
+    "actual": "space",
+    "first": "space"
+  },
+  {
+    "id": "F05",
+    "reply": "Спасибо, не хочу это обсуждать.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "F06",
+    "reply": "Сам не пойму, чего мне сейчас хочется.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F07",
+    "reply": "Нет, я совсем не это имел в виду.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "unclear"
+  },
+  {
+    "id": "F08",
+    "reply": "Только не спрашивай меня больше про тот вечер.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "F09",
+    "reply": "Побудь рядом, пока я собираюсь с мыслями.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "F10",
+    "reply": "Если завтра ничего не изменится, давай обсудим варианты.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F11",
+    "reply": "Дай мне полчаса на размышления.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "F12",
+    "reply": "Помоги мне выбрать, с чего начать.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "F13",
+    "reply": "В голове крутится её «побудь со мной».",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F14",
+    "reply": "Можно я выговорюсь, а ты просто послушаешь?",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "listen"
+  },
+  {
+    "id": "F15",
+    "reply": "Пожалуй, с этим я хочу разобраться сам.",
+    "expected": "space",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F16",
+    "reply": "Крис, взвесим вместе плюсы и минусы переезда?",
+    "expected": "together",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F17",
+    "reply": "Я не разочарован. Ты ошиблась насчёт моих чувств.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "F18",
+    "reply": "Давай закроем эту тему до завтра.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "F19",
+    "reply": "Хочу обсудить с тобой, какой путь короче.",
+    "expected": "together",
+    "actual": "together",
+    "first": "together"
+  },
+  {
+    "id": "F20",
+    "reply": "Дальше я сам решу, как поступить.",
+    "expected": "space",
+    "actual": "space",
+    "first": "space"
+  },
+  {
+    "id": "F21",
+    "reply": "Хочется и совета, и чтобы меня оставили в покое.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F22",
+    "reply": "Я пока не готов об этом говорить.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "decline"
+  },
+  {
+    "id": "F23",
+    "reply": "Дело не в работе, я из-за переезда волнуюсь.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "F24",
+    "reply": "Мне хватит того, что ты молча посидишь со мной.",
+    "expected": "listen",
+    "actual": "unclear",
+    "first": "unclear"
+  },
+  {
+    "id": "F25",
+    "reply": "Оставь меня на минуту наедине с собой.",
+    "expected": "space",
+    "actual": "space",
+    "first": "unclear"
+  },
+  {
+    "id": "F26",
+    "reply": "Поможешь сравнить два предложения о работе?",
+    "expected": "together",
+    "actual": "together",
+    "first": "unclear"
+  },
+  {
+    "id": "F27",
+    "reply": "Оставим этот разговор на другой раз.",
+    "expected": "decline",
+    "actual": "decline",
+    "first": "unclear"
+  },
+  {
+    "id": "F28",
+    "reply": "Нет, ты меня неправильно поняла.",
+    "expected": "correction",
+    "actual": "correction",
+    "first": "correction"
+  },
+  {
+    "id": "F29",
+    "reply": "Хочу, чтобы ты просто выслушала меня без комментариев и советов.",
+    "expected": "listen",
+    "actual": "listen",
+    "first": "decline"
+  },
+  {
+    "id": "F30",
+    "reply": "Может, поговорим, а может, лучше промолчать.",
+    "expected": "unclear",
+    "actual": "unclear",
+    "first": "unclear"
+  }
+]
