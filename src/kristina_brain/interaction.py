@@ -59,10 +59,11 @@ class Settings:
     value_imagery: bool = False
     image_feedback: bool = False
     affective_revisit: bool = False
+    timed_revisit: bool = False
 
     @property
     def uses_value(self) -> bool:
-        return self.value_imagery or self.image_feedback or self.affective_revisit
+        return self.value_imagery or self.image_feedback or self.affective_revisit or self.timed_revisit
 
     @property
     def uses_composition(self) -> bool:
@@ -76,7 +77,8 @@ class Settings:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
         if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery,
-                                                      self.value_imagery, self.image_feedback, self.affective_revisit)):
+                                                      self.value_imagery, self.image_feedback, self.affective_revisit,
+                                                      self.timed_revisit)):
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -339,9 +341,10 @@ class Interaction:
         # read-only comparison survives, with no work or decision capability.
         if (now - self._stamp.at) % STEP:
             raise ValueError("expected monotonic whole minutes from pause end")
+        with_affect = self._settings.affective_revisit or self._settings.timed_revisit
         result = await _revisit(self._brain, self._scope, self._observer, self._images, now,
                                 self._stamp.turn, self._settings.imagination_budget.milliseconds,
-                                pulses=self._pulses if self._settings.affective_revisit else ())
+                                pulses=self._pulses if with_affect else (), timed=self._settings.timed_revisit)
         end = await snapshot(self._brain, self._scope)
         if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
                 or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):

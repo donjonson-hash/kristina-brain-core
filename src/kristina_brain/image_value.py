@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from itertools import combinations
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .clock import FixedClock
 from .composition import _INDEX, _LIMIT, _ROLES, Composition, Image, _assemble, _labels
 from .engine import BrainEngine, _contact_gap
 from .image_affect import _contributions, _overlay, _Pulse
-from .private_intention import HORIZON
+from .private_intention import DWELL, HORIZON, STEP
 from .respite import advance
 from .state_store import SnapshotStore
 from .thought_interest import _FLOOR, _MARGIN, _history, _support
@@ -26,6 +28,8 @@ _HALF_LIFE = timedelta(hours=4)
 # Experimental units of remaining happiness, independent of historical support.
 _JOY_FLOOR = 0.01
 _JOY_MARGIN = 0.0025
+# A moderate joy response after two half-lives sets the reference rate.
+_REFERENCE_JOY = 0.025
 Status = Literal["waiting", "returned", "weak", "tie", "spent", "expired", "quiet", "incomplete", "timeout"]
 
 
@@ -54,6 +58,7 @@ class Revisit:
     variation: Composition | None = field(default=None, repr=False)
     _superseded: asyncio.Event = field(default_factory=asyncio.Event, compare=False, repr=False)
     basis: Literal["history", "affect"] | None = None
+    selected_at: datetime | None = None
 
     @property
     def image(self) -> Image | None:
@@ -108,39 +113,15 @@ def _from_affect(
     return Revisit("returned", capacity, options, traces[lead], now, basis="affect")
 
 
-async def _compare(
-    brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
-    pulses: tuple[_Pulse, ...],
+def _rank(
+    traces: tuple[_Trace, ...], pulses: tuple[_Pulse, ...], now: datetime, baseline: dict[str, float],
+    daily: dict[str, dict[date, bool]], capacity: float,
 ) -> Revisit:
-    if not isinstance(brain.store, SnapshotStore):
-        return Revisit("incomplete")
-    async with brain.store.read_snapshot():
-        reader = BrainEngine(brain.store, profile=brain.profile, clock=FixedClock(now))
-        profile = await reader.profile_for(scope)
-        schedule = await reader.store.get_proactive_schedule(scope)
-        fast = reader.emotions.project_state(
-            scope, await reader.store.load_fast_state(scope), at=now, profile=profile,
-            hours_since_contact=_contact_gap(schedule, now),
-        )
-        local = await reader.homeostasis.load_state(scope)
-        if fast["is_night"] or local.resting_at(now.timestamp()):
-            return Revisit("quiet")
-        advance(local, now, quiet=False)
-        capacity = float(fast["state"]["curiosity"]) * local.energy.v_cognitive * max(0.0, 1 - local.pressure)
-        state = await reader.store.get_expectation_state(scope) or {}
-        entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
-        if len(entries) > _LIMIT:
-            return Revisit("incomplete")
-        try:
-            daily = _history(entries, observer, int(state.get("scene_cleared_at", 0)), turn, now,
-                             classify=_pair, observed_by=traces[0].at)
-        except ValueError:
-            return Revisit("incomplete")
     # A skipped appraisal leaves no pulse. Match the unique formation minute,
     # not the position in the (possibly shorter) sequence of accepted reactions.
     joy = {}
     if pulses:
-        full = _overlay(fast["state"], now, pulses)
+        full = _overlay(baseline, now, pulses)
         joy = {c.created_at: max(0.0, c.delta["happiness"]) for c in _contributions(full, pulses)}
     options = tuple(_value(t, daily, capacity, now, joy.get(t.at)) for t in traces)
     order = sorted(range(len(options)), key=lambda i: -options[i].score)
@@ -151,22 +132,103 @@ async def _compare(
         return Revisit("weak", capacity, options)
     if len(order) > 1 and options[lead].score - options[order[1]].score < _MARGIN:
         return Revisit("tie", capacity, options)
+    return Revisit("returned", capacity, options, traces[lead], now, basis="history")
+
+
+async def _first_choice(start: datetime, now: datetime, evaluate: Callable[[datetime], Revisit]) -> Revisit:
+    """Replay only elapsed minutes. No poll history, extra drift, future samples or writes."""
+    previous = None
+    credit = 0.0
+    for minute in range((now - start) // STEP + 1):
+        if minute % 8 == 0:
+            await asyncio.sleep(0)  # Bound CPU work between cancellation points.
+        at = start + minute * STEP
+        result = evaluate(at)
+        if result.status == "incomplete":
+            return result
+        if result._selected is None:
+            previous, credit = None, 0.0
+        else:
+            identity = (result.created_at, result.basis)
+            if previous != identity:
+                previous, credit = identity, 0.0
+            option = next(v for v in result.options if v.created_at == result.created_at)
+            if result.basis == "affect":
+                rate = result.capacity * min(1.0, (option.joy or 0.0) / _REFERENCE_JOY)
+            else:
+                rate = option.score
+            credit += rate
+            if credit >= DWELL / STEP:
+                return replace(result, _at=now, selected_at=at)
+    if result._selected is not None:
+        # No capability, source or image until sufficient sustained attention.
+        return Revisit("waiting", result.capacity, result.options)
+    return result
+
+
+async def _compare(
+    brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
+    pulses: tuple[_Pulse, ...], *, timed: bool,
+) -> Revisit:
+    if not isinstance(brain.store, SnapshotStore):
+        return Revisit("incomplete")
+    async with brain.store.read_snapshot():
+        reader = BrainEngine(brain.store, profile=brain.profile, clock=FixedClock(now))
+        profile = await reader.profile_for(scope)
+        schedule = await reader.store.get_proactive_schedule(scope)
+        raw = await reader.store.load_fast_state(scope)
+        local = await reader.homeostasis.load_state(scope)
+
+        def project(at: datetime) -> dict[str, Any]:
+            return reader.emotions.project_state(
+                scope, raw, at=at, profile=profile, hours_since_contact=_contact_gap(schedule, at),
+            )
+
+        current = project(now)
+        if current["is_night"] or local.resting_at(now.timestamp()):
+            return Revisit("quiet")
+        state = await reader.store.get_expectation_state(scope) or {}
+        reset = int(state.get("scene_cleared_at", 0))
+        entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
+        if len(entries) > _LIMIT:
+            return Revisit("incomplete")
+
+    def history(at: datetime) -> dict[str, dict[date, bool]]:
+        return _history(entries, observer, reset, turn, at, classify=_pair, observed_by=traces[0].at)
+
+    def evaluate(at: datetime) -> Revisit:
+        fast = current if at == now else project(at)
+        if fast["is_night"] or local.resting_at(at.timestamp()):
+            return Revisit("quiet")
+        physiology = deepcopy(local) if timed else local
+        advance(physiology, at, quiet=False)
+        capacity = float(fast["state"]["curiosity"]) * physiology.energy.v_cognitive * max(0.0, 1 - physiology.pressure)
+        try:
+            daily = history(at)
+        except ValueError:
+            return Revisit("incomplete")
+        return _rank(traces, pulses, at, fast["state"], daily, capacity)
+
+    result = await _first_choice(traces[-1].at + _DELAY + STEP, now, evaluate) if timed else evaluate(now)
+    chosen = result._selected
+    if not chosen or result.basis != "history":
+        return result
+    daily = history(result.selected_at or now)
     # Only after fixing the winner, look for a different impression linked
     # to its activity or place. Neither candidate can influence the return.
-    chosen = traces[lead]
     scene = chosen.image
     prefixes = (f"activity={scene.activity.value}|detail=", f"place={scene.place.value}|detail=")
     supported = frozenset(label.split("|detail=")[1] for label, days in daily.items()
                           if label.startswith(prefixes) and _support(len(days), sum(days.values())) > 0)
-    variant = _assemble(entries, observer, anchor=scene.place.source_id, reset=int(state.get("scene_cleared_at", 0)),
+    variant = _assemble(entries, observer, anchor=scene.place.source_id, reset=reset,
                         turn=turn, now=chosen.at, seen=frozenset(t.image.key for t in traces), seed=chosen.source.seed,
                         original=scene, supported=supported)
-    return Revisit("returned", capacity, options, chosen, now, variant, basis="history")
+    return replace(result, variation=variant)
 
 
 async def _revisit(
     brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
-    milliseconds: int, *, pulses: tuple[_Pulse, ...] = (),
+    milliseconds: int, *, pulses: tuple[_Pulse, ...] = (), timed: bool = False,
 ) -> Revisit:
     if not traces:
         return Revisit("spent")
@@ -179,7 +241,7 @@ async def _revisit(
     deadline = asyncio.timeout(milliseconds / 1000)
     try:
         async with deadline:
-            return await _compare(brain, scope, observer, traces, now, turn, pulses)
+            return await _compare(brain, scope, observer, traces, now, turn, pulses, timed=timed)
     except TimeoutError:
         if not deadline.expired():
             raise

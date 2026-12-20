@@ -35,7 +35,7 @@ async def observation(brain, scope, key, text, cues, appraisal=None):
     return saved["source"]["revision"]
 
 
-async def prepare(brain, scope, case, *, affective_revisit=False):
+async def prepare(brain, scope, case, *, affective_revisit=False, timed_revisit=False):
     brain.clock.set_utc(NOON - timedelta(days=3))
     for day in range(2):
         if day and case != "one_day":
@@ -73,7 +73,8 @@ async def prepare(brain, scope, case, *, affective_revisit=False):
     state = await brain.homeostasis.load_state(scope)
     state.energy.v_cognitive = 0.965
     await brain.homeostasis.save_state(scope, state)
-    settings = Settings(affective_revisit=True) if affective_revisit else Settings(value_imagery=True)
+    settings = Settings(value_imagery=not (affective_revisit or timed_revisit),
+                        affective_revisit=affective_revisit, timed_revisit=timed_revisit)
     cycle = await brain.interaction(scope, observer_id="writer", settings=settings)
     await cycle.recover(rest)
     brain.clock.advance(minutes=15)
