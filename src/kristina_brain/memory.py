@@ -11,7 +11,7 @@ from typing import Any
 
 from .clock import ClockProvider
 from .episodes import capture, consolidate, motifs, tags
-from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids
+from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids, needs_evidence_review
 from .memory_neurons import attend
 from .neuro import NeuromodulatorField
 from .prospective import has_prospect, ready_prospects
@@ -65,12 +65,19 @@ def _episodes(state: Row) -> Iterator[Row]:
     yield from _facts({"facts": legacy}, zone="association")
 
 
-def _experience(state: Row) -> Iterator[Row]:
+def _experience(state: Row, *, automatic: bool) -> Iterator[Row]:
+    # Preserve explicit archive access without feeding unaudited counts into
+    # automatic attention or presenting an old plan as a current motivation.
+    review = needs_evidence_review(state)
+    if review and automatic:
+        return
+    marker = {"review_required": True} if review else {}
     for item in state.get("pending", []):
         yield {
-            "zone": "expectation", "source": "prediction", "event_id": item["source_event_id"],
+            **marker, "zone": "expectation", "source": "prediction", "event_id": item["source_event_id"],
             "revision": item["source_revision"], "cues": [item["key"]],
             "expectation_id": item["expectation_id"], "prediction": item["prediction"],
+            **({"source_origin": item["source_origin"]} if "source_origin" in item else {}),
         }
     # Keep one learned result per key. Withdrawn predictions never teach the policy.
     emitted: set[str] = set()
@@ -80,11 +87,14 @@ def _experience(state: Row) -> Iterator[Row]:
             continue
         emitted.add(key)
         yield {
-            "zone": "outcome", "source": "outcome", "event_id": result["outcome_event_id"],
+            **marker, "zone": "outcome", "source": "outcome", "event_id": result["outcome_event_id"],
             "revision": result.get("outcome_revision", result["source_revision"]),
             "cues": [key], "outcome": result["outcome"],
+            **({"outcome_origin": result["outcome_origin"]} if "outcome_origin" in result else {}),
             "source_event_id": result["source_event_id"], "belief": state["beliefs"][key],
         }
+    if review:
+        return
     goals = state.get("goals", {})
     active = goals.get("active")
     if active:
@@ -139,7 +149,7 @@ class UnifiedMemory:
                 # Avoid materializing the entire archive on each quiet heartbeat.
                 rows = list(_facts(state.get("scene", {}), zone="scene"))
             else:
-                rows = [*_episodes(state), *_experience(state), *ready]
+                rows = [*_episodes(state), *_experience(state, automatic=automatic), *ready]
             if routing:
                 # The scene can also project a synthetic lead into episodic associations.
                 rows = [row for row in rows if row["source"] != "synthetic"]

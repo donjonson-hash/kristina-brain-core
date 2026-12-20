@@ -33,7 +33,7 @@ from .packs import AI_COMPANION_PACK, B2B_CSM_PACK, GAME_NPC_PACK, VERTICAL_PACK
 from .postgres_store import AsyncPostgresStateStore, create_state_store
 from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, BigFiveTraits, ModeSpec, PersonaProfile
-from .provenance import MemoryInterpretation, MemorySource
+from .provenance import MemoryInterpretation, MemorySource, RevisionRef, WorkRevision
 from .shadow import AsyncShadowTelemetryStore
 from .sleep import DreamSeed, SleepConsolidationReport, SleepConsolidationWorker
 from .state_store import (
@@ -41,6 +41,7 @@ from .state_store import (
     ProactiveScheduleRecord,
     StateStore,
 )
+from .work_revisions import WorkEntry, WorkVersions
 from .world import WorldStateAnchor, resolve_iana_timezone
 
 __all__ = [
@@ -86,6 +87,10 @@ __all__ = [
     "BrainEngine",
     "MemorySource",
     "MemoryInterpretation",
+    "RevisionRef",
+    "WorkRevision",
+    "WorkEntry",
+    "WorkVersions",
     "ColdStartPrior",
     "DreamSeed",
     "NeuromodulatorField",

@@ -7,7 +7,10 @@ Claude Desktop, Cursor или любому MCP-совместимому аген
 Инструменты (tools):
 - brain_get_state: получить вектор 7 быстрых эмоций, 3 доминирующие медленные моды и строку контекста для LLM.
 - brain_ingest_event: применить входящее событие с идемпотентностью по event_id.
+- brain_preview_proactive: сравнить варианты решения без рабочего такта и отправки.
 - brain_decide_proactive: выполнить такт политики проактивности/тишины и записать shadow-телеметрию.
+- brain_confirm_proactive_delivery: подтвердить доставку по квитанции транспорта.
+- brain_cancel_proactive_slot: закрыть резерв после отмены отправки.
 - brain_shadow_summary: получить сводку расхождений ShadowDecisionReport без PII.
 """
 
@@ -19,16 +22,29 @@ import os
 import sys
 from typing import Any
 
+from pydantic import Field
+
 from ._version import __version__
-from .appraisal import Appraisal
 from .drydock_bridge import export_shipit_bundle
 from .engine import BrainEngine
 from .homeostasis import NeurotransmitterPool, NociceptivePulse
+from .ingest import IngestEvent, Intensity
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .packs import load_vertical_pack
 from .postgres_store import create_state_store
+from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .subagent_bus import verify_bus_receipt
+
+
+class _IngestArguments(IngestEvent):
+    # Preserve the original intensity of an explicit MCP reaction.
+    intensity: Intensity = 0.5
+
+
+class _PreviewArguments(PreviewRequest):
+    scope_id: str = Field(default="default", pattern=r"\S")
+
 
 MCP_TOOLS_SCHEMA = [
     {
@@ -43,31 +59,49 @@ MCP_TOOLS_SCHEMA = [
     },
     {
         "name": "brain_ingest_event",
-        "description": "Idempotently apply a user/environment event to fast emotions, 12 slow modes, and activity timers.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["scope_id", "event_id", "user_input"],
-            "properties": {
-                "scope_id": {"type": "string"},
-                "event_id": {"type": "string"},
-                "user_input": {"type": "string"},
-                "reaction": {
-                    "type": "string",
-                    "enum": ["curiosity", "warmth", "concern", "frustration", "neutral"],
-                },
-                "intensity": {"type": "number", "minimum": 0.0, "maximum": 1.0, "default": 0.5},
-                "reflection": {"type": "string", "default": ""},
-            },
-        },
+        "description": "Apply an event once. Omit reaction to let the engine assess it, with neutral fallback.",
+        "inputSchema": _IngestArguments.model_json_schema(),
+    },
+    {
+        "name": "brain_preview_proactive",
+        "description": "Compare outreach decisions on one read-only snapshot. No live tick, reservation or delivery.",
+        "inputSchema": _PreviewArguments.model_json_schema(),
     },
     {
         "name": "brain_decide_proactive",
-        "description": "Run proactive outreach vs silence policy gate with persistent cooldowns and PII-free shadow A/B telemetry.",
+        "description": "Run a live tick. commit_proactive_send reserves a slot. Use brain_preview_proactive for experiments.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "scope_id": {"type": "string", "default": "default"},
                 "commit_proactive_send": {"type": "boolean", "default": False},
+            },
+        },
+    },
+    {
+        "name": "brain_confirm_proactive_delivery",
+        "description": "Confirm delivery using a real transport receipt. Retry with the same reservation_id and delivery_id.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope_id", "reservation_id", "delivery_id"],
+            "properties": {
+                "scope_id": {"type": "string", "minLength": 1},
+                "reservation_id": {"type": "string", "minLength": 1, "maxLength": 256},
+                "delivery_id": {"type": "string", "minLength": 1, "maxLength": 256},
+            },
+        },
+    },
+    {
+        "name": "brain_cancel_proactive_slot",
+        "description": "Close a reservation when sending was cancelled or delivery definitively failed.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope_id", "reservation_id"],
+            "properties": {
+                "scope_id": {"type": "string", "minLength": 1},
+                "reservation_id": {"type": "string", "minLength": 1, "maxLength": 256},
             },
         },
     },
@@ -430,33 +464,37 @@ class BrainMCPServer:
             }
 
         if name == "brain_ingest_event":
-            scope_id = str(args["scope_id"])
-            event_id = str(args["event_id"])
-            user_input = str(args["user_input"])
-            explicit_reaction = args.get("reaction")
-            appraisal = (
-                Appraisal(
-                    reaction=str(explicit_reaction),
-                    intensity=float(args.get("intensity", 0.5)),
-                    source_quote=user_input[:100],
-                    interest_action="keep",
-                    topic="mcp_event",
-                    reflection=str(args.get("reflection", "")),
-                )
-                if explicit_reaction is not None or self.engine.appraiser is None
-                else None
-            )
+            event = _IngestArguments.model_validate(args)
             return await self.engine.ingest_message(
-                scope_id=scope_id,
-                event_id=event_id,
-                user_input=user_input,
-                explicit_appraisal=appraisal,
+                scope_id=event.scope_id,
+                event_id=event.event_id,
+                user_input=event.user_input,
+                explicit_appraisal=event.explicit_appraisal(user_input=event.user_input, default_topic="mcp_event"),
+            )
+
+        if name == "brain_preview_proactive":
+            preview_args = _PreviewArguments.model_validate(args)
+            return await self.engine.preview_proactive(
+                preview_args.scope_id, **preview_args.model_dump(exclude={"scope_id"}, exclude_unset=True),
             )
 
         if name == "brain_decide_proactive":
             scope_id = str(args.get("scope_id", "default"))
-            commit = bool(args.get("commit_proactive_send", False))
+            commit = args.get("commit_proactive_send", False)
+            if not isinstance(commit, bool):
+                raise ValueError("commit_proactive_send must be a boolean")
             return await self.engine.heartbeat_tick(scope_id, commit_proactive_send=commit)
+
+        if name in ("brain_confirm_proactive_delivery", "brain_cancel_proactive_slot"):
+            confirm = name == "brain_confirm_proactive_delivery"
+            fields = {"scope_id", "reservation_id", "delivery_id"} if confirm else {"scope_id", "reservation_id"}
+            if args.keys() != fields or not all(isinstance(v, str) and v.strip() for v in args.values()):
+                raise ValueError(f"Expected non-empty strings for {sorted(fields)}")
+            if confirm:
+                return await self.engine.confirm_proactive_delivery(
+                    args["scope_id"], reservation_id=args["reservation_id"], delivery_id=args["delivery_id"],
+                )
+            return await self.engine.cancel_proactive_slot(args["scope_id"], reservation_id=args["reservation_id"])
 
         if name == "brain_get_world_context":
             scope_id = str(args.get("scope_id", "default"))
