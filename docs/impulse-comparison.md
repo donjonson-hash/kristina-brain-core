@@ -29,3 +29,57 @@ Compare the focus and the most recently observed topic at full time precision
 before revealing the reply. Both may abstain, neither gets credit for abstaining.
 Count hits over all unambiguous trials, coverage, and paired wins on disagreements.
 No selecting the best minute afterwards. Report order pairs separately.
+
+## Observations · 20 December 2026
+
+The [design commit](https://github.com/donjonson-hash/kristina-brain-core/commit/3bf4ad0ebc001f43ac678400e37dcead1e8b522e)
+preceded the responses. Forecasts were computed on eight fresh SQLite stores
+before elicitation and committed with the outcomes afterwards. Each participant
+was a fresh Codex session with no inherited conversation. The operator manually
+transferred prompts, transcribed and labeled replies with access to forecasts.
+No blind adjudication or independent human sample. The model sees the two
+news items and the clock, not the assigned probabilities or appraisals.
+
+| Scene and time after rest | Order | Impulse | Most recent | First topic |
+| --- | --- | --- | --- | --- |
+| Pier +8 | AB | A | B | B |
+| Pier +8 | BA | A | A | B |
+| Pier +32 | AB | B | B | B |
+| Pier +32 | BA | B | A | B |
+| Studio +8 | AB | A | B | A |
+| Studio +8 | BA | A | A | B |
+| Studio +32 | AB | B | B | A |
+| Studio +32 | BA | B | A | A |
+
+Both methods covered 8/8 and hit 3/8. Four disagreements split 2–2.
+Both were wrong on three of the four agreements. The photo appeared in all
+four pier responses. The studio appeared in three of four studio responses.
+Three of four reversed-order pairs retained the same topic. The two time
+points use different participants, so these are not within-person changes.
+We saw no advantage over recency. These are two scripted histories in one
+model family, not eight independent histories from a deployed Kristina.
+A future holdout should cross emotional marking with topic content, keep
+coefficients frozen and log eligibility before observing the first choice.
+
+## Reproduction
+
+With the repository installed in editable mode, run:
+
+- `python examples/impulse_comparison.py --prompts` to print the stimuli.
+  Only the text following each trial ID goes to a new participant.
+- `python examples/impulse_comparison.py` to regenerate forecasts without responses.
+- `python examples/impulse_comparison.py --score` to check the regenerated
+  [forecasts](experiments/2026-12-20-topic-forecasts.json) before loading
+  [responses and labels](experiments/2026-12-20-topics.json). This replays
+  scoring only. Fresh participants may respond differently.
+
+Use `compare_topics(brain, watch, pause)` on a fixed clock with the original
+receipt returned by `choose_respite`. Open the watch on the same tick.
+The host must keep the setup unchanged between calls and audit for prompts
+and scheduled stimuli separately. Late watches, stale windows, sleep, rest
+and fewer than two distinct sources are excluded by raising ValueError.
+Each topic here corresponds to a single observation. Exact timestamp ties
+abstain for recency. A zero-strength trace remains eligible for recency.
+Repeated expectations on one source count once for source coverage. The
+original expectation-level competition is unchanged, including conflicts
+between two expectations on one source. No new heartbeat or worker path.

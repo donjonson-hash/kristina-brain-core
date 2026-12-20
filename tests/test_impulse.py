@@ -10,7 +10,7 @@ import pytest
 from test_preview_isolation import PROFILE, session, snapshot
 
 from kristina_brain import Appraisal, MemorySource
-from kristina_brain.impulse import begin_watch, preview_impulse
+from kristina_brain.impulse import begin_watch, compare_topics, preview_impulse
 from kristina_brain.respite import choose_respite, preview_respite
 
 ENABLED = replace(PROFILE, memory_routing=True, daytime_recovery=True, voluntary_return=True)
@@ -40,7 +40,7 @@ async def pause(brain, scope):
     state = await brain.homeostasis.load_state(scope)
     state.energy.v_cognitive = 0.965
     await brain.homeostasis.save_state(scope, state)
-    await choose_respite(brain, scope, await preview_respite(brain, scope), minutes=30)
+    return await choose_respite(brain, scope, await preview_respite(brain, scope), minutes=30)
 
 
 async def test_repeated_inspection_and_restart_leave_the_same_focus_without_writes(database):
@@ -186,3 +186,51 @@ async def test_earlier_emotional_focus_can_yield_and_both_can_fade_without_a_dec
         faded = await preview_impulse(brain, watch)
         assert faded.status == "quiet" and faded.focus is None
         assert await snapshot(brain.store, scope) == before
+
+
+@pytest.mark.parametrize("gap_us", [0, 1])
+async def test_recency_uses_exact_time_even_for_zero_strength_and_groups_sources(database, gap_us):
+    scope = uuid4().hex
+    async with session(database, ENABLED) as brain:
+        await open_thread(brain, scope)
+        await brain.open_expectation(
+            scope, expectation_id="author", key="identified", source_event_id="arrival", prediction=0.5,
+        )
+        brain.clock.set_utc(brain.clock.now_utc() + timedelta(microseconds=gap_us))
+        await brain.ingest_message(scope_id=scope, event_id="map", user_input="Карта на стене.")
+        await brain.record_memory_source(scope, source=MemorySource(
+            source_id="source.map", event_id="map", observer_id="writer", author_id="editor",
+            channel="observation", kind="observed", occurred_at=brain.clock.now_utc(),
+        ))
+        await brain.open_expectation(
+            scope, expectation_id="certain", key="visible", source_event_id="map", prediction=1.0,
+        )
+        receipt = await pause(brain, scope)
+        watch = await begin_watch(brain, scope, observer_id="writer")
+        before = await snapshot(brain.store, scope)
+        for _ in range(2):
+            brain.clock.advance(minutes=30)
+            pair = await compare_topics(brain, watch, receipt)
+            assert pair.sources == 2 and pair.impulse is None
+            assert pair.recent == ("source.map" if gap_us else None)
+        assert await snapshot(brain.store, scope) == before
+
+
+async def test_comparison_rejects_late_watch_intervention_or_missing_competition(database):
+    scope = uuid4().hex
+    async with session(database, ENABLED) as brain:
+        await open_thread(brain, scope)
+        receipt = await pause(brain, scope)
+        watch = await begin_watch(brain, scope, observer_id="writer")
+        brain.clock.advance(minutes=1)
+        late = await begin_watch(brain, scope, observer_id="writer")
+        with pytest.raises(ValueError, match="daytime"):
+            await compare_topics(brain, watch, receipt)
+        brain.clock.advance(minutes=32)
+        with pytest.raises(ValueError, match="acceptance"):
+            await compare_topics(brain, late, receipt)
+        with pytest.raises(ValueError, match="two different"):
+            await compare_topics(brain, watch, receipt)
+        await brain.ingest_message(scope_id=scope, event_id="knock", user_input="Стук в дверь.")
+        with pytest.raises(ValueError, match="uninterrupted"):
+            await compare_topics(brain, watch, receipt)

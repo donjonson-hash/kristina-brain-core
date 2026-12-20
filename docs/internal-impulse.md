@@ -100,3 +100,5 @@ It does not establish that Kristina independently opened an expectation,
 wanted to return to a manuscript or decided to act. The next comparison
 should keep these parameters fixed, use independently recorded histories
 and score the next freely selected topic against recency alone.
+
+See [First topic after rest](impulse-comparison.md) for the matched recency pilot and its limits.
