@@ -62,11 +62,12 @@ async def seed(brain, past, p, energy):
     return await choose_respite(brain, SCOPE, await preview_respite(brain, SCOPE), minutes=30)
 
 
-async def trial(bits, *, p=0.5, energy=0.965, grid=False):
+async def trial(bits, *, p=0.5, energy=0.965, grid=False, rates=None):
     past = tuple(map(int, bits))
     if len(past) != 24 or set(past) - {0, 1}:
         raise ValueError("expected exactly 24 past outcomes")
-    rates = [Prices(a, b) for a, b in product((0.001, 0.012), (0.002, 0.012))] if grid else [Prices()]
+    if rates is None:
+        rates = [Prices(a, b) for a, b in product((0.001, 0.012), (0.002, 0.012))] if grid else [Prices()]
     with TemporaryDirectory() as directory:
         path = Path(directory) / "trial.db"
         brain = BrainEngine(AsyncSQLiteStateStore(path), profile=PROFILE, clock=FixedClock(AT - timedelta(minutes=49)))
