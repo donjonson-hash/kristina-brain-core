@@ -18,7 +18,7 @@ from .initiative import Observation, Window, WorkTrace, inspect_window, start_wi
 from .intention_cost import Assessment, CostStudy, Prices, _evidence, begin_cost_study
 from .interaction_context import Context as Context
 from .interaction_context import Perspective, read_context
-from .private_intention import HORIZON, STEP, Reading
+from .private_intention import DWELL, HORIZON, STEP, Reading
 from .recovery_choice import Actor, _commit_recovery, request_recovery
 from .respite import RespiteView, preview_respite
 from .return_to_work import ReturnView, _commit_return, preview_return, request_return
@@ -157,6 +157,14 @@ def _brief(frame: Frame, context: str) -> str:
     return "\n".join(parts)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _Second:
+    """Only exclusions, prior visits and the current topic's sustained interest."""
+    trail: _Trail
+    leader: str | None = None
+    credit: float = 0.0
+
+
 class Interaction:
     """One relationship and one break. Reading never implicitly requests a choice."""
 
@@ -175,6 +183,8 @@ class Interaction:
         self._ticket: ReturnView | None = None
         self._closed = False
         self._runner: asyncio.Task[str] | None = None
+        self._allow_second = False
+        self._second: _Second | None = None
         self._original: float | None = None
         self._initial: Frame
         self._last: Frame
@@ -222,7 +232,7 @@ class Interaction:
             raise ValueError("forecast needs a current observed source for this condition")
         return float(item["prediction"])
 
-    async def _imagine(self, trail: _Trail | None = None) -> Preview:
+    async def _imagine(self, trail: _Trail | None = None, *, interest_only: bool = False) -> Preview:
         link = None
         if (trail and self._settings.image_feedback and self._images and self._pulses
                 and self._images[-1].source is self._last.imagination and self._pulses[-1].at == self._last.at
@@ -231,11 +241,12 @@ class Interaction:
             before = _project(self._brain, self._scope, stamp, self._pulses[:-1])
             after = _project(self._brain, self._scope, stamp, self._pulses)
             parent = self._images[-1]
-            link = (parent.source, _feedback(parent.image.key, before, after, len(trail.images)))
+            link = (parent.source, _feedback(parent.image.key, before, after, len(self._images)))
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
                               trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
-                              compose=self._settings.uses_composition, link=link)
+                              compose=self._settings.uses_composition, link=link,
+                              interest_only=interest_only, daytime_only=self._second is not None)
 
     def _check_owner(self) -> None:
         if self._runner is not None and self._runner is not asyncio.current_task():
@@ -335,6 +346,7 @@ class Interaction:
 
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
+        self._second = None
         self._trail = None
         self._images = ()
         self._pulses = ()
@@ -360,15 +372,59 @@ class Interaction:
         if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
                 or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):
             return self._end(now, "stale")
+        if result.status == "returned" and self._allow_second:
+            # Carry exclusions and topic visits, never the first episode’s reward.
+            visits = tuple(t.source.interest.selected.topic for t in self._images
+                           if t.source.interest and t.source.interest.selected and t.source.interest.selected.topic)
+            self._second = _Second(_Trail(visits=visits, images=frozenset(t.image.key for t in self._images)))
+            self._allow_second = False
         if result.status in ("returned", "expired", "incomplete"):
             self._images = ()
         self._stamp, self._trail, self._window = end, None, None
-        self._closed = result.status == "spent"
-        if self._closed or result.status in ("expired", "incomplete"):
+        self._closed = result.status == "spent" and self._second is None
+        if result.status in ("spent", "expired", "incomplete"):
             self._pulses = ()
         if self._last.revisit:
             self._last.revisit._superseded.set()
         self._last = Frame(now, "reflecting", "unavailable", revisit=result)
+        return self._last
+
+    async def _next_episode(self, now: datetime, state: _Second) -> Frame:
+        """The old cost study is over. No synthetic rest, new input, work or outreach."""
+        trail = state.trail
+        opening = not trail.path
+        view = await self._imagine(trail, interest_only=opening)
+        if opening and view.status == "quiet":
+            lead = view.interest.selected if view.interest else None
+            credit = 0.0
+            if lead:
+                credit = lead.score + (state.credit if state.leader == lead.source_id else 0.0)
+            state = _Second(trail, lead.source_id if lead else None, credit)
+            if lead and credit >= DWELL / STEP:
+                view = await self._imagine(trail)
+                if view.status == "imagined" and (not view.interest or view.interest.selected != lead):
+                    return self._end(now, "stale")
+        expected = replace(self._stamp, at=now)
+        if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
+                or await snapshot(self._brain, self._scope) != expected or self._brain.clock.now_utc() != now):
+            return self._end(now, "stale")
+        self._stamp = expected
+        if opening and view.status == "quiet":
+            self._second = state
+            self._last = Frame(now, "between", "unavailable", thought_step="between")
+            return self._last
+        following, step = trail.advance(view)
+        if view.composition and view.composition.status in ("incomplete", "budget"):
+            step, following = "unavailable", None
+        elif view.composition and view.composition.image:
+            image = view.composition.image
+            if image.key in trail.images:
+                return self._end(now, "stale")
+            self._images += (_ImageTrace(now, image, view),)
+        elif opening and view.status == "imagined":
+            step, following = "exhausted", None
+        self._second = _Second(following) if following else None
+        self._last = Frame(now, "second", "unavailable", imagination=view, thought_step=step)
         return self._last
 
     async def _read(self) -> Frame:
@@ -379,14 +435,16 @@ class Interaction:
                 or brain.store is not self._store or not isinstance(brain.clock, FixedClock)
                 or now < self._stamp.at or replace(self._stamp, at=now) != await snapshot(brain, scope)):
             return self._end(now, "stale")
-        if self._last.at == now and (self._last.reading is not None or self._last.revisit is not None):
+        if self._last.at == now and (self._runner is not None or self._last.reading is not None or self._last.revisit is not None):
             return self._last
         until = self._last.recovery.until if self._last.recovery else None
         gap = now - self._stamp.at > STEP
         if self._runner is not None and gap:
             return self._end(now, "stale")
+        if self._second and (not self._last.revisit or self._last.revisit.status == "spent"):
+            return await self._next_episode(now, self._second)
         reflecting = self._runner is not None and self._last.thought_step == "ended"
-        if self._last.revisit is not None or (self._images and until and (reflecting or gap or now - until > HORIZON)):
+        if self._last.revisit is not None or (self._images and (reflecting or (until and (gap or now - until > HORIZON)))):
             return await self._reflect(now)
         row = await study.observe(brain)
         if row.status in ("closed", "stale"):

@@ -1,4 +1,4 @@
-"""One bounded, host-started background episode on a dedicated sandbox clock."""
+"""Bounded, host-started background observation on a dedicated sandbox clock."""
 from __future__ import annotations
 
 import asyncio
@@ -21,6 +21,7 @@ class Tick:
     kind: str
     image: int | None = None
     basis: str | None = None
+    episode: int = 1
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -36,9 +37,12 @@ class Run:
 
 def start(
     cycle: Interaction, *, minutes: int, judge: Judge | None = None, interval_seconds: float = 0.0,
+    second_episode: bool = False,
 ) -> Run:
     """Take over an accepted pause. The caller owns the judge timeout and awaits/cancels the task."""
     clock = cycle._brain.clock
+    if type(second_episode) is not bool:
+        raise ValueError("expected a boolean second-episode switch")
     if type(minutes) is not int or not 1 <= minutes <= 540:
         raise ValueError("expected 1 to 540 model minutes")
     if not math.isfinite(interval_seconds) or interval_seconds < 0:
@@ -54,6 +58,7 @@ def start(
         name="private-imagery",
     )
     _owners[clock] = cycle._runner = task
+    cycle._allow_second = second_episode
 
     def release(done: asyncio.Task[str]) -> None:
         # Also runs if cancelled before the first tick. Never make a partial run resumable.
@@ -71,6 +76,8 @@ async def _drive(
     judge: Judge | None, interval: float, log: list[Tick],
 ) -> str:
     images: list[Image] = []
+    episode = 1
+    offset = 0
     for minute in range(1, minutes + 1):
         await asyncio.sleep(interval)
         if cycle._brain.clock is not clock or clock.now_utc() != began + (minute - 1) * STEP:
@@ -88,14 +95,20 @@ async def _drive(
                 if (result.selected_at != at or not await result.is_current(
                         cycle._brain, cycle._scope, observer_id=cycle._observer)):
                     return "stale"
-                index, = [i for i, image in enumerate(images) if image is result.image]
-                log.append(Tick(minute, "returned", index, result.basis))
+                index, = [i for i, image in enumerate(images, start=offset) if image is result.image]
+                log.append(Tick(minute, "returned", index, result.basis, episode))
             else:
-                log.append(Tick(minute, result.status))
+                log.append(Tick(minute, result.status, episode=episode))
+                if result.status == "spent" and not cycle._closed:
+                    offset += len(images)
+                    images.clear()
+                    continue
                 if result.status in ("timeout", "incomplete", "expired", "spent"):
                     return result.status
         elif view and view.composition and view.composition.image:
             image = view.composition.image
+            if frame.status == "second":
+                episode = 2
             if judge is not None:
                 try:
                     await cycle.appraise_image(frame, judge)
@@ -108,12 +121,13 @@ async def _drive(
                     raise
             if cycle._brain.clock is not clock or clock.now_utc() != at:
                 return "stale"
-            log.append(Tick(minute, "developed" if frame.thought_step == "develop" else "formed", len(images)))
+            log.append(Tick(minute, "developed" if frame.thought_step == "develop" else "formed", offset + len(images),
+                            episode=episode))
             images.append(image)
         else:
             kind = frame.thought_step or frame.status
-            log.append(Tick(minute, kind))
-            if kind in ("timeout", "stopped", "unavailable", "disabled"):
+            log.append(Tick(minute, kind, episode=episode))
+            if kind in ("exhausted", "timeout", "stopped", "unavailable", "disabled"):
                 return kind
             if kind == "ended" and not images:
                 return "quiet"

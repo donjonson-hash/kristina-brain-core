@@ -296,6 +296,7 @@ async def _preview(
     aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
     stop: asyncio.Event | None = None, trail: _Trail | None = None, selective: bool = False,
     compose: bool = False, link: tuple[Preview, Feedback] | None = None,
+    interest_only: bool = False, daytime_only: bool = False,
 ) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
@@ -335,6 +336,8 @@ async def _preview(
                     scope_id, await reader.store.load_fast_state(scope_id), at=now,
                     profile=profile, hours_since_contact=_contact_gap(schedule, now),
                 )
+                if daytime_only and fast["is_night"]:
+                    return Preview("quiet", seed)
                 modes = await reader.modes.snapshot_readonly(scope_id, at=now, custom_specs=profile.custom_modes)
                 chem = NeuromodulatorField.from_brain_state(fast, modes, is_quiet_hours=bool(fast["is_night"]))
                 local = await reader.homeostasis.load_state(scope_id)
@@ -386,6 +389,9 @@ async def _preview(
                     if not pair:
                         status: Literal["unavailable", "quiet"] = "unavailable" if interest.reason == "incomplete" else "quiet"
                         return Preview(status, seed, steps=steps, interest=interest)
+                    if interest_only:
+                        # Read the winning topic without composing or rating a prospective image.
+                        return Preview("quiet", seed, steps=steps, interest=interest)
                     pool = {trace.ref.source_id: trace for trace in pair}
                     starts = (pair[0].ref.source_id,)
                     if compose:
