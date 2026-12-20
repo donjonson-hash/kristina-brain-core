@@ -11,7 +11,7 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, get_args
 
 from .clock import ClockProvider, SystemClock
 from .llm_provider import LLMProvider, LLMProviderError
@@ -19,8 +19,10 @@ from .profile import DEFAULT_PROFILE, PersonaProfile
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_REACTIONS = frozenset({"curiosity", "warmth", "concern", "frustration", "neutral"})
-ALLOWED_INTEREST_ACTIONS = frozenset({"keep", "open", "resolve", "ignore"})
+Reaction = Literal["curiosity", "warmth", "concern", "frustration", "neutral"]
+InterestAction = Literal["keep", "open", "resolve", "ignore"]
+ALLOWED_REACTIONS = frozenset(get_args(Reaction))
+ALLOWED_INTEREST_ACTIONS = frozenset(get_args(InterestAction))
 
 REACTION_ALIASES: Mapping[str, str] = {
     "joy": "warmth",

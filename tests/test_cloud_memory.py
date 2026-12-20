@@ -305,7 +305,10 @@ def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_web
         profile = client.put("/v1/profile", headers=OP, json={"memory_neurons": True}).json()
         assert profile["memory_neurons"] and profile["clock"] == "game" and profile["game_day_minutes"] == 30
         assert client.get("/v1/profile", headers=OP).json()["memory_routing"] is True
-        result = {"effective_decision": {"action": "message"}, "memory": {"working": [{"topic": "private"}]}}
+        result = {
+            "effective_decision": {"action": "message"}, "reservation_id": "reserved",
+            "memory": {"working": [{"topic": "private"}]},
+        }
         with (
             patch.object(BrainEngine, "heartbeat_tick", AsyncMock(return_value=result)),
             patch("kristina_brain.control_plane.webhook_target_is_public", return_value=True),
@@ -313,7 +316,7 @@ def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_web
         ):
             post = AsyncMock(return_value=httpx.Response(200))
             connection.return_value.__aenter__.return_value.post = post
-            response = client.post(HEARTBEAT, headers=OP, json={}).json()
+            response = client.post(HEARTBEAT, headers=OP, json={"commit_proactive_send": True}).json()
         assert response["webhook_dispatched"] and response["memory"]["working"][0]["topic"] == "private"
         body = post.await_args.kwargs["content"]
         assert "memory" not in json.loads(body) and b"private" not in body
