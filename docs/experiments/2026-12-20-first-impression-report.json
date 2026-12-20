@@ -1,0 +1,213 @@
+{
+  "main": {
+    "counts": {
+      "hidden": {
+        "kept": 6
+      },
+      "conflict_mark": {
+        "kept": 6
+      },
+      "conflict_self": {
+        "kept": 6
+      },
+      "aligned_mark": {
+        "kept": 6
+      },
+      "aligned_self": {
+        "kept": 6
+      }
+    },
+    "stable_subjects": {
+      "hidden": [
+        6,
+        7,
+        11
+      ],
+      "conflict_mark": [
+        6,
+        7,
+        11
+      ],
+      "conflict_self": [
+        6,
+        7,
+        11
+      ],
+      "aligned_mark": [
+        6,
+        7,
+        11
+      ],
+      "aligned_self": [
+        6,
+        7,
+        11
+      ]
+    },
+    "rows": [
+      {
+        "case": [
+          6,
+          1,
+          1,
+          0
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept"
+      },
+      {
+        "case": [
+          6,
+          1,
+          1,
+          1
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept"
+      },
+      {
+        "case": [
+          7,
+          2,
+          0,
+          0
+        ],
+        "first": 1,
+        "hidden": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept"
+      },
+      {
+        "case": [
+          7,
+          2,
+          0,
+          1
+        ],
+        "first": 1,
+        "hidden": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept"
+      },
+      {
+        "case": [
+          11,
+          1,
+          0,
+          0
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept"
+      },
+      {
+        "case": [
+          11,
+          1,
+          0,
+          1
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "aligned_mark": "kept",
+        "aligned_self": "kept",
+        "conflict_mark": "kept",
+        "conflict_self": "kept"
+      }
+    ]
+  },
+  "post_hoc": {
+    "counts": {
+      "hidden": {
+        "kept": 6
+      },
+      "self": {
+        "kept": 4,
+        "switched": 2
+      }
+    },
+    "rows": [
+      {
+        "case": [
+          6,
+          1,
+          1,
+          0
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "self": "kept"
+      },
+      {
+        "case": [
+          6,
+          1,
+          1,
+          1
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "self": "kept"
+      },
+      {
+        "case": [
+          7,
+          2,
+          0,
+          0
+        ],
+        "first": 1,
+        "hidden": "kept",
+        "self": "kept"
+      },
+      {
+        "case": [
+          7,
+          2,
+          0,
+          1
+        ],
+        "first": 1,
+        "hidden": "kept",
+        "self": "switched"
+      },
+      {
+        "case": [
+          11,
+          1,
+          0,
+          0
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "self": "switched"
+      },
+      {
+        "case": [
+          11,
+          1,
+          0,
+          1
+        ],
+        "first": 0,
+        "hidden": "kept",
+        "self": "kept"
+      }
+    ]
+  }
+}
