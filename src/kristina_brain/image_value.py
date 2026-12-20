@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 from .clock import FixedClock
 from .composition import _INDEX, _LIMIT, _ROLES, Composition, Image, _assemble, _labels
 from .engine import BrainEngine, _contact_gap
+from .image_affect import _contributions, _overlay, _Pulse
 from .private_intention import HORIZON
 from .respite import advance
 from .state_store import SnapshotStore
@@ -22,6 +23,9 @@ if TYPE_CHECKING:
 _DELAY = HORIZON
 _LIFETIME = timedelta(hours=8)
 _HALF_LIFE = timedelta(hours=4)
+# Experimental units of remaining happiness, independent of historical support.
+_JOY_FLOOR = 0.01
+_JOY_MARGIN = 0.0025
 Status = Literal["waiting", "returned", "weak", "tie", "spent", "expired", "quiet", "incomplete", "timeout"]
 
 
@@ -37,6 +41,7 @@ class Value:
     created_at: datetime
     links: tuple[float, ...]
     score: float
+    joy: float | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +53,7 @@ class Revisit:
     _at: datetime | None = field(default=None, repr=False)
     variation: Composition | None = field(default=None, repr=False)
     _superseded: asyncio.Event = field(default_factory=asyncio.Event, compare=False, repr=False)
+    basis: Literal["history", "affect"] | None = None
 
     @property
     def image(self) -> Image | None:
@@ -74,7 +80,8 @@ def _pair(cues: list[str]) -> str | None:
     return "|".join(f"{r}={labels[r]}" for r in _ROLES if r in labels)
 
 
-def _value(trace: _Trace, daily: dict[str, dict[date, bool]], capacity: float, now: datetime) -> Value:
+def _value(trace: _Trace, daily: dict[str, dict[date, bool]], capacity: float, now: datetime,
+           joy: float | None) -> Value:
     keys = [f"{role}={v}" for role, v in zip(_ROLES, trace.image.key, strict=True)]
     links = []
     for a, b in combinations(keys, 2):
@@ -83,11 +90,27 @@ def _value(trace: _Trace, daily: dict[str, dict[date, bool]], capacity: float, n
     # The second strongest link requires evidence spanning all three components.
     strength = sorted(links)[1]
     freshness = 2 ** (-(now - trace.at) / _HALF_LIFE)
-    return Value(trace.at, tuple(links), capacity * strength * freshness)
+    return Value(trace.at, tuple(links), capacity * strength * freshness, joy)
+
+
+def _from_affect(
+    traces: tuple[_Trace, ...], options: tuple[Value, ...], capacity: float, now: datetime,
+) -> Revisit:
+    """A fallback only. Never add incomparable scores or break a historical tie."""
+    levels = [v.joy or 0.0 for v in options]
+    order = sorted(range(len(levels)), key=lambda i: -levels[i])
+    lead = order[0]
+    if capacity < _FLOOR or levels[lead] < _JOY_FLOOR:
+        return Revisit("weak", capacity, options)
+    if len(order) > 1 and round(levels[lead] - levels[order[1]], 4) < _JOY_MARGIN:
+        return Revisit("tie", capacity, options)
+    # Only the original image is eligible. No variation, reappraisal or work.
+    return Revisit("returned", capacity, options, traces[lead], now, basis="affect")
 
 
 async def _compare(
     brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
+    pulses: tuple[_Pulse, ...],
 ) -> Revisit:
     if not isinstance(brain.store, SnapshotStore):
         return Revisit("incomplete")
@@ -113,10 +136,18 @@ async def _compare(
                              classify=_pair, observed_by=traces[0].at)
         except ValueError:
             return Revisit("incomplete")
-    options = tuple(_value(t, daily, capacity, now) for t in traces)
+    # A skipped appraisal leaves no pulse. Match the unique formation minute,
+    # not the position in the (possibly shorter) sequence of accepted reactions.
+    joy = {}
+    if pulses:
+        full = _overlay(fast["state"], now, pulses)
+        joy = {c.created_at: max(0.0, c.delta["happiness"]) for c in _contributions(full, pulses)}
+    options = tuple(_value(t, daily, capacity, now, joy.get(t.at)) for t in traces)
     order = sorted(range(len(options)), key=lambda i: -options[i].score)
     lead = order[0]
     if options[lead].score < _FLOOR:
+        if joy:
+            return _from_affect(traces, options, capacity, now)
         return Revisit("weak", capacity, options)
     if len(order) > 1 and options[lead].score - options[order[1]].score < _MARGIN:
         return Revisit("tie", capacity, options)
@@ -130,12 +161,12 @@ async def _compare(
     variant = _assemble(entries, observer, anchor=scene.place.source_id, reset=int(state.get("scene_cleared_at", 0)),
                         turn=turn, now=chosen.at, seen=frozenset(t.image.key for t in traces), seed=chosen.source.seed,
                         original=scene, supported=supported)
-    return Revisit("returned", capacity, options, chosen, now, variant)
+    return Revisit("returned", capacity, options, chosen, now, variant, basis="history")
 
 
 async def _revisit(
     brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
-    milliseconds: int,
+    milliseconds: int, *, pulses: tuple[_Pulse, ...] = (),
 ) -> Revisit:
     if not traces:
         return Revisit("spent")
@@ -148,7 +179,7 @@ async def _revisit(
     deadline = asyncio.timeout(milliseconds / 1000)
     try:
         async with deadline:
-            return await _compare(brain, scope, observer, traces, now, turn)
+            return await _compare(brain, scope, observer, traces, now, turn, pulses)
     except TimeoutError:
         if not deadline.expired():
             raise

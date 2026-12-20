@@ -58,10 +58,11 @@ class Settings:
     compose_imagery: bool = False
     value_imagery: bool = False
     image_feedback: bool = False
+    affective_revisit: bool = False
 
     @property
     def uses_value(self) -> bool:
-        return self.value_imagery or self.image_feedback
+        return self.value_imagery or self.image_feedback or self.affective_revisit
 
     @property
     def uses_composition(self) -> bool:
@@ -75,7 +76,7 @@ class Settings:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
         if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery,
-                                                      self.value_imagery, self.image_feedback)):
+                                                      self.value_imagery, self.image_feedback, self.affective_revisit)):
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -339,7 +340,8 @@ class Interaction:
         if (now - self._stamp.at) % STEP:
             raise ValueError("expected monotonic whole minutes from pause end")
         result = await _revisit(self._brain, self._scope, self._observer, self._images, now,
-                                self._stamp.turn, self._settings.imagination_budget.milliseconds)
+                                self._stamp.turn, self._settings.imagination_budget.milliseconds,
+                                pulses=self._pulses if self._settings.affective_revisit else ())
         end = await snapshot(self._brain, self._scope)
         if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
                 or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):
