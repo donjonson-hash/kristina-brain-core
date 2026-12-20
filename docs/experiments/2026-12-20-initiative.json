@@ -1,0 +1,459 @@
+{
+  "mode": "offline_heartbeat_only",
+  "producer": null,
+  "profile": "kristina_affection",
+  "start_utc": "2026-12-20T10:00:00+00:00",
+  "break_minutes": 30,
+  "minutes_since_start": [
+    29,
+    30,
+    35,
+    40,
+    45,
+    50,
+    55,
+    60,
+    65,
+    70,
+    75,
+    80,
+    85,
+    90
+  ],
+  "runs": [
+    {
+      "scene": "theatre",
+      "control": "baseline",
+      "loaded": false,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.36,
+      "final_pressure": 0.127279,
+      "promise": "active",
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "impulse_too_weak": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "theatre",
+      "control": "baseline",
+      "loaded": true,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.36,
+      "final_pressure": 0.127279,
+      "promise": "active",
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "baseline",
+      "loaded": false,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "impulse_too_weak": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "baseline",
+      "loaded": true,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "theatre",
+      "control": "threshold",
+      "loaded": false,
+      "outreach_threshold": 0.05,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.36,
+      "final_pressure": 0.127279,
+      "promise": "active",
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "message": 13
+        },
+        "reasons": {
+          "strong_internal_impulse": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "theatre",
+      "control": "threshold",
+      "loaded": true,
+      "outreach_threshold": 0.05,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.36,
+      "final_pressure": 0.127279,
+      "promise": "active",
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "threshold",
+      "loaded": false,
+      "outreach_threshold": 0.05,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "message": 13
+        },
+        "reasons": {
+          "strong_internal_impulse": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "threshold",
+      "loaded": true,
+      "outreach_threshold": 0.05,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 13
+        },
+        "first_attention_min": null,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "goal_setup",
+      "loaded": false,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "goal": 13
+        },
+        "first_attention_min": 0.0,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "impulse_too_weak": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "goal_setup",
+      "loaded": true,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "goal": 13
+        },
+        "first_attention_min": 0.0,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "reminder_setup",
+      "loaded": false,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.965,
+      "final_energy": 0.965,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 3,
+          "reminder": 10
+        },
+        "first_attention_min": 15.0,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "impulse_too_weak": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    },
+    {
+      "scene": "neutral",
+      "control": "reminder_setup",
+      "loaded": true,
+      "outreach_threshold": 0.48,
+      "initial_energy": 0.25,
+      "final_energy": 0.34,
+      "initial_pressure": 0.0,
+      "final_pressure": 0.0,
+      "promise": null,
+      "still_planned": true,
+      "unchanged": true,
+      "observations": {
+        "samples": 14,
+        "after_break": 13,
+        "status": {
+          "pending": 13
+        },
+        "attention": {
+          "idle": 3,
+          "reminder": 10
+        },
+        "first_attention_min": 15.0,
+        "outreach": {
+          "none": 13
+        },
+        "reasons": {
+          "homeostatic_biorobot": 13
+        },
+        "interrupted": false,
+        "claimed": false,
+        "origins": [],
+        "draft_changed": false,
+        "verified_work": false,
+        "initiative": false
+      }
+    }
+  ]
+}

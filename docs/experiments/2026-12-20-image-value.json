@@ -1,0 +1,2094 @@
+{
+  "mode": "synthetic_replay",
+  "model_appraisals": {
+    "951": {
+      "curious_days": [
+        1,
+        0,
+        3,
+        2,
+        1,
+        1
+      ],
+      "counts": {
+        "weak": 16
+      },
+      "readings": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1002,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1006,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1008,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1011,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1012,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1016,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      ],
+      "exploratory_121_min": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1002,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1006,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1008,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1011,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1012,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1016,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ]
+      ],
+      "earlier_counts": {
+        "weak": 16
+      }
+    },
+    "952": {
+      "curious_days": [
+        1,
+        0,
+        3,
+        2,
+        2,
+        0
+      ],
+      "counts": {
+        "weak": 16
+      },
+      "readings": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1002,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1006,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1008,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1011,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1012,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1016,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      ],
+      "exploratory_121_min": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1002,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1006,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1008,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1011,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1012,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1016,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ]
+      ],
+      "earlier_counts": {
+        "weak": 16
+      }
+    },
+    "953": {
+      "curious_days": [
+        2,
+        0,
+        1,
+        1,
+        2,
+        0
+      ],
+      "counts": {
+        "weak": 16
+      },
+      "readings": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1002,
+          "weak",
+          null,
+          [
+            0.0,
+            0.088789
+          ]
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1006,
+          "weak",
+          null,
+          [
+            0.088533,
+            0.0
+          ]
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1008,
+          "weak",
+          null,
+          [
+            0.0,
+            0.088789
+          ]
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1011,
+          "weak",
+          null,
+          [
+            0.088533,
+            0.0
+          ]
+        ],
+        [
+          1012,
+          "weak",
+          null,
+          [
+            0.088533,
+            0.0
+          ]
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        [
+          1016,
+          "weak",
+          null,
+          [
+            0.088533,
+            0.0
+          ]
+        ]
+      ],
+      "exploratory_121_min": [
+        [
+          1001,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1002,
+          "returned",
+          1,
+          [
+            0.0,
+            0.108182
+          ],
+          "repeated",
+          null
+        ],
+        [
+          1003,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1004,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1005,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1006,
+          "returned",
+          0,
+          [
+            0.10787,
+            0.0
+          ],
+          "unsupported",
+          null
+        ],
+        [
+          1007,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1008,
+          "returned",
+          1,
+          [
+            0.0,
+            0.108182
+          ],
+          "repeated",
+          null
+        ],
+        [
+          1009,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1010,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1011,
+          "returned",
+          0,
+          [
+            0.10787,
+            0.0
+          ],
+          "unsupported",
+          null
+        ],
+        [
+          1012,
+          "returned",
+          0,
+          [
+            0.10787,
+            0.0
+          ],
+          "unsupported",
+          null
+        ],
+        [
+          1013,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1014,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1015,
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ],
+          null,
+          null
+        ],
+        [
+          1016,
+          "returned",
+          0,
+          [
+            0.10787,
+            0.0
+          ],
+          "unsupported",
+          null
+        ]
+      ],
+      "earlier_counts": {
+        "weak": 10,
+        "returned": 6
+      }
+    }
+  },
+  "minutes_after_second": 180,
+  "arm_columns": [
+    "status",
+    "index",
+    "scores"
+  ],
+  "totals": {
+    "returned": 22,
+    "variation_repeated": 12,
+    "tie": 21,
+    "weak": 21,
+    "switches": 11,
+    "position_0": 11,
+    "position_1": 11,
+    "variation_created": 10
+  },
+  "trials": [
+    {
+      "seed": 1001,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1002,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1003,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1004,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1005,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1006,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1007,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1008,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1009,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "crossed": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1010,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "crossed": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1011,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1012,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1013,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        "crossed": [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1014,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a1",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "crossed": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1015,
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "returned",
+          0,
+          [
+            0.265598,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "returned",
+          1,
+          [
+            0.0,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    },
+    {
+      "seed": 1016,
+      "images": [
+        [
+          "a1",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "capacity": 0.746621,
+      "variations": {
+        "diagonal": null,
+        "crossed": null,
+        "all": null,
+        "none": null
+      },
+      "arms": {
+        "diagonal": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "crossed": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "all": [
+          "tie",
+          null,
+          [
+            0.265598,
+            0.266366
+          ]
+        ],
+        "none": [
+          "weak",
+          null,
+          [
+            0.0,
+            0.0
+          ]
+        ]
+      }
+    }
+  ],
+  "time_controls": {
+    "120": {
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "status": "waiting",
+      "index": null,
+      "variation": null,
+      "variation_status": null,
+      "scores": [],
+      "capacity": 0.0
+    },
+    "121": {
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "status": "returned",
+      "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
+      "scores": [
+        0.32361,
+        0.0
+      ],
+      "capacity": 0.767175
+    },
+    "240": {
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "status": "returned",
+      "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
+      "scores": [
+        0.217076,
+        0.0
+      ],
+      "capacity": 0.72568
+    },
+    "360": {
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "status": "returned",
+      "index": 0,
+      "variation": null,
+      "variation_status": "repeated",
+      "scores": [
+        0.149516,
+        0.0
+      ],
+      "capacity": 0.706863
+    },
+    "480": {
+      "images": [
+        [
+          "a0",
+          "bridge",
+          "d0"
+        ],
+        [
+          "a0",
+          "bridge",
+          "d1"
+        ]
+      ],
+      "status": "expired",
+      "index": null,
+      "variation": null,
+      "variation_status": null,
+      "scores": [],
+      "capacity": 0.0
+    }
+  },
+  "early_poll_matches": 4,
+  "disabled": 4,
+  "passive_commits": 0
+}
