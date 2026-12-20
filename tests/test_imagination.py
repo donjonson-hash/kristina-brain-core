@@ -128,3 +128,30 @@ async def test_same_idea_allows_two_futures_without_either_becoming_evidence(tmp
         }
         assert len((await quiet(brain, budget=Budget(branches=1))).branches) == 1
         assert await brain.store.get_expectation_state("demo") == before
+
+
+async def test_matching_revisions_in_parallel_worlds_cannot_validate_a_wish(tmp_path, demo):
+    async with session(demo, tmp_path / "wish.db") as left, session(demo, tmp_path / "habit.db") as right:
+        for brain, line in ((left, demo["WISH"]), (right, demo["HABIT"])):
+            await demo["_record"](brain, "story", "В моём рассказе лимон плавает в чашке.", "fiction")
+            await demo["_record"](brain, "practice", line)
+        wish, habit = (await demo["_preview"](left), await demo["_preview"](right))
+        assert wish.branches == habit.branches and wish.wish and not habit.wish
+        for view, own, other in ((wish, left, right), (habit, right, left)):
+            assert await view.is_current(own, "demo", observer_id="writer")
+            assert not await view.is_current(other, "demo", observer_id="writer")
+
+
+async def test_restart_requires_a_new_preview_of_the_same_story(tmp_path, demo):
+    async with session(demo, tmp_path / "story.db") as brain:
+        await demo["_record"](brain, "story", "В моём рассказе лимон плавает в чашке.", "fiction")
+        before = await quiet(brain)
+        assert await before.is_current(brain, "demo", observer_id="writer")
+        now = brain.clock.now_utc()
+    assert not await before.is_current(brain, "demo", observer_id="writer")
+    async with session(demo, tmp_path / "story.db") as brain:
+        brain.clock.set_utc(now)
+        after = await quiet(brain)
+        assert before.branches == after.branches
+        assert not await before.is_current(brain, "demo", observer_id="writer")
+        assert await after.is_current(brain, "demo", observer_id="writer")

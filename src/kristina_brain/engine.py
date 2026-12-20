@@ -182,6 +182,8 @@ class BrainEngine:
         prior_provider: PriorProvider | None = None,
     ) -> None:
         self.store = store
+        # Private previews may outlive a disposable copy. Never reuse its identity.
+        self._imagination_session = object()
         self._expectation_memory = ExpectationMemory(store)
         self._goals = ExperienceGoals(self._expectation_memory)
         self._scene_memory = SceneMemory(self._expectation_memory)
@@ -483,6 +485,7 @@ class BrainEngine:
         await self.store.initialize()
 
     async def shutdown(self) -> None:
+        self._imagination_session = object()
         if self.llm is not None:
             await self.llm.aclose()
         await self.store.close()

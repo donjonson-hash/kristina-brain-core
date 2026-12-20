@@ -76,10 +76,12 @@ class Preview:
     _rev: int = field(default=0, repr=False)
     _turn: int = field(default=0, repr=False)
     _at: datetime | None = field(default=None, repr=False)
+    _session: object | None = field(default=None, repr=False, compare=False)
 
     async def is_current(self, brain: BrainEngine, scope_id: str, *, observer_id: str) -> bool:
         """Recheck before resolving private references in the host journal."""
         if (self.status != "imagined" or self._owner != _key(scope_id, observer_id)
+                or self._session is not brain._imagination_session or brain.store is not brain._expectation_memory.store
                 or self._at is None or brain.clock.now_utc() < self._at
                 or not isinstance(brain.store, SnapshotStore)):
             return False
@@ -178,6 +180,7 @@ async def preview_imagination(
     if not isinstance(brain.store, SnapshotStore):
         raise RuntimeError("imagination requires read_snapshot support")
 
+    session = brain._imagination_session
     deadline = asyncio.timeout(budget.milliseconds / 1000)
     try:
         async with deadline:
@@ -253,7 +256,7 @@ async def preview_imagination(
             await asyncio.sleep(0)
             if stop and stop.is_set():
                 return Preview("stopped", seed)
-            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now)
+            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now, session)
     except TimeoutError:
         if not deadline.expired():
             raise

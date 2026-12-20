@@ -113,7 +113,7 @@ def _brief(frame: Frame, context: str) -> str:
     if perspective.doubt and perspective.doubt.entries:
         parts.append("В истории есть собственные сомнения.")
     if frame.imagination and frame.imagination.wish:
-        parts.append("Возникло личное желание. Оно не создаёт обязательств.")
+        parts.append("Вспомнилось ранее высказанное желание. Оно не создаёт обязательств.")
     if frame.reading and frame.reading.intention:
         parts.append("Есть внутреннее намерение пересмотреть прогноз.")
     if frame.outlook:

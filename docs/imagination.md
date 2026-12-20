@@ -1,7 +1,7 @@
 # Cognitive Sandbox · a quiet association
 
 [Roadmap 69](https://github.com/donjonson-hash/kristina-brain-core/issues/69) ·
-[Offline replay](../examples/imagination.py) · [Prospective experiment](dream-experiment.md)
+[Offline replay](../examples/imagination.py) · [Sandbox results](sandbox-probe.md) · [Prospective experiment](dream-experiment.md)
 
 A story fragment can resurface during a pause. It may connect to an earlier
 wish, a habit, a hypothesis or nothing at all. Only a separately verified
@@ -28,7 +28,9 @@ The host schedules this opt-in Python call. It can run without any incoming
 event. No automatic heartbeat, language model, prompt, transport, intent
 queue, sleep consolidation or database write runs here. The returned
 references are private. Resolve them only under the original scope and
-observer. Recheck revisions after slow work and discard a stale result.
+observer, using the engine session that created the view. Recheck revisions
+after slow work and discard a stale result. A fresh engine or a restart
+requires a new preview even when all identifiers and revisions match.
 The result grants no authority to deliver, learn or record a fact.
 
 - The existing snapshot store pins one database version. A private engine
