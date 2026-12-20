@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from itertools import product
 from typing import Literal
 
 from ._interaction_guard import Stamp
 from ._source_read import current_source_read, dialogue_turn
+from .aesthetics import Bits, Rating, infer
 from .clock import FixedClock
 from .composition import _INDEX, _LIMIT, _ROLES, Image, Key, _assemble, _labels
 from .engine import BrainEngine
@@ -135,14 +137,17 @@ class SceneStudy:
         finally:
             self._busy = False
 
-    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
-        """Bind a private, immutable set of eligible alternatives to the opening snapshot."""
+    def _check_binding(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> None:
         if (self._busy or self._brain is not brain or self._scope != scope
                 or self._observer != observer or stamp.owner != observer
                 or self._session is not brain._imagination_session or self._store is not brain.store
                 or self._clock is not brain.clock or stamp.at < self._opened
                 or (stamp.revision, stamp.turn) != (self._revision, self._turn)):
             raise ValueError("expected a current, idle scene study for this interaction")
+
+    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+        """Bind a private, immutable set of eligible alternatives to the opening snapshot."""
+        self._check_binding(brain, scope, observer, stamp)
         winner = self.preference("detail").selected
         if winner is None:
             return frozenset()
@@ -217,3 +222,37 @@ async def open_study(brain: BrainEngine, scope: str, *, observer_id: str, checkp
     if checkpoint is not None:
         study._restore(checkpoint)
     return study
+
+
+class VisualTransfer:
+    """Offline probe only. Match one learned contrast to a fresh set of detail sources."""
+
+    def __init__(self, study: SceneStudy, training: Iterable[Rating], *, subject: str,
+                 features: Mapping[str, Bits]) -> None:
+        if type(study) is not SceneStudy or study._busy or study._responses:
+            raise ValueError("expected a fresh study without local ratings")
+        pattern = infer(training)
+        if (not isinstance(subject, str) or not subject or subject.strip() != subject
+                or subject in pattern.subjects):
+            raise ValueError("expected a held-out subject")
+        sources = {image.detail.source_id for image in study.images}
+        if len(sources) != 3 or set(features) != sources:
+            raise ValueError("expected features for the three current detail sources")
+        cues = dict(features)
+        if any(type(bits) is not tuple or len(bits) != 3
+               or any(type(x) is not int or x not in (0, 1) for x in bits) for bits in cues.values()):
+            raise ValueError("invalid visual cues")
+        self._study = study
+        self._preferred: frozenset[Image] = frozenset()
+        selected = pattern.selected
+        if selected is not None:
+            matches = [source for source, bits in cues.items() if bits[selected.axis] == selected.value]
+            # A shared leading trait provides no basis to choose one of two matching details.
+            if len(matches) == 1:
+                self._preferred = frozenset(im for im in study.images if im.detail.source_id == matches[0])
+
+    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+        self._study._check_binding(brain, scope, observer, stamp)
+        if self._study._responses:
+            raise ValueError("held-out scenes have already been rated")
+        return self._preferred

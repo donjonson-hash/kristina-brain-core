@@ -22,7 +22,7 @@ from .private_intention import DWELL, HORIZON, STEP, Reading
 from .recovery_choice import Actor, _commit_recovery, request_recovery
 from .respite import RespiteView, preview_respite
 from .return_to_work import ReturnView, _commit_return, preview_return, request_return
-from .scene_preferences import SceneStudy
+from .scene_preferences import SceneStudy, VisualTransfer
 
 if TYPE_CHECKING:
     from .engine import BrainEngine
@@ -61,7 +61,7 @@ class Settings:
     image_feedback: bool = False
     affective_revisit: bool = False
     timed_revisit: bool = False
-    detail_study: SceneStudy | None = None
+    detail_study: SceneStudy | VisualTransfer | None = None
 
     @property
     def uses_value(self) -> bool:
@@ -76,7 +76,8 @@ class Settings:
         return self.continuous_imagination or self.selective_imagination or self.uses_composition
 
     def __post_init__(self) -> None:
-        if self.detail_study is not None and (type(self.detail_study) is not SceneStudy or not self.uses_composition):
+        if self.detail_study is not None and (type(self.detail_study) not in (SceneStudy, VisualTransfer)
+                                              or not self.uses_composition):
             raise ValueError("detail preferences require a scene study and enabled composition")
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
