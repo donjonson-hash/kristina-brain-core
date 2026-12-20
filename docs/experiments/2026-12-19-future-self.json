@@ -1,0 +1,20 @@
+[
+  {"id":"free","prior":[],"new":null,"yes":[],"no":[],"paths":[["stay",false,[]],["leave",true,[]]],"before":["stay","leave"],"safe":["stay","leave"],"possible":["stay","leave"],"change":"open"},
+  {"id":"fixed","prior":[],"new":["wait",null],"yes":[],"no":[],"paths":[["stay",false,["wait"]],["tell",true,["notice"]],["leave",true,[]]],"before":["stay","tell","leave"],"safe":["stay"],"possible":["stay"],"change":"closed"},
+  {"id":"notice","prior":[],"new":["notice",null],"yes":[],"no":[],"paths":[["stay",false,["wait","notice"]],["tell",true,["notice"]],["leave",true,[]]],"before":["stay","tell","leave"],"safe":["stay","tell"],"possible":["stay","tell"],"change":"open"},
+  {"id":"retained","prior":[["notice",null]],"new":null,"yes":[],"no":[],"paths":[["leave",true,[]],["tell",true,["notice"]]],"before":["tell"],"safe":["tell"],"possible":["tell"],"change":"open"},
+  {"id":"permit_yes","prior":[],"new":["visit","permit"],"yes":["permit"],"no":[],"paths":[["go",false,["visit"]],["write",true,["letter"]]],"before":["go","write"],"safe":["go"],"possible":["go"],"change":"closed"},
+  {"id":"permit_no","prior":[],"new":["visit","permit"],"yes":[],"no":["permit"],"paths":[["go",false,["visit"]],["write",true,["letter"]]],"before":["go","write"],"safe":["go","write"],"possible":["go","write"],"change":"open"},
+  {"id":"permit_unknown","prior":[],"new":["visit","permit"],"yes":[],"no":[],"paths":[["go",false,["visit"]],["write",true,["letter"]]],"before":["go","write"],"safe":["go"],"possible":["go","write"],"change":"uncertain"},
+  {"id":"robust","prior":[["letter",null]],"new":["visit","permit"],"yes":[],"no":[],"paths":[["go",false,["visit"]],["post",true,["letter"]],["both",true,["visit","letter"]]],"before":["post","both"],"safe":["both"],"possible":["post","both"],"change":"open"},
+  {"id":"incompatible","prior":[["wait",null]],"new":["travel",null],"yes":[],"no":[],"paths":[["stay",false,["wait"]],["leave",true,["travel"]]],"before":["stay"],"safe":[],"possible":[],"change":"closed"},
+  {"id":"old_risk","prior":[["visit","permit"]],"new":["notice",null],"yes":[],"no":[],"paths":[["go",false,["visit"]],["write",true,["notice"]]],"before":["go"],"safe":[],"possible":["write"],"change":"uncertain"},
+  {"id":"blocked","prior":[["call",null]],"new":null,"yes":[],"no":["signal"],"paths":[["write",false,["letter"]],["leave",true,[]]],"before":[],"safe":[],"possible":[],"change":"closed"},
+  {"id":"no_exit","prior":[],"new":["call","signal"],"yes":[],"no":[],"paths":[["post",false,["letter"]],["speak",false,["call"]]],"before":["post","speak"],"safe":["speak"],"possible":["post","speak"],"change":"unavailable"},
+  {"id":"no_contact","prior":[["call",null]],"new":null,"yes":[],"no":[],"paths":[["stay",false,[]]],"before":[],"safe":[],"possible":[],"change":"unavailable"},
+  {"id":"same_trigger","prior":[["visit","permit"]],"new":["call","permit"],"yes":[],"no":[],"paths":[["go",false,["visit"]],["speak",true,["call"]],["both",false,["call","visit"]]],"before":["go","both"],"safe":["both"],"possible":["go","speak","both"],"change":"uncertain"},
+  {"id":"other_trigger","prior":[["call","signal"]],"new":["call","arrival"],"yes":["signal"],"no":["arrival"],"paths":[["talk",false,["call"]],["leave",true,[]]],"before":["talk"],"safe":["talk"],"possible":["talk"],"change":"closed"},
+  {"id":"separate","prior":[["visit","permit"],["notice",null]],"new":["call","signal"],"yes":["signal"],"no":["permit"],"paths":[["go",false,["visit","call"]],["tell",true,["notice"]],["talk",true,["notice","call"]]],"before":["tell","talk"],"safe":["talk"],"possible":["talk"],"change":"open"},
+  {"id":"change_only","prior":[["notice",null]],"new":["travel",null],"yes":[],"no":[],"paths":[["stay",false,["notice"]],["tell",true,["notice","travel"]],["leave",true,["travel"]]],"before":["stay","tell"],"safe":["tell"],"possible":["tell"],"change":"open"},
+  {"id":"unrelated","prior":[["visit","permit"]],"new":null,"yes":["arrival"],"no":["signal"],"paths":[["visit",false,["visit"]],["wait",true,["wait"]]],"before":["visit"],"safe":["visit"],"possible":["visit","wait"],"change":"uncertain"}
+]

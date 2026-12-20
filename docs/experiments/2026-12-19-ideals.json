@@ -1,0 +1,22 @@
+[
+  {"id":"empty","title":"История пуста","events":[],"expected":"insufficient"},
+  {"id":"one_direction","title":"В трёх обстоятельствах выбор всегда в пользу А","events":[[1,"x","a"],[46,"y","a"],[90,"z","a"]],"expected":"insufficient"},
+  {"id":"forecast_only","title":"Совместный успех остался в прогнозе","events":[[3,"x","n"],[17,"y","b"],[24,"z","n"]],"expected":"insufficient"},
+  {"id":"third_cost","title":"Обе ценности поддержаны за счёт третьей","events":[[1,"x","c"],[2,"y","c"]],"expected":"insufficient"},
+  {"id":"single_scene","title":"Два встречных решения в одной ситуации за один день","events":[[8,"x","a"],[8,"x","b"]],"expected":"local"},
+  {"id":"same_day","title":"Обстоятельства разные, но день один","events":[[20,"x","b"],[20,"y","a"]],"expected":"local"},
+  {"id":"same_context","title":"Дни разные, но обстоятельства одни и те же","events":[[1,"z","a"],[90,"z","b"]],"expected":"local"},
+  {"id":"marginal_counts","title":"Есть два дня и две ситуации, но нет подходящей пары","events":[[1,"x","a"],[1,"y","b"],[2,"x","b"]],"expected":"local"},
+  {"id":"two_distinct","title":"Две противоположные жертвы в разных ситуациях и в разные дни","events":[[1,"x","a"],[2,"y","b"]],"expected":"possibility"},
+  {"id":"reverse_order","title":"Сначала приоритет Б, затем А на границе периода","events":[[1,"x","b"],[90,"z","a"]],"expected":"possibility"},
+  {"id":"late_match","title":"Только последняя ситуация даёт независимую пару","events":[[6,"x","a"],[6,"y","b"],[7,"x","b"],[7,"z","a"]],"expected":"possibility"},
+  {"id":"non_adjacent","title":"Нужные события разделяют нейтральные исходы","events":[[1,"z","a"],[2,"z","n"],[42,"y","n"],[60,"x","b"]],"expected":"possibility"},
+  {"id":"compromise_cost","title":"Совмещение с потерей по третьей ценности оставляет вопрос открытым","events":[[1,"x","a"],[3,"y","b"],[7,"z","c"]],"expected":"possibility"},
+  {"id":"pending_only","title":"Неизвестен результат единственного поступка","events":[[1,"y","p"]],"expected":"pending"},
+  {"id":"incomplete_local","title":"В одной ситуации есть противоречие, в другой нет данных об исходе","events":[[1,"x","a"],[2,"x","b"],[4,"z","p"]],"expected":"pending"},
+  {"id":"pending_first","title":"Ранний неизвестный исход мешает выводу по двум поздним решениям","events":[[1,"y","p"],[12,"z","b"],[28,"x","a"]],"expected":"pending"},
+  {"id":"pending_last","title":"После подходящей пары остаётся непроверенный результат","events":[[2,"x","b"],[4,"y","a"],[6,"z","p"]],"expected":"pending"},
+  {"id":"joint_only","title":"Обе ценности уже удалось поддержать без других потерь","events":[[1,"x","j"]],"expected":"achieved"},
+  {"id":"joint_later","title":"После двух жертв и неполного исхода найдено совместное решение","events":[[1,"x","a"],[2,"y","b"],[12,"z","p"],[21,"x","j"]],"expected":"achieved"},
+  {"id":"joint_earlier","title":"Поздние трудности не стирают прежний совместный успех","events":[[1,"x","j"],[2,"x","a"],[4,"y","b"],[12,"y","c"],[90,"z","p"]],"expected":"achieved"}
+]
