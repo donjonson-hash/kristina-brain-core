@@ -556,15 +556,15 @@ class HomeostasisBrake:
         )
 
 
-_DIALOGUE_RED: Final[frozenset[str]] = frozenset({"user_requested_space"})
+_DIALOGUE_RED: Final[frozenset[str]] = frozenset({"user_requested_space", "self_respite"})
 
 
 class DialogueBrake:
     """Second brake behind the seam: the proactive dialogue block, normalized.
 
     Behavior-preserving: ``block_reason`` is the engine's existing reason string
-    (``user_requested_space`` / ``awaiting_user_turn`` / ``awaiting_answer`` / None),
-    preserved verbatim in ``detail``. ``user_requested_space`` is a hard hold (RED);
+    (``user_requested_space`` / ``self_respite`` / ``awaiting_user_turn`` / ``awaiting_answer`` / None),
+    preserved verbatim in ``detail``. Either party can request a hard hold (RED);
     the awaiting cases defer (AMBER).
     """
 
