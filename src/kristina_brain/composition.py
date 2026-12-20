@@ -101,16 +101,18 @@ def _donor(entry: dict[str, Any], role: str, observer: str, anchor: str) -> bool
 async def _compose_image(
     reader: BrainEngine, scope: str, observer: str, *, anchor: str, reset: int, turn: int,
     seen: frozenset[Key], seed: int, keep: Part | None = None,
+    preferred_details: frozenset[Image] = frozenset(),
 ) -> Composition:
     """Called inside the same read snapshot and deadline as the selected association."""
     entries = await reader.store.find_observer_page(scope, _INDEX, observer, after=None, limit=_LIMIT + 1)
     return _assemble(entries, observer, anchor=anchor, reset=reset, turn=turn, now=reader.clock.now_utc(),
-                     seen=seen, seed=seed, keep=keep)
+                     seen=seen, seed=seed, keep=keep, preferred_details=preferred_details)
 
 
 def _assemble(
     entries: list[dict[str, Any]], observer: str, *, anchor: str, reset: int, turn: int, now: datetime,
     seen: frozenset[Key], seed: int, keep: Part | None = None, original: Image | None = None, supported: frozenset[str] = frozenset(),
+    preferred_details: frozenset[Image] = frozenset(),
 ) -> Composition:
     """Select from one detached journal. A variation must keep both original sources."""
     if len(entries) > _LIMIT:
@@ -178,5 +180,13 @@ def _assemble(
         return "activity_place" in image.new_pairs, -len(image.new_pairs)
 
     best = max(map(rank, options))
-    chosen = Random(seed).choice([option for option in options if rank(option) == best])
+    finalists = [option for option in options if rank(option) == best]
+    rng = Random(seed)
+    chosen = rng.choice(finalists)
+    if preferred_details and keep is None and original is None:
+        # Preserve the ordinary draw of activity and place. With three equally novel details,
+        # a second draw gives the preferred one 1/2 overall and leaves each other one 1/4.
+        peers = [im for im in finalists if im.activity == chosen.activity and im.place == chosen.place]
+        if len(peers) == 3 and rng.randrange(4) == 0:
+            chosen = next((im for im in peers if im in preferred_details), chosen)
     return Composition("created", chosen, len(options), recalled, repeated)

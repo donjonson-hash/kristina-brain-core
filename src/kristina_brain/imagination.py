@@ -9,7 +9,7 @@ from typing import Literal
 
 from ._source_read import current_source_read, dialogue_turn
 from .clock import FixedClock
-from .composition import Composition, Key, _compose_image
+from .composition import Composition, Image, Key, _compose_image
 from .engine import BrainEngine, _contact_gap
 from .episodes import tags
 from .expectations import _validate_ids
@@ -296,7 +296,7 @@ async def _preview(
     aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
     stop: asyncio.Event | None = None, trail: _Trail | None = None, selective: bool = False,
     compose: bool = False, link: tuple[Preview, Feedback] | None = None,
-    interest_only: bool = False, daytime_only: bool = False,
+    interest_only: bool = False, daytime_only: bool = False, preferred_details: frozenset[Image] = frozenset(),
 ) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
@@ -404,6 +404,7 @@ async def _preview(
                             composition = await _compose_image(
                                 reader, scope_id, observer_id, anchor=pair[1].ref.source_id,
                                 reset=reset, turn=turn, seen=trail.images, seed=seed,
+                                preferred_details=preferred_details,
                             )
                 elif trail and trail.path:
                     neighbours, steps = await _follow(reader, scope_id, observer_id, trail, reset, chem, budget)

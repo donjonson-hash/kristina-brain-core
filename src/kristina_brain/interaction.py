@@ -22,6 +22,7 @@ from .private_intention import DWELL, HORIZON, STEP, Reading
 from .recovery_choice import Actor, _commit_recovery, request_recovery
 from .respite import RespiteView, preview_respite
 from .return_to_work import ReturnView, _commit_return, preview_return, request_return
+from .scene_preferences import SceneStudy
 
 if TYPE_CHECKING:
     from .engine import BrainEngine
@@ -60,6 +61,7 @@ class Settings:
     image_feedback: bool = False
     affective_revisit: bool = False
     timed_revisit: bool = False
+    detail_study: SceneStudy | None = None
 
     @property
     def uses_value(self) -> bool:
@@ -74,6 +76,8 @@ class Settings:
         return self.continuous_imagination or self.selective_imagination or self.uses_composition
 
     def __post_init__(self) -> None:
+        if self.detail_study is not None and (type(self.detail_study) is not SceneStudy or not self.uses_composition):
+            raise ValueError("detail preferences require a scene study and enabled composition")
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
         if any(type(flag) is not bool for flag in (self.continuous_imagination, self.selective_imagination, self.compose_imagery,
@@ -170,7 +174,10 @@ class Interaction:
 
     def __init__(self, brain: BrainEngine, scope: str, observer: str, settings: Settings, stamp: Stamp) -> None:
         self._brain, self._store = brain, brain.store
-        self._scope, self._observer, self._settings = scope, observer, settings
+        self._scope, self._observer = scope, observer
+        study = settings.detail_study
+        self._preferred_details = study._freeze_details(brain, scope, observer, stamp) if study else frozenset()
+        self._settings = replace(settings, detail_study=None) if study else settings
         self._stamp = stamp
         self._session = brain._imagination_session
         self._lock = asyncio.Lock()
@@ -246,7 +253,7 @@ class Interaction:
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
                               aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
                               trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
-                              compose=self._settings.uses_composition, link=link,
+                              compose=self._settings.uses_composition, link=link, preferred_details=self._preferred_details,
                               interest_only=interest_only, daytime_only=self._pending_episode is not None)
 
     def _check_owner(self) -> None:
@@ -347,6 +354,7 @@ class Interaction:
 
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
+        self._preferred_details = frozenset()
         self._pending_episode = None
         self._past_episodes = _Trail()
         self._trail = None

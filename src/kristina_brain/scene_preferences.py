@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from itertools import product
 from typing import Literal
 
+from ._interaction_guard import Stamp
 from ._source_read import current_source_read, dialogue_turn
 from .clock import FixedClock
 from .composition import _INDEX, _LIMIT, _ROLES, Image, Key, _assemble, _labels
@@ -41,7 +42,7 @@ class SceneStudy:
 
     def __init__(self, brain: BrainEngine, scope: str, revision: int, turn: int,
                  images: tuple[Image, ...], owner: str) -> None:
-        self._brain, self._scope = brain, scope
+        self._brain, self._scope, self._observer = brain, scope, owner
         self._revision, self._turn = revision, turn
         self._session = brain._imagination_session
         self._clock, self._store = brain.clock, brain.store
@@ -133,6 +134,21 @@ class SceneStudy:
             return next((im for im in options if im.key[axis] == selected), None)
         finally:
             self._busy = False
+
+    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+        """Bind a private, immutable set of eligible alternatives to the opening snapshot."""
+        if (self._busy or self._brain is not brain or self._scope != scope
+                or self._observer != observer or stamp.owner != observer
+                or self._session is not brain._imagination_session or self._store is not brain.store
+                or self._clock is not brain.clock or stamp.at < self._opened
+                or (stamp.revision, stamp.turn) != (self._revision, self._turn)):
+            raise ValueError("expected a current, idle scene study for this interaction")
+        winner = self.preference("detail").selected
+        if winner is None:
+            return frozenset()
+        # One response to any of the three versions disqualifies the entire context.
+        assessed = {key[:2] for _, key in self._responses}
+        return frozenset(im for im in self._images if im.detail.value == winner and im.key[:2] not in assessed)
 
     def checkpoint(self) -> str:
         """Portable replay for the trusted sandbox host. No source text or learned score."""
