@@ -163,12 +163,69 @@ async def _collect(
     return tuple(_Trace(t, themes[k]) for k, t in found.items() if k in themes)
 
 
+# Only the fixed-clock interaction owns this cursor. It is never accepted from
+# an application or shared with a different session, observer or revision.
+_MAX_SOURCES = 8
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Trail:
+    path: tuple[str, ...] = ()
+    seen: frozenset[str] = frozenset()
+
+    def advance(self, view: Preview) -> tuple[_Trail | None, str]:
+        if view.status != "imagined":
+            return None, "ended" if view.status == "quiet" else view.status
+        branch, = view.branches
+        ids = tuple(f.source_id for f in branch.fragments)
+        if not self.path:
+            return _Trail(ids, frozenset(ids)), "start"
+        anchor, new = ids
+        prefix = self.path[:self.path.index(anchor) + 1]
+        return _Trail((*prefix, new), self.seen | {new}), "extend" if prefix == self.path else "alternative"
+
+
+async def _follow(
+    reader: BrainEngine, scope: str, observer: str, trail: _Trail, reset: int,
+    chem: NeuromodulatorField, budget: Budget,
+) -> tuple[tuple[_Trace, ...] | None, int]:
+    """Read current neighbours, preferring the tip before backtracking to a fork."""
+    entries = await reader.store.find_memory_entries(scope, (), source_ids=trail.path, limit=len(trail.path))
+    themes = {e["source"]["source_id"]: sorted(c for c in e["cues"] if c.startswith("theme.")) for e in entries}
+    steps = 0
+    for anchor in reversed(trail.path):
+        # Leave two steps for an actual pair. Never emit a truncated repeat.
+        labels = themes.get(anchor)
+        if not labels:
+            continue
+        if steps + 3 > budget.steps:
+            return None, steps
+        steps += 1
+        links = await _collect(reader, scope, observer, labels[:16], reset=reset, internal=False, chem=chem)
+        pivot = next((t for t in links if t.ref.source_id == anchor), None)
+        if pivot is None:
+            continue
+        fresh = [t for t in links if t.ref.source_id not in trail.seen and t.themes & pivot.themes]
+        if fresh:
+            return (pivot, *fresh), steps
+    return (), steps
+
+
 async def preview_imagination(
     brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
     cues: tuple[str, ...] = (), aspiration: AspirationContext | None = None,
     budget: Budget = Budget(), stop: asyncio.Event | None = None,
 ) -> Preview:
     """An explicit opportunity for a private association. No heartbeat, model call or write."""
+    return await _preview(brain, scope_id, observer_id=observer_id, seed=seed, cues=cues,
+                          aspiration=aspiration, budget=budget, stop=stop)
+
+
+async def _preview(
+    brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
+    aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
+    stop: asyncio.Event | None = None, trail: _Trail | None = None,
+) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
     _validate_ids(observer=observer_id)
@@ -180,6 +237,10 @@ async def preview_imagination(
     if not isinstance(brain.store, SnapshotStore):
         raise RuntimeError("imagination requires read_snapshot support")
 
+    if trail is not None:
+        if len(trail.seen) >= _MAX_SOURCES or (trail.path and (budget.depth < 2 or budget.steps < 3)):
+            return Preview("stopped", seed)
+        budget = Budget(1, min(2, budget.depth), budget.steps, budget.milliseconds)
     session = brain._imagination_session
     deadline = asyncio.timeout(budget.milliseconds / 1000)
     try:
@@ -218,24 +279,32 @@ async def preview_imagination(
                     return Preview("quiet", seed)
                 if signals["regime"] == CognitiveRegime.ECONOMY_FOCUS:
                     budget = Budget(1, min(2, budget.depth), min(4, budget.steps), budget.milliseconds)
-                roots = await _collect(reader, scope_id, observer_id, query, reset=reset, internal=not query, chem=chem)
-                if stop and stop.is_set():
-                    return Preview("stopped", seed)
-                if not roots:
-                    return Preview("quiet", seed)
-                pool = {trace.ref.source_id: trace for trace in roots}
-                starts = tuple(pool)
-                steps = 0
-                for _ in range(1, budget.depth):
-                    themes = sorted({theme for trace in roots for theme in trace.themes})[:16]
-                    if not themes or steps + 1 >= budget.steps or (stop and stop.is_set()):
-                        break
-                    steps += 1
-                    links = await _collect(reader, scope_id, observer_id, themes, reset=reset, internal=False, chem=chem)
-                    roots = tuple(t for t in links if t.ref.source_id not in pool)
+                starts: tuple[str, ...]
+                if trail and trail.path:
+                    neighbours, steps = await _follow(reader, scope_id, observer_id, trail, reset, chem, budget)
+                    if not neighbours:
+                        return Preview("stopped" if neighbours is None else "quiet", seed, steps=steps)
+                    pool = {trace.ref.source_id: trace for trace in neighbours}
+                    starts = (neighbours[0].ref.source_id,)
+                else:
+                    roots = await _collect(reader, scope_id, observer_id, query, reset=reset, internal=not query, chem=chem)
+                    if stop and stop.is_set():
+                        return Preview("stopped", seed)
                     if not roots:
-                        break
-                    pool.update((t.ref.source_id, t) for t in roots)
+                        return Preview("quiet", seed)
+                    pool = {trace.ref.source_id: trace for trace in roots}
+                    starts = tuple(pool)
+                    steps = 0
+                    for _ in range(1, budget.depth):
+                        themes = sorted({theme for trace in roots for theme in trace.themes})[:16]
+                        if not themes or steps + 1 >= budget.steps or (stop and stop.is_set()):
+                            break
+                        steps += 1
+                        links = await _collect(reader, scope_id, observer_id, themes, reset=reset, internal=False, chem=chem)
+                        roots = tuple(t for t in links if t.ref.source_id not in pool)
+                        if not roots:
+                            break
+                        pool.update((t.ref.source_id, t) for t in roots)
                 wish = None
                 if aspiration and not (stop and stop.is_set()):
                     model = await preview_self_model(

@@ -1,7 +1,7 @@
 # Cognitive Sandbox · a quiet association
 
 [Roadmap 69](https://github.com/donjonson-hash/kristina-brain-core/issues/69) ·
-[Offline replay](../examples/imagination.py) · [Sandbox results](sandbox-probe.md) · [Prospective experiment](dream-experiment.md)
+[Offline replay](../examples/imagination.py) · [Sandbox results](sandbox-probe.md) · [Thought continuity](thought-continuity.md) · [Prospective experiment](dream-experiment.md)
 
 A story fragment can resurface during a pause. It may connect to an earlier
 wish, a habit, a hypothesis or nothing at all. Only a separately verified

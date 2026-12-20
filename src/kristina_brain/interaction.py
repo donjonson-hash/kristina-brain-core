@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from ._interaction_guard import Stamp, snapshot
 from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
-from .imagination import AspirationContext, Preview, preview_imagination
+from .imagination import AspirationContext, Budget, Preview, _preview, _Trail
 from .initiative import Observation, Window, WorkTrace, inspect_window, start_window
 from .intention_cost import Assessment, CostStudy, Prices, _evidence, begin_cost_study
 from .interaction_context import Context as Context
@@ -48,6 +48,14 @@ class Settings:
     link: ForecastLink | None = None
     seed: int = 0
     aspiration: AspirationContext | None = None
+    continuous_imagination: bool = False
+    imagination_budget: Budget = Budget()
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.imagination_budget, Budget):
+            raise ValueError("expected a sandbox budget")
+        if type(self.continuous_imagination) is not bool:
+            raise ValueError("expected a boolean continuity switch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +87,7 @@ class Frame:
     outlook: Outlook | None = field(default=None, repr=False)
     work: Observation | None = field(default=None, repr=False)
     outreach: str | None = None
+    thought_step: str | None = None
 
 
 def _outlook(
@@ -130,8 +139,10 @@ class Interaction:
         self._brain, self._store = brain, brain.store
         self._scope, self._observer, self._settings = scope, observer, settings
         self._stamp = stamp
+        self._session = brain._imagination_session
         self._lock = asyncio.Lock()
         self._study: CostStudy | None = None
+        self._trail: _Trail | None = _Trail() if settings.continuous_imagination else None
         self._window: Window | None = None
         self._ticket: ReturnView | None = None
         self._closed = False
@@ -182,12 +193,13 @@ class Interaction:
             raise ValueError("forecast needs a current observed source for this condition")
         return float(item["prediction"])
 
-    async def _imagine(self) -> Preview:
-        return await preview_imagination(self._brain, self._scope, observer_id=self._observer,
-                                         seed=self._settings.seed, aspiration=self._settings.aspiration)
+    async def _imagine(self, trail: _Trail | None = None) -> Preview:
+        return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
+                              aspiration=self._settings.aspiration, budget=self._settings.imagination_budget, trail=trail)
 
     async def _require(self, stamp: Stamp) -> None:
-        if (self._closed or self._store is not self._brain.store or not isinstance(self._brain.clock, FixedClock)
+        if (self._closed or self._session is not self._brain._imagination_session
+                or self._store is not self._brain.store or not isinstance(self._brain.clock, FixedClock)
                 or stamp != await snapshot(self._brain, self._scope)):
             raise ValueError("stale interaction")
 
@@ -231,6 +243,7 @@ class Interaction:
 
     def _end(self, at: datetime, reason: str) -> Frame:
         self._closed = True
+        self._trail = None
         self._last = Frame(at, reason, "unavailable")
         return self._last
 
@@ -238,7 +251,8 @@ class Interaction:
         brain, scope, study = self._brain, self._scope, self._study
         assert study is not None
         now = brain.clock.now_utc()
-        if (brain.store is not self._store or not isinstance(brain.clock, FixedClock)
+        if (self._session is not brain._imagination_session
+                or brain.store is not self._store or not isinstance(brain.clock, FixedClock)
                 or now < self._stamp.at or replace(self._stamp, at=now) != await snapshot(brain, scope)):
             return self._end(now, "stale")
         if self._last.at == now and self._last.reading is not None:
@@ -252,23 +266,32 @@ class Interaction:
         view = self._initial.perspective
         assert view is not None
         dream = None
+        trail, step = self._trail, None
         outreach = None
         outlook = None
         if not rest.active:
             # Association is never promoted to an expectation, message or job.
-            dream = await self._imagine()
+            if not self._settings.continuous_imagination:
+                dream = await self._imagine()
+            elif trail is None:
+                dream, step = Preview("quiet", self._settings.seed), "quiet"
+            else:
+                dream = await self._imagine(trail)
+                trail, step = trail.advance(dream)
             policy = await brain.preview_proactive(scope)
             outreach = policy["variants"][0]["effective_decision"]["action"]
             if self._settings.link and self._original is not None:
                 outlook = _outlook(view, self._settings.link, self._original, row, study)
         end = await snapshot(brain, scope)
-        if (end != replace(self._stamp, at=now) or rest.as_of != now or task.as_of != now
+        if (self._session is not brain._imagination_session or brain.store is not self._store
+                or end != replace(self._stamp, at=now) or rest.as_of != now or task.as_of != now
                 or row.impulse.at != now or (work and work.at != now)):
             return self._end(now, "stale")
-        self._stamp = end
-        self._last = Frame(now, row.status, task.status, view, rest, dream, row, study.assessment(row),
-                           outlook, work, outreach)
-        return self._last
+        # Publish the step only with the validated frame, even after a failed read and retry.
+        frame = Frame(now, row.status, task.status, view, rest, dream, row, study.assessment(row),
+                      outlook, work, outreach, step)
+        self._stamp, self._last, self._trail = end, frame, trail
+        return frame
 
     async def prepare_selection(
         self, frame: Frame, *, selected_index: int, plan: Plan, condition_id: str,
@@ -304,6 +327,7 @@ class Interaction:
             await self._require(stamp)
             ticket = await _commit_return(self._brain, self._scope, plan, expected=stamp)
             if plan.action != "abstain":
+                self._trail = None
                 self._ticket = ticket
                 self._closed = True
             return ticket

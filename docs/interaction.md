@@ -1,6 +1,6 @@
 # Единый цикл Brain Core
 
-[Пример с театром](../examples/interaction.py) · [Журнал шести прогонов](experiments/2026-12-20-interaction.json) · [Интерфейс](../src/kristina_brain/interaction.py) · [Проверки](../tests/test_interaction.py)
+[Пример с театром](../examples/interaction.py) · [Журнал шести прогонов](experiments/2026-12-20-interaction.json) · [Интерфейс](../src/kristina_brain/interaction.py) · [Проверки](../tests/test_interaction.py) · [Непрерывность размышления](thought-continuity.md)
 
 Точка входа — `await brain.interaction(scope_id, observer_id=..., settings=...)`.
 Один экземпляр связывает один диалог, одного наблюдателя и одну передышку.
