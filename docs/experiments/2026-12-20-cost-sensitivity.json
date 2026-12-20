@@ -1,0 +1,81 @@
+{
+  "exploratory": [
+    {
+      "prices": "near_zero",
+      "adopted": 6,
+      "brier": 0.1941
+    },
+    {
+      "prices": "original",
+      "adopted": 2,
+      "brier": 0.215369
+    },
+    {
+      "prices": "double",
+      "adopted": 2,
+      "brier": 0.263807
+    }
+  ],
+  "decisions": {
+    "h01": [
+      "compare_outcomes",
+      "defer",
+      "defer"
+    ],
+    "h02": [
+      "review_basis",
+      "review_basis",
+      "review_basis"
+    ],
+    "h03": [
+      "defer",
+      "defer",
+      "defer"
+    ],
+    "h04": [
+      "compare_outcomes",
+      "defer",
+      "review_basis"
+    ],
+    "h05": [
+      "defer",
+      "defer",
+      "defer"
+    ],
+    "h06": [
+      "defer",
+      "defer",
+      "defer"
+    ],
+    "h07": [
+      "compare_outcomes",
+      "defer",
+      "defer"
+    ],
+    "h08": [
+      "compare_outcomes",
+      "defer",
+      "defer"
+    ],
+    "h09": [
+      "defer",
+      "defer",
+      "defer"
+    ],
+    "h10": [
+      "defer",
+      "defer",
+      "defer"
+    ],
+    "h11": [
+      "compare_outcomes",
+      "compare_outcomes",
+      "defer"
+    ],
+    "h12": [
+      "defer",
+      "defer",
+      "defer"
+    ]
+  }
+}

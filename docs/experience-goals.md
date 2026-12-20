@@ -4,6 +4,8 @@ A shop has one dose on its shelf. In the last two visits, the guest asked for a 
 
 The application chooses the metrics, units, preferences, deadlines and legal actions for a scene. The core chooses one objective within that space. There is no role list in the planner. It has no access to dialogue text, a model, a message sender or the game loop. The host enforces permissions and owns any side effects.
 
+In a journaled relationship, [register an observed or confirmed source](outcome-evidence.md) before each goal transition, including execution receipts and effects. Resolve any `review_required` flag on historical counts before planning.
+
 ## Describe a scene
 
 Use a persistent scope per character and relationship. Ingest observed events and use [expectations](../README.md#learning-from-delayed-outcomes-1140) to record outcomes before planning. For demand, count requests even if the shop ran out. Use new event IDs for each visit. The signal at position `i` in `keys` means that level `i + 1` was needed.

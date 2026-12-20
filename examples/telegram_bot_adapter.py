@@ -10,10 +10,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from kristina_brain import (
-    DEFAULT_KRISTINA_PROFILE,
+    DEFAULT_PROFILE,
     AsyncSQLiteStateStore,
     BrainEngine,
     HTTPXChatCompletionsProvider,
+    PersonaProfile,
 )
 
 
@@ -25,14 +26,14 @@ class TelegramBrainRuntimeAdapter:
     на единый неблокирующий BrainEngine с сохранением состояния между рестартами systemd.
     """
 
-    def __init__(self, db_path: str | None = None) -> None:
+    def __init__(self, db_path: str | None = None, *, profile: PersonaProfile = DEFAULT_PROFILE) -> None:
         resolved_db = db_path or os.getenv("KRISTINA_STATE_DB", "kristina_state.db")
         store = AsyncSQLiteStateStore(resolved_db)
         llm = HTTPXChatCompletionsProvider(
             api_key=os.getenv("BRAIN_DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_API_KEY"),
             model="deepseek-chat",
         )
-        self.engine = BrainEngine(store, llm=llm, profile=DEFAULT_KRISTINA_PROFILE)
+        self.engine = BrainEngine(store, llm=llm, profile=profile)
 
     async def post_init(self) -> None:
         """Подключить в ApplicationBuilder().post_init(...) в bot.py."""
@@ -71,3 +72,13 @@ class TelegramBrainRuntimeAdapter:
         if tick["effective_decision"]["action"] == "message":
             return tick
         return None
+
+    async def on_proactive_sent(self, chat_id: int, reservation_id: str, message_id: int) -> dict[str, Any]:
+        """После ответа Telegram сохранить оба идентификатора для повтора одной квитанции."""
+        return await self.engine.confirm_proactive_delivery(
+            f"tg:{chat_id}", reservation_id=reservation_id, delivery_id=f"tg:{message_id}",
+        )
+
+    async def on_proactive_cancelled(self, chat_id: int, reservation_id: str) -> dict[str, Any]:
+        """Использовать при отмене или достоверном отказе отправки. Тайм-аут оставляет исход неизвестным."""
+        return await self.engine.cancel_proactive_slot(f"tg:{chat_id}", reservation_id=reservation_id)

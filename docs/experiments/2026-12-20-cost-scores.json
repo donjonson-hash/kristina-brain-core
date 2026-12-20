@@ -1,0 +1,39 @@
+{
+  "cost": {
+    "choices": {
+      "defer": 10,
+      "review_basis": 1,
+      "compare_outcomes": 1
+    },
+    "brier": 0.215369,
+    "mean_effort": 0.005833
+  },
+  "previous": {
+    "choices": {
+      "compare_outcomes": 12
+    },
+    "brier": 0.27984,
+    "mean_effort": 0.046
+  },
+  "defer": {
+    "choices": {
+      "defer": 12
+    },
+    "brier": 0.25,
+    "mean_effort": 0.0
+  },
+  "review_basis": {
+    "choices": {
+      "review_basis": 12
+    },
+    "brier": 0.2982,
+    "mean_effort": 0.024
+  },
+  "compare_outcomes": {
+    "choices": {
+      "compare_outcomes": 12
+    },
+    "brier": 0.27984,
+    "mean_effort": 0.046
+  }
+}

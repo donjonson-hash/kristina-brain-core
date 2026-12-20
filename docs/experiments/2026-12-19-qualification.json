@@ -1,0 +1,18 @@
+[
+  {"id":"no_days","title":"Нет наблюдений","days":[],"expected":"insufficient"},
+  {"id":"one_pair","title":"Один звонок и одна пауза","days":["call-","pause+"],"expected":"insufficient"},
+  {"id":"missing_second_call","title":"Не хватает второго звонка","days":["pause+","call-","pause+"],"expected":"insufficient"},
+  {"id":"uneven_evidence","title":"Три звонка и одна пауза","days":["call-","pause+","call-","call-"],"expected":"insufficient"},
+  {"id":"alternating_exception","title":"Близость росла после обеих пауз и снижалась после звонков","days":["call-","pause+","call-","pause+"],"expected":"question"},
+  {"id":"pauses_first","title":"Обе удачные паузы предшествовали неудачным звонкам","days":["pause+","pause+","call-","call-"],"expected":"question"},
+  {"id":"reverse_contrast","title":"Близость росла после звонков и снижалась после пауз","days":["pause-","call+","pause-","call+"],"expected":"support"},
+  {"id":"calls_first","title":"За двумя удачными звонками последовали две неудачные паузы","days":["call+","call+","pause-","pause-"],"expected":"support"},
+  {"id":"all_positive","title":"После обоих вариантов близость росла","days":["call+","pause+","pause+","call+"],"expected":"mixed"},
+  {"id":"one_call_helped","title":"Звонки дали противоположные результаты","days":["pause+","call-","pause+","call+"],"expected":"mixed"},
+  {"id":"neutral_pause","title":"После одной паузы близость не изменилась","days":["call-","pause0","pause+","call-"],"expected":"mixed"},
+  {"id":"pause_cost","title":"Одна пауза обошлась дорого для другой ценности","days":["call-","pause+","call-","pause!"],"expected":"cost"},
+  {"id":"call_cost_short","title":"Цена звонка известна уже в первый день","days":["call!"],"expected":"cost"},
+  {"id":"unknown_pause","title":"Итог одной паузы неизвестен","days":["pause?","call-","call-","pause+"],"expected":"unknown"},
+  {"id":"unknown_before_cost","title":"Неизвестный итог звонка и потеря при паузе","days":["call?","pause!","call-","pause+"],"expected":"unknown"},
+  {"id":"late_unknown_short","title":"После потери остался неясным итог второго дня","days":["call!","pause?"],"expected":"unknown"}
+]
