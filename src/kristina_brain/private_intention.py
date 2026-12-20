@@ -98,8 +98,11 @@ class Deliberation:
             self._last = result
             return result
 
+    def _select(self, view: Impulse) -> _Option | None:
+        return _option(view)
+
     def _advance(self, view: Impulse) -> Reading:
-        option = _option(view)
+        option = self._select(view)
         last = self._last
         if last and last.intention is not None:
             # Other topics cannot quietly collect dwell time behind the active one.
@@ -119,7 +122,7 @@ class Deliberation:
         return Reading(view, "formed", plan, view.at + GRACE)
 
 
-async def begin_deliberation(brain: BrainEngine, pause: RespiteView, *, observer_id: str) -> Deliberation:
+async def _accepted_watch(brain: BrainEngine, pause: RespiteView, observer_id: str) -> Watch:
     """Use the receipt at acceptance. No user-supplied target, plan, scores or samples."""
     if not isinstance(brain.clock, FixedClock) or not pause.active:
         raise ValueError("expected a fixed-clock pause")
@@ -127,4 +130,8 @@ async def begin_deliberation(brain: BrainEngine, pause: RespiteView, *, observer
     if (pause.turn != watch.turn or pause.version != watch.pause_version
             or pause.until != watch.until or pause.as_of != watch.opened):
         raise ValueError("deliberation must start at pause acceptance")
-    return Deliberation(brain, watch)
+    return watch
+
+
+async def begin_deliberation(brain: BrainEngine, pause: RespiteView, *, observer_id: str) -> Deliberation:
+    return Deliberation(brain, await _accepted_watch(brain, pause, observer_id))
