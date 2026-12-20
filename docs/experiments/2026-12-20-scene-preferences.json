@@ -1,0 +1,1105 @@
+{
+  "cold": {
+    "activity": {
+      "status": "insufficient",
+      "selected": null,
+      "contexts": 0,
+      "wins": []
+    },
+    "place": {
+      "status": "insufficient",
+      "selected": null,
+      "contexts": 0,
+      "wins": []
+    },
+    "detail": {
+      "status": "insufficient",
+      "selected": null,
+      "contexts": 0,
+      "wins": []
+    }
+  },
+  "full": {
+    "activity": {
+      "status": "undecided",
+      "selected": null,
+      "contexts": 9,
+      "wins": [
+        [
+          "a0",
+          "a1",
+          3,
+          3
+        ],
+        [
+          "a0",
+          "a2",
+          1,
+          0
+        ],
+        [
+          "a1",
+          "a0",
+          0,
+          0
+        ],
+        [
+          "a1",
+          "a2",
+          0,
+          0
+        ],
+        [
+          "a2",
+          "a0",
+          2,
+          4
+        ],
+        [
+          "a2",
+          "a1",
+          4,
+          6
+        ]
+      ]
+    },
+    "place": {
+      "status": "undecided",
+      "selected": null,
+      "contexts": 9,
+      "wins": [
+        [
+          "p0",
+          "p1",
+          2,
+          1
+        ],
+        [
+          "p0",
+          "p2",
+          2,
+          1
+        ],
+        [
+          "p1",
+          "p0",
+          0,
+          0
+        ],
+        [
+          "p1",
+          "p2",
+          0,
+          0
+        ],
+        [
+          "p2",
+          "p0",
+          2,
+          0
+        ],
+        [
+          "p2",
+          "p1",
+          4,
+          0
+        ]
+      ]
+    },
+    "detail": {
+      "status": "selected",
+      "selected": "d0",
+      "contexts": 9,
+      "wins": [
+        [
+          "d0",
+          "d1",
+          7,
+          6
+        ],
+        [
+          "d0",
+          "d2",
+          7,
+          6
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          3,
+          3
+        ]
+      ]
+    }
+  },
+  "controls": {
+    "reverse": {
+      "activity": {
+        "status": "undecided",
+        "selected": null,
+        "contexts": 9,
+        "wins": [
+          [
+            "a0",
+            "a1",
+            3,
+            3
+          ],
+          [
+            "a0",
+            "a2",
+            1,
+            0
+          ],
+          [
+            "a1",
+            "a0",
+            0,
+            0
+          ],
+          [
+            "a1",
+            "a2",
+            0,
+            0
+          ],
+          [
+            "a2",
+            "a0",
+            2,
+            4
+          ],
+          [
+            "a2",
+            "a1",
+            4,
+            6
+          ]
+        ]
+      },
+      "place": {
+        "status": "undecided",
+        "selected": null,
+        "contexts": 9,
+        "wins": [
+          [
+            "p0",
+            "p1",
+            2,
+            1
+          ],
+          [
+            "p0",
+            "p2",
+            2,
+            1
+          ],
+          [
+            "p1",
+            "p0",
+            0,
+            0
+          ],
+          [
+            "p1",
+            "p2",
+            0,
+            0
+          ],
+          [
+            "p2",
+            "p0",
+            2,
+            0
+          ],
+          [
+            "p2",
+            "p1",
+            4,
+            0
+          ]
+        ]
+      },
+      "detail": {
+        "status": "selected",
+        "selected": "d0",
+        "contexts": 9,
+        "wins": [
+          [
+            "d0",
+            "d1",
+            7,
+            6
+          ],
+          [
+            "d0",
+            "d2",
+            7,
+            6
+          ],
+          [
+            "d1",
+            "d0",
+            0,
+            0
+          ],
+          [
+            "d1",
+            "d2",
+            0,
+            0
+          ],
+          [
+            "d2",
+            "d0",
+            0,
+            0
+          ],
+          [
+            "d2",
+            "d1",
+            3,
+            3
+          ]
+        ]
+      }
+    },
+    "neutral": {
+      "activity": {
+        "status": "undecided",
+        "selected": null,
+        "contexts": 9,
+        "wins": [
+          [
+            "a0",
+            "a1",
+            0,
+            0
+          ],
+          [
+            "a0",
+            "a2",
+            0,
+            0
+          ],
+          [
+            "a1",
+            "a0",
+            0,
+            0
+          ],
+          [
+            "a1",
+            "a2",
+            0,
+            0
+          ],
+          [
+            "a2",
+            "a0",
+            0,
+            0
+          ],
+          [
+            "a2",
+            "a1",
+            0,
+            0
+          ]
+        ]
+      },
+      "place": {
+        "status": "undecided",
+        "selected": null,
+        "contexts": 9,
+        "wins": [
+          [
+            "p0",
+            "p1",
+            0,
+            0
+          ],
+          [
+            "p0",
+            "p2",
+            0,
+            0
+          ],
+          [
+            "p1",
+            "p0",
+            0,
+            0
+          ],
+          [
+            "p1",
+            "p2",
+            0,
+            0
+          ],
+          [
+            "p2",
+            "p0",
+            0,
+            0
+          ],
+          [
+            "p2",
+            "p1",
+            0,
+            0
+          ]
+        ]
+      },
+      "detail": {
+        "status": "undecided",
+        "selected": null,
+        "contexts": 9,
+        "wins": [
+          [
+            "d0",
+            "d1",
+            0,
+            0
+          ],
+          [
+            "d0",
+            "d2",
+            0,
+            0
+          ],
+          [
+            "d1",
+            "d0",
+            0,
+            0
+          ],
+          [
+            "d1",
+            "d2",
+            0,
+            0
+          ],
+          [
+            "d2",
+            "d0",
+            0,
+            0
+          ],
+          [
+            "d2",
+            "d1",
+            0,
+            0
+          ]
+        ]
+      }
+    },
+    "rotate_activity": null,
+    "rotate_place": null,
+    "rotate_detail": "d1"
+  },
+  "folds": [
+    {
+      "role": "activity",
+      "context": [
+        0,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        0,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        0,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        1,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        1,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        1,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        2,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        2,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "activity",
+      "context": [
+        2,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        0,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        0,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        0,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        1,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        1,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        1,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        2,
+        0
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        2,
+        1
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "place",
+      "context": [
+        2,
+        2
+      ],
+      "selected": null,
+      "validation": null
+    },
+    {
+      "role": "detail",
+      "context": [
+        0,
+        0
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ],
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        0,
+        1
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ],
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        0,
+        2
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            2,
+            0,
+            1
+          ]
+        ],
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        1,
+        0
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "tie",
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          "tie",
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        1,
+        1
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "tie",
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        [
+          "tie",
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        1,
+        2
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            2,
+            0,
+            0
+          ]
+        ],
+        [
+          "tie",
+          [
+            0,
+            0,
+            0
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        2,
+        0
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            3,
+            0,
+            2
+          ]
+        ],
+        [
+          "win",
+          [
+            3,
+            0,
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        2,
+        1
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            1,
+            0,
+            0
+          ]
+        ],
+        [
+          "win",
+          [
+            2,
+            0,
+            1
+          ]
+        ]
+      ]
+    },
+    {
+      "role": "detail",
+      "context": [
+        2,
+        2
+      ],
+      "selected": 0,
+      "validation": [
+        [
+          "win",
+          [
+            2,
+            0,
+            1
+          ]
+        ],
+        [
+          "win",
+          [
+            2,
+            0,
+            1
+          ]
+        ]
+      ]
+    }
+  ],
+  "detail_transfer": [
+    {
+      "excluded_role": "place",
+      "excluded_value": 0,
+      "choices": [
+        0,
+        0,
+        0
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          5,
+          4
+        ],
+        [
+          "d0",
+          "d2",
+          5,
+          4
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          2,
+          2
+        ]
+      ]
+    },
+    {
+      "excluded_role": "place",
+      "excluded_value": 1,
+      "choices": [
+        0,
+        0,
+        0
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          5,
+          4
+        ],
+        [
+          "d0",
+          "d2",
+          5,
+          4
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          3,
+          2
+        ]
+      ]
+    },
+    {
+      "excluded_role": "place",
+      "excluded_value": 2,
+      "choices": [
+        0,
+        0,
+        0
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          4,
+          4
+        ],
+        [
+          "d0",
+          "d2",
+          4,
+          4
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          1,
+          2
+        ]
+      ]
+    },
+    {
+      "excluded_role": "activity",
+      "excluded_value": 0,
+      "choices": [
+        null,
+        null,
+        null
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          4,
+          3
+        ],
+        [
+          "d0",
+          "d2",
+          4,
+          3
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "excluded_role": "activity",
+      "excluded_value": 1,
+      "choices": [
+        0,
+        0,
+        0
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          6,
+          6
+        ],
+        [
+          "d0",
+          "d2",
+          6,
+          6
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          3,
+          3
+        ]
+      ]
+    },
+    {
+      "excluded_role": "activity",
+      "excluded_value": 2,
+      "choices": [
+        null,
+        null,
+        null
+      ],
+      "wins": [
+        [
+          "d0",
+          "d1",
+          4,
+          3
+        ],
+        [
+          "d0",
+          "d2",
+          4,
+          3
+        ],
+        [
+          "d1",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d1",
+          "d2",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d0",
+          0,
+          0
+        ],
+        [
+          "d2",
+          "d1",
+          1,
+          0
+        ]
+      ]
+    }
+  ],
+  "matched_after_restart": 27,
+  "orders_per_fold": 6,
+  "passive_commits": 0
+}
