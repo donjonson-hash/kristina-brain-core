@@ -67,9 +67,21 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+See [incoming appraisal and retry behavior](docs/appraisal-parity.md) for the difference between an omitted reaction and an explicit neutral reaction in Python, HTTP and MCP.
+
+The [offline decision and commitment rehearsal](docs/marcel-cycle.md) follows one reply through alternative selection, review and restart.
+
+## Proactive delivery
+
+Compare possible decisions with [read-only previews](docs/isolated-preview.md). A heartbeat without a reservation still advances state.
+
+A successful claim or `heartbeat_tick(..., commit_proactive_send=True)` reserves a slot. Report the transport receipt with `confirm_proactive_delivery` to start reply learning. See the [delivery and retry contract](docs/proactive-delivery.md) for Python, HTTP and MCP.
+
 ## Learning from delayed outcomes (1.14.0+)
 
 A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.
+
+For journaled relationships, [register the current observation and check its origin](docs/outcome-evidence.md) before each transition. A report can open an expectation. Scoring requires an observed or confirmed outcome. The example below uses the legacy host-only interface.
 
 ```python
 scope = "npc:guide:p:7"
