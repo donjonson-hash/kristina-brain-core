@@ -12,6 +12,7 @@ from ._source_read import current_source_read, dialogue_turn
 from .aesthetics import Bits, Rating, infer
 from .clock import FixedClock
 from .composition import _INDEX, _LIMIT, _ROLES, Image, Key, _assemble, _labels
+from .context_taste import Comparison, confirm, summarize
 from .engine import BrainEngine
 from .image_affect import Feeling, Judge
 from .reading_change import _key
@@ -224,16 +225,15 @@ async def open_study(brain: BrainEngine, scope: str, *, observer_id: str, checkp
     return study
 
 
-class VisualTransfer:
-    """Offline probe only. Match one learned contrast to a fresh set of detail sources."""
+class _BoundContrast:
+    """A trusted sandbox host supplies the identities and annotations of three sources."""
 
-    def __init__(self, study: SceneStudy, training: Iterable[Rating], *, subject: str,
+    def __init__(self, study: SceneStudy, subjects: tuple[str, ...], subject: str,
                  features: Mapping[str, Bits]) -> None:
         if type(study) is not SceneStudy or study._busy or study._responses:
             raise ValueError("expected a fresh study without local ratings")
-        pattern = infer(training)
         if (not isinstance(subject, str) or not subject or subject.strip() != subject
-                or subject in pattern.subjects):
+                or subject in subjects):
             raise ValueError("expected a held-out subject")
         sources = {image.detail.source_id for image in study.images}
         if len(sources) != 3 or set(features) != sources:
@@ -243,16 +243,53 @@ class VisualTransfer:
                or any(type(x) is not int or x not in (0, 1) for x in bits) for bits in cues.values()):
             raise ValueError("invalid visual cues")
         self._study = study
-        self._preferred: frozenset[Image] = frozenset()
-        selected = pattern.selected
-        if selected is not None:
-            matches = [source for source, bits in cues.items() if bits[selected.axis] == selected.value]
-            # A shared leading trait provides no basis to choose one of two matching details.
-            if len(matches) == 1:
-                self._preferred = frozenset(im for im in study.images if im.detail.source_id == matches[0])
+        self._cues = cues
 
-    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+    def _matches(self, axis: int, value: int) -> frozenset[Image]:
+        matches = [source for source, bits in self._cues.items() if bits[axis] == value]
+        if len(matches) != 1:
+            return frozenset()
+        return frozenset(im for im in self._study.images if im.detail.source_id == matches[0])
+
+    def _check(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> None:
         self._study._check_binding(brain, scope, observer, stamp)
         if self._study._responses:
             raise ValueError("held-out scenes have already been rated")
+
+
+class VisualTransfer(_BoundContrast):
+    """Offline probe only. Match one learned contrast to a fresh set of detail sources."""
+
+    def __init__(self, study: SceneStudy, training: Iterable[Rating], *, subject: str,
+                 features: Mapping[str, Bits]) -> None:
+        pattern = infer(training)
+        super().__init__(study, pattern.subjects, subject, features)
+        selected = pattern.selected
+        self._preferred: frozenset[Image] = (frozenset() if selected is None
+                                             else self._matches(selected.axis, selected.value))
+
+    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+        self._check(brain, scope, observer, stamp)
         return self._preferred
+
+
+class EnergyTransfer(_BoundContrast):
+    """Offline probe only. Use a replicated switch at either measured opening state."""
+
+    def __init__(self, study: SceneStudy, training: Iterable[Comparison], verification: Iterable[Comparison],
+                 *, subject: str, features: Mapping[str, Bits]) -> None:
+        first, second = summarize(training), summarize(verification)
+        super().__init__(study, first.subjects + second.subjects, subject, features)
+        self._switch = confirm(first, second)
+
+    def _freeze_details(self, brain: BrainEngine, scope: str, observer: str, stamp: Stamp) -> frozenset[Image]:
+        self._check(brain, scope, observer, stamp)
+        raw = stamp.fast
+        if self._switch is None or not isinstance(raw, Mapping) or raw.get("updated_at") != stamp.at.isoformat():
+            return frozenset()
+        state = raw.get("state")
+        energy = state.get("energy") if isinstance(state, Mapping) else None
+        if type(energy) is not float or energy not in (0.20, 0.80):
+            return frozenset()
+        axis, high = self._switch
+        return self._matches(axis, high if energy == 0.80 else 1 - high)

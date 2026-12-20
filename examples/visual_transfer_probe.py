@@ -44,20 +44,25 @@ def triad(polarity, rotation):
 
 async def prepare(path, subject, cues):
     sites = (subject, *[s for s in TEST if s != subject][:2])
+    details = {source: render(subject, bits, 0).removeprefix(SUBJECTS[subject][0]).strip()
+               for source, bits in cues.items()}
+    await prepare_sites(path, [SUBJECTS[s][0] for s in sites], details)
+
+
+async def prepare_sites(path, sites, details):
     async with world(path, AT - timedelta(days=3)) as brain:
         for day in range(3):
             brain.clock.set_utc(AT - timedelta(days=3-day))
             for i, site in enumerate(sites):
-                await record(brain, f"visit.{day}.{i}", SUBJECTS[site][0], "observed",
+                await record(brain, f"visit.{day}.{i}", site, "observed",
                              [f"topic.p{i}"], curious=i == 0)
         brain.clock.set_utc(AT - timedelta(minutes=35))
-        for i, (source, bits) in enumerate(cues.items()):
+        for i, (source, detail) in enumerate(details.items()):
             await record(brain, f"act.{i}", ACTIVITIES[i][0], "statement", image_cues(activity=f"a{i}"))
-            detail = render(subject, bits, 0).removeprefix(SUBJECTS[subject][0]).strip()
             await record(brain, source, detail, "observed", image_cues(detail=f"d{i}"))
         for i, site in enumerate(sites):
             await record(brain, f"story.{i}", "В рассказе наступило утро.", "fiction", [f"theme.city{i}"])
-            await record(brain, f"site.{i}", SUBJECTS[site][0], "hypothesis",
+            await record(brain, f"site.{i}", site, "hypothesis",
                          [f"theme.city{i}", f"topic.p{i}", *image_cues(place=f"p{i}")])
         brain.clock.set_utc(AT)
         fast = await brain.store.load_fast_state(SCOPE)
@@ -69,6 +74,13 @@ async def prepare(path, subject, cues):
 
 
 async def sample(base, subject, cues, seed, training):
+    def bind(study):
+        return None if training is None else VisualTransfer(study, training, subject=str(subject), features=cues)
+
+    return await sample_site(base, cues, seed, bind)
+
+
+async def sample_site(base, cues, seed, bind, *, energy=None):
     copy = base.with_name("trial.db")
     copyfile(base, copy)
     seen = []
@@ -80,8 +92,12 @@ async def sample(base, subject, cues, seed, training):
         return Feeling.parse("n0")
 
     async with world(copy, AT) as brain:
+        if energy is not None:
+            fast = await brain.store.load_fast_state(SCOPE)
+            fast["state"]["energy"] = energy
+            await brain.store.save_fast_state_atomic(SCOPE, fast)
         study = await open_study(brain, SCOPE, observer_id=AUTHOR)
-        transfer = None if training is None else VisualTransfer(study, training, subject=str(subject), features=cues)
+        transfer = bind(study)
         settings = Settings(seed=seed, timed_revisit=True, detail_study=transfer)
         cycle = await brain.interaction(SCOPE, observer_id=AUTHOR, settings=settings)
         await cycle.recover(scripted(action="pause", minutes=30))
