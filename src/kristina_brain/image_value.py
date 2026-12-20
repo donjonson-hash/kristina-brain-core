@@ -49,6 +49,13 @@ class Value:
 
 
 @dataclass(frozen=True, slots=True)
+class _Attention:
+    created_at: datetime | None = None
+    basis: str | None = None
+    credit: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class Revisit:
     status: Status
     capacity: float = 0.0
@@ -59,6 +66,7 @@ class Revisit:
     _superseded: asyncio.Event = field(default_factory=asyncio.Event, compare=False, repr=False)
     basis: Literal["history", "affect"] | None = None
     selected_at: datetime | None = None
+    _attention: _Attention = field(default=_Attention(), repr=False)
 
     @property
     def image(self) -> Image | None:
@@ -135,40 +143,41 @@ def _rank(
     return Revisit("returned", capacity, options, traces[lead], now, basis="history")
 
 
+def _step(result: Revisit, at: datetime, previous: _Attention) -> Revisit:
+    """Accumulate exactly one eligible minute. A break or another leader drops the credit."""
+    if result._selected is None:
+        return result
+    option = next(v for v in result.options if v.created_at == result.created_at)
+    if result.basis == "affect":
+        rate = result.capacity * min(1.0, (option.joy or 0.0) / _REFERENCE_JOY)
+    else:
+        rate = option.score
+    same = (previous.created_at, previous.basis) == (result.created_at, result.basis)
+    credit = (previous.credit if same else 0.0) + rate
+    if credit >= DWELL / STEP:
+        return replace(result, selected_at=at)
+    attention = _Attention(result.created_at, result.basis, credit)
+    return Revisit("waiting", result.capacity, result.options, _attention=attention)
+
+
 async def _first_choice(start: datetime, now: datetime, evaluate: Callable[[datetime], Revisit]) -> Revisit:
     """Replay only elapsed minutes. No poll history, extra drift, future samples or writes."""
-    previous = None
-    credit = 0.0
+    result = Revisit("waiting")
     for minute in range((now - start) // STEP + 1):
         if minute % 8 == 0:
             await asyncio.sleep(0)  # Bound CPU work between cancellation points.
         at = start + minute * STEP
-        result = evaluate(at)
+        result = _step(evaluate(at), at, result._attention)
         if result.status == "incomplete":
             return result
-        if result._selected is None:
-            previous, credit = None, 0.0
-        else:
-            identity = (result.created_at, result.basis)
-            if previous != identity:
-                previous, credit = identity, 0.0
-            option = next(v for v in result.options if v.created_at == result.created_at)
-            if result.basis == "affect":
-                rate = result.capacity * min(1.0, (option.joy or 0.0) / _REFERENCE_JOY)
-            else:
-                rate = option.score
-            credit += rate
-            if credit >= DWELL / STEP:
-                return replace(result, _at=now, selected_at=at)
-    if result._selected is not None:
-        # No capability, source or image until sufficient sustained attention.
-        return Revisit("waiting", result.capacity, result.options)
+        if result.selected_at is not None:
+            return replace(result, _at=now)
     return result
 
 
 async def _compare(
     brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
-    pulses: tuple[_Pulse, ...], *, timed: bool,
+    pulses: tuple[_Pulse, ...], *, timed: bool, attention: _Attention | None,
 ) -> Revisit:
     if not isinstance(brain.store, SnapshotStore):
         return Revisit("incomplete")
@@ -209,7 +218,12 @@ async def _compare(
             return Revisit("incomplete")
         return _rank(traces, pulses, at, fast["state"], daily, capacity)
 
-    result = await _first_choice(traces[-1].at + _DELAY + STEP, now, evaluate) if timed else evaluate(now)
+    if attention is not None:
+        result = _step(evaluate(now), now, attention)
+    elif timed:
+        result = await _first_choice(traces[-1].at + _DELAY + STEP, now, evaluate)
+    else:
+        result = evaluate(now)
     chosen = result._selected
     if not chosen or result.basis != "history":
         return result
@@ -229,6 +243,7 @@ async def _compare(
 async def _revisit(
     brain: BrainEngine, scope: str, observer: str, traces: tuple[_Trace, ...], now: datetime, turn: int,
     milliseconds: int, *, pulses: tuple[_Pulse, ...] = (), timed: bool = False,
+    attention: _Attention | None = None,
 ) -> Revisit:
     if not traces:
         return Revisit("spent")
@@ -241,7 +256,7 @@ async def _revisit(
     deadline = asyncio.timeout(milliseconds / 1000)
     try:
         async with deadline:
-            return await _compare(brain, scope, observer, traces, now, turn, pulses, timed=timed)
+            return await _compare(brain, scope, observer, traces, now, turn, pulses, timed=timed, attention=attention)
     except TimeoutError:
         if not deadline.expired():
             raise

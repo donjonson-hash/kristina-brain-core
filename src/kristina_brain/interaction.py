@@ -11,7 +11,7 @@ from .clock import FixedClock
 from .expectations import _validate_ids, needs_evidence_review
 from .image_affect import Contribution, Feeling, Judge, State, _apply, _contributions, _project, _Pulse
 from .image_feedback import _feedback
-from .image_value import Revisit, _revisit
+from .image_value import Revisit, _Attention, _revisit
 from .image_value import _Trace as _ImageTrace
 from .imagination import AspirationContext, Budget, Preview, _preview, _Trail
 from .initiative import Observation, Window, WorkTrace, inspect_window, start_window
@@ -174,6 +174,7 @@ class Interaction:
         self._window: Window | None = None
         self._ticket: ReturnView | None = None
         self._closed = False
+        self._runner: asyncio.Task[str] | None = None
         self._original: float | None = None
         self._initial: Frame
         self._last: Frame
@@ -236,7 +237,12 @@ class Interaction:
                               trail=trail, selective=self._settings.selective_imagination or self._settings.uses_composition,
                               compose=self._settings.uses_composition, link=link)
 
+    def _check_owner(self) -> None:
+        if self._runner is not None and self._runner is not asyncio.current_task():
+            raise ValueError("background observation owns this interaction")
+
     async def _require(self, stamp: Stamp) -> None:
+        self._check_owner()
         if (self._closed or self._session is not self._brain._imagination_session
                 or self._store is not self._brain.store or not isinstance(self._brain.clock, FixedClock)
                 or stamp != await snapshot(self._brain, self._scope)):
@@ -276,6 +282,7 @@ class Interaction:
 
     async def observe(self) -> Frame:
         async with self._lock:
+            self._check_owner()
             if self._closed or self._study is None:
                 raise ValueError("no open post-rest observation")
             return await self._read()
@@ -342,9 +349,13 @@ class Interaction:
         if (now - self._stamp.at) % STEP:
             raise ValueError("expected monotonic whole minutes from pause end")
         with_affect = self._settings.affective_revisit or self._settings.timed_revisit
+        attention = None
+        if self._runner is not None:
+            attention = self._last.revisit._attention if self._last.revisit else _Attention()
         result = await _revisit(self._brain, self._scope, self._observer, self._images, now,
                                 self._stamp.turn, self._settings.imagination_budget.milliseconds,
-                                pulses=self._pulses if with_affect else (), timed=self._settings.timed_revisit)
+                                pulses=self._pulses if with_affect else (), timed=self._settings.timed_revisit,
+                                attention=attention)
         end = await snapshot(self._brain, self._scope)
         if (self._session is not self._brain._imagination_session or self._brain.store is not self._store
                 or end != replace(self._stamp, at=now) or self._brain.clock.now_utc() != now):
@@ -372,7 +383,10 @@ class Interaction:
             return self._last
         until = self._last.recovery.until if self._last.recovery else None
         gap = now - self._stamp.at > STEP
-        if self._last.revisit is not None or (self._images and until and (gap or now - until > HORIZON)):
+        if self._runner is not None and gap:
+            return self._end(now, "stale")
+        reflecting = self._runner is not None and self._last.thought_step == "ended"
+        if self._last.revisit is not None or (self._images and until and (reflecting or gap or now - until > HORIZON)):
             return await self._reflect(now)
         row = await study.observe(brain)
         if row.status in ("closed", "stale"):
@@ -395,8 +409,10 @@ class Interaction:
             else:
                 dream = await self._imagine(trail)
                 trail, step = trail.advance(dream)
-            policy = await brain.preview_proactive(scope)
-            outreach = policy["variants"][0]["effective_decision"]["action"]
+            # The private worker has no outreach decision to make, even as a preview.
+            if self._runner is None:
+                policy = await brain.preview_proactive(scope)
+                outreach = policy["variants"][0]["effective_decision"]["action"]
             if self._settings.link and self._original is not None:
                 outlook = _outlook(view, self._settings.link, self._original, row, study)
         end = await snapshot(brain, scope)

@@ -28,7 +28,7 @@ async def world(request, tmp_path):
         yield brain, uuid4().hex
 
 
-async def prepare(brain, scope, *, single_detail=False):
+async def prepare(brain, scope, *, single_detail=False, background=False):
     await history(brain, scope, "three_days")
     for activity, text in (("read", "Я читаю вслух."), ("sing", "Я пою."), ("draw", "Я рисую.")):
         await reply(brain, scope, activity, text, "statement", image_cues(activity=activity))
@@ -45,9 +45,11 @@ async def prepare(brain, scope, *, single_detail=False):
     state = await brain.homeostasis.load_state(scope)
     state.energy.v_cognitive = 0.965
     await brain.homeostasis.save_state(scope, state)
-    cycle = await brain.interaction(scope, observer_id="writer", settings=Settings(image_feedback=True))
+    settings = Settings(image_feedback=True, timed_revisit=background)
+    cycle = await brain.interaction(scope, observer_id="writer", settings=settings)
     await cycle.recover(rest)
-    brain.clock.advance(minutes=15)
+    if not background:
+        brain.clock.advance(minutes=15)
     return cycle
 
 
