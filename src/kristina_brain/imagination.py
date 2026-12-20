@@ -19,6 +19,7 @@ from .reflection import Decision
 from .respite import advance
 from .self_model import Practice, preview_self_model
 from .state_store import SnapshotStore
+from .thought_interest import Interest, compare_interest, topic
 from .value_conflicts import Plan
 
 
@@ -77,6 +78,7 @@ class Preview:
     _turn: int = field(default=0, repr=False)
     _at: datetime | None = field(default=None, repr=False)
     _session: object | None = field(default=None, repr=False, compare=False)
+    interest: Interest | None = field(default=None, repr=False)
 
     async def is_current(self, brain: BrainEngine, scope_id: str, *, observer_id: str) -> bool:
         """Recheck before resolving private references in the host journal."""
@@ -98,6 +100,7 @@ class Preview:
 class _Trace:
     ref: Fragment
     themes: frozenset[str]
+    topic: str | None
 
 
 def _compose(
@@ -129,16 +132,23 @@ def _compose(
     return tuple(branches), steps
 
 
+class _IncompleteSelection(Exception):
+    """A full attention window may have displaced an eligible competitor."""
+
+
 async def _collect(
     reader: BrainEngine, scope: str, observer: str, cues: list[str], *, reset: int, internal: bool,
-    chem: NeuromodulatorField,
+    chem: NeuromodulatorField, selective: bool = False,
 ) -> tuple[_Trace, ...]:
     # Internal attention can start with a feeling, a story, a prospective source
     # or the current scene. No topic word is supplied by the caller on a quiet tick.
+    inferred = ["@creative"] if selective else ["@creative", "@emotional", "@prospective"]
     view = await reader._memory.recall(
         scope, cues=cues, routing=True, automatic=internal, limit=16, chem=chem,
-        inferred=["@creative", "@emotional", "@prospective"] if internal else None,
+        inferred=inferred if internal else None,
     )
+    if selective and len(view["working"]) >= 16:
+        raise _IncompleteSelection
     found: dict[str, Fragment] = {}
     for row in view["working"]:
         origin = row.get("origin")
@@ -159,8 +169,9 @@ async def _collect(
     # Only explicit thematic links may connect two sources. Private journal seals,
     # inferred routing labels and delivery identifiers are never association edges.
     entries = await reader.store.find_memory_entries(scope, (), source_ids=tuple(found), limit=len(found))
-    themes = {e["source"]["source_id"]: frozenset(c for c in e["cues"] if c.startswith("theme.")) for e in entries}
-    return tuple(_Trace(t, themes[k]) for k, t in found.items() if k in themes)
+    labels = {e["source"]["source_id"]: e["cues"] for e in entries}
+    return tuple(_Trace(t, frozenset(c for c in labels[k] if c.startswith("theme.")), topic(labels[k]))
+                 for k, t in found.items() if k in labels)
 
 
 # Only the fixed-clock interaction owns this cursor. It is never accepted from
@@ -172,17 +183,21 @@ _MAX_SOURCES = 8
 class _Trail:
     path: tuple[str, ...] = ()
     seen: frozenset[str] = frozenset()
+    visits: tuple[str, ...] = ()
 
     def advance(self, view: Preview) -> tuple[_Trail | None, str]:
         if view.status != "imagined":
             return None, "ended" if view.status == "quiet" else view.status
         branch, = view.branches
         ids = tuple(f.source_id for f in branch.fragments)
+        visits = self.visits
+        if view.interest and view.interest.selected and view.interest.selected.topic:
+            visits += (view.interest.selected.topic,)
         if not self.path:
-            return _Trail(ids, frozenset(ids)), "start"
+            return _Trail(ids, frozenset(ids), visits), "start"
         anchor, new = ids
         prefix = self.path[:self.path.index(anchor) + 1]
-        return _Trail((*prefix, new), self.seen | {new}), "extend" if prefix == self.path else "alternative"
+        return _Trail((*prefix, new), self.seen | {new}, visits), "extend" if prefix == self.path else "alternative"
 
 
 async def _follow(
@@ -211,6 +226,50 @@ async def _follow(
     return (), steps
 
 
+async def _select(
+    reader: BrainEngine, scope: str, observer: str, trail: _Trail, reset: int, turn: int,
+    chem: NeuromodulatorField, capacity: float,
+) -> tuple[tuple[_Trace, ...], Interest]:
+    """Compare the tip AND alternatives at earlier forks before committing to either."""
+    if trail.path:
+        entries = await reader.store.find_memory_entries(scope, (), source_ids=trail.path, limit=len(trail.path))
+        pivots = tuple(reversed(trail.path))
+        themes = {c for e in entries for c in e["cues"] if c.startswith("theme.")}
+    else:
+        # Only a creative image owned by this observer can open the thread.
+        # Prior emotional observations supply evidence, never the starting image.
+        roots = await _collect(reader, scope, observer, [], reset=reset, internal=True, chem=chem, selective=True)
+        images = [t for t in roots if t.themes and t.ref.author_id == observer and t.ref.kind in ("fiction", "dream")]
+        pivots = tuple(t.ref.source_id for t in images)
+        themes = {c for t in images for c in t.themes}
+    if not themes:
+        return (), Interest("exhausted", capacity)
+    if len(themes) > 16:
+        return (), Interest("incomplete", capacity)
+    links = await _collect(reader, scope, observer, sorted(themes), reset=reset, internal=False, chem=chem, selective=True)
+    nodes = {t.ref.source_id: t for t in links if t.ref.author_id == observer}
+    if not set(pivots).issubset(nodes):
+        return (), Interest("incomplete", capacity)
+    parents: dict[str, list[str]] = {}
+    for key, candidate in nodes.items():
+        if key in trail.seen or key in pivots:
+            continue
+        for pivot in pivots:
+            if nodes[pivot].themes & candidate.themes:
+                parents.setdefault(key, []).append(pivot)
+    result = await compare_interest(
+        reader, scope, observer, reset=reset, turn=turn, capacity=capacity, visits=trail.visits,
+        candidates={key: nodes[key].topic for key in parents},
+    )
+    if result.selected is None:
+        return (), result
+    chosen = result.selected.source_id
+    if not trail.path and len(parents[chosen]) != 1:
+        return (), Interest("ambiguous", capacity, result.options)
+    # On an existing path pivots run from the tip to the oldest fork.
+    return (nodes[parents[chosen][0]], nodes[chosen]), result
+
+
 async def preview_imagination(
     brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
     cues: tuple[str, ...] = (), aspiration: AspirationContext | None = None,
@@ -224,7 +283,7 @@ async def preview_imagination(
 async def _preview(
     brain: BrainEngine, scope_id: str, *, observer_id: str, seed: int,
     aspiration: AspirationContext | None, budget: Budget, cues: tuple[str, ...] = (),
-    stop: asyncio.Event | None = None, trail: _Trail | None = None,
+    stop: asyncio.Event | None = None, trail: _Trail | None = None, selective: bool = False,
 ) -> Preview:
     if not isinstance(scope_id, str) or not scope_id.strip() or type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("expected a scope and a non-negative 63-bit seed")
@@ -280,7 +339,22 @@ async def _preview(
                 if signals["regime"] == CognitiveRegime.ECONOMY_FOCUS:
                     budget = Budget(1, min(2, budget.depth), min(4, budget.steps), budget.milliseconds)
                 starts: tuple[str, ...]
-                if trail and trail.path:
+                interest = None
+                if selective and trail is not None:
+                    if budget.steps < 4 or budget.depth < 2:
+                        return Preview("stopped", seed)
+                    capacity = float(fast["state"]["curiosity"]) * local.energy.v_cognitive * max(0.0, 1 - local.pressure)
+                    try:
+                        pair, interest = await _select(reader, scope_id, observer_id, trail, reset, turn, chem, capacity)
+                    except _IncompleteSelection:
+                        return Preview("unavailable", seed, interest=Interest("incomplete", capacity))
+                    steps = 2
+                    if not pair:
+                        status: Literal["unavailable", "quiet"] = "unavailable" if interest.reason == "incomplete" else "quiet"
+                        return Preview(status, seed, steps=steps, interest=interest)
+                    pool = {trace.ref.source_id: trace for trace in pair}
+                    starts = (pair[0].ref.source_id,)
+                elif trail and trail.path:
                     neighbours, steps = await _follow(reader, scope_id, observer_id, trail, reset, chem, budget)
                     if not neighbours:
                         return Preview("stopped" if neighbours is None else "quiet", seed, steps=steps)
@@ -325,7 +399,7 @@ async def _preview(
             await asyncio.sleep(0)
             if stop and stop.is_set():
                 return Preview("stopped", seed)
-            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now, session)
+            return Preview("imagined", seed, branches, wish, used, _key(scope_id, observer_id), rev, turn, now, session, interest)
     except TimeoutError:
         if not deadline.expired():
             raise

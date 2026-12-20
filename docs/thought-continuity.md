@@ -1,6 +1,6 @@
 # Куда ведёт предыдущая мысль
 
-[Единый цикл](interaction.md) · [Предыдущий опыт](sandbox-probe.md) · [Код](../examples/thought_continuity.py) · [Журнал 24 сравнений](experiments/2026-12-20-thought-continuity.json)
+[Единый цикл](interaction.md) · [Предыдущий опыт](sandbox-probe.md) · [Выбор по интересу](thought-interest.md) · [Код](../examples/thought_continuity.py) · [Журнал 24 сравнений](experiments/2026-12-20-thought-continuity.json)
 
 20 декабря 2026 года, исследование #69. В предыдущем опыте каждое чтение
 начиналось с исходного журнала. Теперь на следующей минуте песочница может

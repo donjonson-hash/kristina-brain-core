@@ -50,11 +50,16 @@ class Settings:
     aspiration: AspirationContext | None = None
     continuous_imagination: bool = False
     imagination_budget: Budget = Budget()
+    selective_imagination: bool = False
+
+    @property
+    def uses_trail(self) -> bool:
+        return self.continuous_imagination or self.selective_imagination
 
     def __post_init__(self) -> None:
         if not isinstance(self.imagination_budget, Budget):
             raise ValueError("expected a sandbox budget")
-        if type(self.continuous_imagination) is not bool:
+        if type(self.continuous_imagination) is not bool or type(self.selective_imagination) is not bool:
             raise ValueError("expected a boolean continuity switch")
 
 
@@ -142,7 +147,7 @@ class Interaction:
         self._session = brain._imagination_session
         self._lock = asyncio.Lock()
         self._study: CostStudy | None = None
-        self._trail: _Trail | None = _Trail() if settings.continuous_imagination else None
+        self._trail: _Trail | None = _Trail() if settings.uses_trail else None
         self._window: Window | None = None
         self._ticket: ReturnView | None = None
         self._closed = False
@@ -195,7 +200,8 @@ class Interaction:
 
     async def _imagine(self, trail: _Trail | None = None) -> Preview:
         return await _preview(self._brain, self._scope, observer_id=self._observer, seed=self._settings.seed,
-                              aspiration=self._settings.aspiration, budget=self._settings.imagination_budget, trail=trail)
+                              aspiration=self._settings.aspiration, budget=self._settings.imagination_budget,
+                              trail=trail, selective=self._settings.selective_imagination)
 
     async def _require(self, stamp: Stamp) -> None:
         if (self._closed or self._session is not self._brain._imagination_session
@@ -271,7 +277,7 @@ class Interaction:
         outlook = None
         if not rest.active:
             # Association is never promoted to an expectation, message or job.
-            if not self._settings.continuous_imagination:
+            if not self._settings.uses_trail:
                 dream = await self._imagine()
             elif trail is None:
                 dream, step = Preview("quiet", self._settings.seed), "quiet"
