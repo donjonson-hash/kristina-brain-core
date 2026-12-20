@@ -12,7 +12,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
-from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
+from .expectations import (
+    ExpectationConflict,
+    ExpectationMemory,
+    _anchor,
+    _bind_observation,
+    _inbound,
+    _validate_ids,
+    needs_evidence_review,
+)
 from .scene import Triple, evidence_index, requirements
 
 Row = dict[str, Any]
@@ -248,7 +256,10 @@ class ExperienceGoals:
             raise ValueError("scope_id must be non-empty")
         state = await self.memory.store.get_expectation_state(scope_id) or {}
         journal = state.get("goals", {})
-        return {"active": journal.get("active"), "history": journal.get("history", [])}
+        result = {"active": journal.get("active"), "history": journal.get("history", [])}
+        if needs_evidence_review(state):
+            result["review_required"] = True
+        return result
 
     async def _change(
         self,
@@ -263,7 +274,10 @@ class ExperienceGoals:
         _validate_ids(event_id=event_id)
 
         def apply(memory: Row, dialogue: Mapping[str, Any]) -> bool:
-            revision = _anchor(dialogue, event_id)
+            _anchor(dialogue, event_id)
+            revision = _inbound(dialogue)
+            if needs_evidence_review(memory):
+                raise ExpectationConflict("review pre-upgrade evidence before planning from these beliefs")
             journal = memory.get("goals", {})
             history = journal.get("history", [])
             if history:
@@ -280,11 +294,13 @@ class ExperienceGoals:
             if status == "waiting" and not journal and not memory["beliefs"]:
                 # A retry racing clear must not recreate an erased observation in a new journal.
                 return False
+            origin = _bind_observation(memory, dialogue, event_id)
             goal = active or previous or {}
             command = goal.get("command") or {}
             entry = {
                 "event_id": event_id,
                 "revision": revision,
+                "origin": origin,
                 "tick": tick if tick is not None else history[-1]["tick"],
                 "status": status,
                 "reason": reason,

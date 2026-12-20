@@ -110,12 +110,16 @@ class PersonaProfile:
     scene_clock: bool = False
     # Classify registered sources and enable attention on input and heartbeat.
     memory_routing: bool = False
+    # Track transient conflict responses and allow voluntary pauses per relationship.
+    daytime_recovery: bool = False
 
     def __post_init__(self) -> None:
         if type(self.memory_neurons) is not bool:
             raise ValueError("memory_neurons must be a boolean")
         if type(self.scene_clock) is not bool:
             raise ValueError("scene_clock must be a boolean")
+        if type(self.daytime_recovery) is not bool:
+            raise ValueError("daytime_recovery must be a boolean")
         if type(self.memory_routing) is not bool:
             raise ValueError("memory_routing must be a boolean")
         ZoneInfo(self.timezone)
@@ -220,6 +224,7 @@ class PersonaProfile:
             language=str(data.get("language", "en")),
             memory_neurons=data.get("memory_neurons", False),
             scene_clock=data.get("scene_clock", False),
+            daytime_recovery=data.get("daytime_recovery", False),
             memory_routing=data.get("memory_routing", False),
         )
 

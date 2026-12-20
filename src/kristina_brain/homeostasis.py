@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import math
@@ -9,6 +8,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, TypedDict
+
+from ._locks import TaskLock
 
 
 class CognitiveRegime(StrEnum):
@@ -73,14 +74,9 @@ class NeurotransmitterPool:
             gaba=float(data.get("GABA", data.get("gaba", 0.30))),
         )
 
-    def to_mapping(self) -> dict[str, float]:
-        return {
-            "DA": round(self.da, 4),
-            "NE": round(self.ne, 4),
-            "5HT": round(self.sht, 4),
-            "OX": round(self.ox, 4),
-            "GABA": round(self.gaba, 4),
-        }
+    def to_mapping(self, *, full_precision: bool = False) -> dict[str, float]:
+        values = {"DA": self.da, "NE": self.ne, "5HT": self.sht, "OX": self.ox, "GABA": self.gaba}
+        return values if full_precision else {k: round(v, 4) for k, v in values.items()}
 
     def affective_vitality(self) -> float:
         raw = (self.sht + 0.5 * (self.da + self.ox)) / (1.0 + self.ne)
@@ -193,8 +189,9 @@ class EnergyHomeostasis:
         self._gc_pain_dedup(time.time())
         return {
             "v_vital": 1.0,
-            "v_cognitive": round(self.v_cognitive, 6),
-            "v_plasticity": round(self.v_plasticity, 6),
+            # Округляем только телеметрию. Частые heartbeat не должны менять ставку.
+            "v_cognitive": self.v_cognitive,
+            "v_plasticity": self.v_plasticity,
             "v_surge_reserve": round(self.v_surge_reserve, 6),
             "torpor_locked": bool(self.torpor_locked),
             "torpor_wake_hysteresis": float(self.torpor_wake_hysteresis),
@@ -589,6 +586,14 @@ class SleepRecoveryReport:
     commit_sha256: str
 
 
+def _quiet_level(name: str, level: float, dt_hours: float) -> float:
+    if name == "ne":
+        return max(0.15, level * math.pow(0.80, dt_hours))
+    if name == "gaba":
+        return max(0.25, min(0.60, level))
+    return level
+
+
 class HomeostaticSleepCoordinator:
     SURGE_CAP: float = 0.20
 
@@ -631,8 +636,8 @@ class HomeostaticSleepCoordinator:
                 quiet_cog_cap, energy.v_cognitive + 0.12 * dt_hours
             )
         energy.v_plasticity = min(1.0, energy.v_plasticity + 0.02 * dt_hours)
-        nt.ne = max(0.15, nt.ne * (0.80**dt_hours))
-        nt.gaba = max(0.25, min(0.60, nt.gaba))
+        nt.ne = _quiet_level("ne", nt.ne, dt_hours)
+        nt.gaba = _quiet_level("gaba", nt.gaba, dt_hours)
 
     def begin_sleep_epoch(
         self,
@@ -774,6 +779,12 @@ def build_homeostasis_telemetry(
     }
 
 
+_PRESSURE_CHANNELS = ("da", "ne", "gaba", "sht")
+# Экспериментальные периоды полураспада в секундах.
+_DAY_HALF_LIFE = 120 * 60
+_RESPITE_HALF_LIFE = 30 * 60
+
+
 @dataclass(slots=True)
 class ScopeHomeostasisState:
     energy: EnergyHomeostasis = field(default_factory=EnergyHomeostasis)
@@ -791,16 +802,65 @@ class ScopeHomeostasisState:
     last_commit_sha256: str = ""
     # Когда последний раз начислялось восстановление (unix-время); None — ещё не начислялось.
     recovered_at: float | None = None
+    respite_until: float | None = None
+    respite_version: int = 0
+    # Имя канала -> (уровень до конфликта, оставшееся фактическое смещение).
+    pressure_terms: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+    def _active_terms(self) -> dict[str, tuple[float, float]]:
+        """Не откатываем внешние изменения или замену override."""
+        nt = self.nt_override
+        if nt is None:
+            return {}
+        return {
+            name: (base, shift)
+            for name, (base, shift) in self.pressure_terms.items()
+            if math.isclose(getattr(nt, name), base + shift, rel_tol=0, abs_tol=1e-12)
+        }
+
+    def resting_at(self, now: float) -> bool:
+        return self.respite_until is not None and now < self.respite_until
+
+    @property
+    def pressure(self) -> float:
+        return max((abs(shift) for _, shift in self._active_terms().values()), default=0.0)
+
+    def _track_pressure(self, nt: NeurotransmitterPool, bases: Mapping[str, float]) -> None:
+        self.pressure_terms = {
+            name: (base, getattr(nt, name) - base)
+            for name, base in bases.items()
+            if getattr(nt, name) != base
+        }
+
+    def _decay_pressure(self, last: float, now: float) -> None:
+        until = self.respite_until if self.respite_until is not None else last
+        rest = max(0.0, min(now, until) - last)
+        factor = 0.5 ** (rest / _RESPITE_HALF_LIFE + (now - last - rest) / _DAY_HALF_LIFE)
+        nt = self.nt_override
+        self.pressure_terms = self._active_terms()
+        if nt is None:
+            return
+        for name, (base, shift) in list(self.pressure_terms.items()):
+            shift *= factor
+            if abs(shift) < 1e-12:
+                del self.pressure_terms[name]
+                shift = 0.0
+            else:
+                self.pressure_terms[name] = (base, shift)
+            setattr(nt, name, base + shift)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "recovered_at": self.recovered_at,
+            "respite_until": self.respite_until,
+            "respite_version": self.respite_version,
+            "pressure_terms": {name: list(pair) for name, pair in self._active_terms().items()},
             "energy": self.energy.to_dict(),
             "energy_budget": self.energy_budget.to_dict(),
             "priors": self.priors.to_dict(),
             "sleep_coord": self.sleep_coord.to_dict(),
             "nt_override": (
-                self.nt_override.to_mapping()
+                self.nt_override.to_mapping(full_precision=True)
                 if self.nt_override is not None
                 else None
             ),
@@ -813,7 +873,20 @@ class ScopeHomeostasisState:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> ScopeHomeostasisState:
         nt_raw = raw.get("nt_override")
+        terms = raw.get("pressure_terms")
+        pressure_terms: dict[str, tuple[float, float]] = {}
+        if isinstance(terms, Mapping):
+            for name in _PRESSURE_CHANNELS:
+                pair = terms.get(name)
+                if isinstance(pair, (tuple, list)) and len(pair) == 2:
+                    base, shift = pair
+                    if isinstance(base, (int, float)) and isinstance(shift, (int, float)):
+                        if 0 <= base <= 1 and 0 < abs(shift) <= 1:
+                            pressure_terms[name] = (base, shift)
         return cls(
+            pressure_terms=pressure_terms,
+            respite_until=(float(raw["respite_until"]) if isinstance(raw.get("respite_until"), (int, float)) else None),
+            respite_version=int(raw.get("respite_version", 0)),
             energy=EnergyHomeostasis.from_dict(
                 raw.get("energy", {})
                 if isinstance(raw.get("energy"), Mapping)
@@ -859,7 +932,7 @@ class PersistentHomeostasisManager:
     def __init__(self, store: Any = None, *, clock: Any = None) -> None:
         self._store = store
         self._clock = clock
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, TaskLock] = {}
         self._fallback_mem: dict[str, dict[str, Any]] = {}
         self._active_sleep_scopes: set[str] = set()
 
@@ -867,30 +940,46 @@ class PersistentHomeostasisManager:
         return float(self._clock.now_utc().timestamp()) if self._clock is not None else time.time()
 
     def _recover(self, st: ScopeHomeostasisState, nt: NeurotransmitterPool, *, is_quiet: bool) -> None:
+        self.recover_at(st, nt, now=self._now_ts(), is_quiet=is_quiet)
+
+    @staticmethod
+    def recover_at(
+        st: ScopeHomeostasisState, nt: NeurotransmitterPool, *, now: float, is_quiet: bool
+    ) -> None:
         """Начисляет восстановление за время с прошлого начисления (ADR-0006).
 
         В тихие часы — ночная ставка (+0.12/ч до 0.78), иначе дневная (+0.06/ч до 0.65).
         Реплика ночью идёт по дневной ставке: пока персонаж разговаривает, он не отдыхает.
-        Первое начисление только ставит отметку; за раз учитывается не больше 12 часов.
+        Меняет только переданное состояние. За раз учитывает до 12 часов для энергии.
         """
-        now = self._now_ts()
         last = st.recovered_at
+        if last is not None and now <= last:
+            return
         st.recovered_at = now
         if last is None:
             return
-        dt_hours = min(MAX_RECOVERY_HOURS, max(0.0, (now - last) / 3600.0))
-        if dt_hours <= 0.0:
-            return
+        dt_hours = min(MAX_RECOVERY_HOURS, (now - last) / 3600.0)
         if is_quiet:
+            # Для сравнения применяем то же ночное правило к уровню без конфликта.
+            # Иначе последующая дневная разрядка могла бы отменить эффект ночи.
+            bases = {
+                name: _quiet_level(name, base, dt_hours)
+                for name, (base, _) in st._active_terms().items()
+            }
             st.sleep_coord.tick_quiet_hours(st.energy, nt, dt_hours=dt_hours)
-        elif st.energy.v_cognitive < DAY_RECOVERY_CAP:
-            st.energy.v_cognitive = min(DAY_RECOVERY_CAP, st.energy.v_cognitive + DAY_RECOVERY_PER_HOUR * dt_hours)
+            st._track_pressure(nt, bases)
+        else:
+            if st.pressure_terms:
+                st._decay_pressure(last, now)
+            if st.energy.v_cognitive < DAY_RECOVERY_CAP:
+                st.energy.v_cognitive = min(DAY_RECOVERY_CAP, st.energy.v_cognitive + DAY_RECOVERY_PER_HOUR * dt_hours)
         st.energy.current_regime(nt)  # снимает торпор, если ресурс вернулся
 
-    def _lock_for(self, scope_id: str) -> asyncio.Lock:
+    def _lock_for(self, scope_id: str) -> TaskLock:
+        """Allow a single ingest task to hold the lock across recovery and spending."""
         lk = self._locks.get(scope_id)
         if lk is None:
-            lk = asyncio.Lock()
+            lk = TaskLock()
             self._locks[scope_id] = lk
         return lk
 
@@ -945,7 +1034,10 @@ class PersistentHomeostasisManager:
         self, scope_id: str, chem_dict: Mapping[str, float]
     ) -> dict[str, Any]:
         """Режим мышления и ГАМК скоупа для решения; только чтение, ничего не сохраняет."""
-        st = await self.load_state(scope_id)
+        return self.signals_from_state(await self.load_state(scope_id), chem_dict)
+
+    @staticmethod
+    def signals_from_state(st: ScopeHomeostasisState, chem_dict: Mapping[str, float]) -> dict[str, Any]:
         nt = st.nt_override or NeurotransmitterPool.from_mapping(chem_dict)
         # current_regime() может взвести torpor_locked; это копия из стора, и она не сохраняется.
         regime = st.energy.current_regime(nt)
@@ -959,6 +1051,7 @@ class PersistentHomeostasisManager:
         chem_dict: Mapping[str, float],
         used_llm: bool,
         causal_id: str = "",
+        daytime_recovery: bool = False,
     ) -> tuple[float, float, dict[str, Any]]:
         async with self._lock_for(scope_id):
             st = await self.load_state(scope_id)
@@ -969,6 +1062,15 @@ class PersistentHomeostasisManager:
                 float(stim_map.get("conflict", 0.0)),
             )
             if conflict_lvl >= 0.65:
+                bases: dict[str, float] = {}
+                if daytime_recovery:
+                    # Прошлое время относится только к предыдущим импульсам.
+                    self._recover(st, nt, is_quiet=False)
+                    previous = st._active_terms()
+                    bases = {
+                        name: previous[name][0] if name in previous else getattr(nt, name)
+                        for name in _PRESSURE_CHANNELS
+                    }
                 cid = causal_id or f"conflict_{round(conflict_lvl, 3)}"
                 accepted = st.energy.inject_nociception(
                     NociceptivePulse(
@@ -979,6 +1081,8 @@ class PersistentHomeostasisManager:
                     nt,
                 )
                 st.nt_override = nt
+                if accepted and daytime_recovery:
+                    st._track_pressure(nt, bases)
                 st.last_gate_code = (
                     "NOCICEPTIVE_PAIN_SPIKE"
                     if accepted
@@ -1092,6 +1196,8 @@ class PersistentHomeostasisManager:
                 interrupted_by_crisis=interrupted_by_crisis,
             )
             st.nt_override = nt
+            # Сон заменяет дневные значения. Не разворачиваем результат REM.
+            st.pressure_terms = {} if rep.rem_completed else st._active_terms()
             st.last_commit_sha256 = rep.commit_sha256
             st.last_gate_code = (
                 "REM_CONSOLIDATED"
@@ -1114,11 +1220,16 @@ class PersistentHomeostasisManager:
             if is_quiet and st.nt_override is None:
                 self._recover(st, nt, is_quiet=True)
                 await self.save_state(scope_id, st)
-            degraded = st.energy.current_regime(nt) in {
-                CognitiveRegime.BIOROBOT_REFLEX,
-                CognitiveRegime.PROTECTIVE_TORPOR,
-            }
-            return self._format_telemetry(st, nt, llm_deferred=degraded)
+            return self.telemetry_from_state(st, nt)
+
+    def telemetry_from_state(
+        self, st: ScopeHomeostasisState, nt: NeurotransmitterPool,
+    ) -> dict[str, Any]:
+        degraded = st.energy.current_regime(nt) in {
+            CognitiveRegime.BIOROBOT_REFLEX,
+            CognitiveRegime.PROTECTIVE_TORPOR,
+        }
+        return self._format_telemetry(st, nt, llm_deferred=degraded)
 
     async def apply_sandbox_cognitive_load(
         self, scope_id: str, chem_dict: Mapping[str, float]
