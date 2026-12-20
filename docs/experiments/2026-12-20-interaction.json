@@ -1,0 +1,449 @@
+{
+  "mode": "scripted_theatre",
+  "pause_minutes": 30,
+  "readings_per_run": 33,
+  "transition_columns": [
+    "minute",
+    "focus_or_status",
+    "status",
+    "assessment",
+    "operation"
+  ],
+  "outlook_columns": [
+    "minute",
+    "original_p",
+    "projected_p",
+    "blocked_by_proposal"
+  ],
+  "matches_notice": {
+    "notice": {
+      "attention": true,
+      "resources": true
+    },
+    "no_promise": {
+      "attention": true,
+      "resources": true
+    },
+    "season": {
+      "attention": true,
+      "resources": true
+    },
+    "expensive": {
+      "attention": true,
+      "resources": true
+    },
+    "no_history": {
+      "attention": true,
+      "resources": true
+    },
+    "prompted_work": {
+      "attention": true,
+      "resources": true
+    }
+  },
+  "passive_sqlite_changes": 0,
+  "runs": {
+    "notice": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "notice",
+      "active_promises": 1,
+      "scored_history": 24,
+      "prices": [
+        0.001,
+        0.002
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "considering",
+          "chosen",
+          null
+        ],
+        [
+          7,
+          "hall",
+          "formed",
+          "chosen",
+          "compare_outcomes"
+        ],
+        [
+          8,
+          "hall",
+          "held",
+          "chosen",
+          "compare_outcomes"
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ],
+        [
+          7,
+          0.5,
+          0.923077,
+          {
+            "fixed": 0.076923,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": null
+    },
+    "no_promise": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "limit",
+      "active_promises": 0,
+      "scored_history": 24,
+      "prices": [
+        0.001,
+        0.002
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "considering",
+          "chosen",
+          null
+        ],
+        [
+          7,
+          "hall",
+          "formed",
+          "chosen",
+          "compare_outcomes"
+        ],
+        [
+          8,
+          "hall",
+          "held",
+          "chosen",
+          "compare_outcomes"
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ],
+        [
+          7,
+          0.5,
+          0.923077,
+          {
+            "fixed": 0.076923,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": null
+    },
+    "season": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "fixed",
+      "active_promises": 1,
+      "scored_history": 24,
+      "prices": [
+        0.001,
+        0.002
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "considering",
+          "chosen",
+          null
+        ],
+        [
+          7,
+          "hall",
+          "formed",
+          "chosen",
+          "compare_outcomes"
+        ],
+        [
+          8,
+          "hall",
+          "held",
+          "chosen",
+          "compare_outcomes"
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0.5,
+            "limit": 0.5,
+            "visit": 0.5,
+            "hope": 0.5
+          }
+        ],
+        [
+          7,
+          0.5,
+          0.923077,
+          {
+            "fixed": 0.076923,
+            "notice": 0.076923,
+            "limit": 0.076923,
+            "visit": 0.076923,
+            "hope": 0.076923
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": null
+    },
+    "expensive": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "notice",
+      "active_promises": 1,
+      "scored_history": 24,
+      "prices": [
+        0.02,
+        0.02
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "declined",
+          "no_gain",
+          null
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": null
+    },
+    "no_history": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "notice",
+      "active_promises": 1,
+      "scored_history": 0,
+      "prices": [
+        0.001,
+        0.002
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "declined",
+          "no_history",
+          null
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": null
+    },
+    "prompted_work": {
+      "values": [
+        "ask_preference"
+      ],
+      "alternative": "ask_preference",
+      "restart_verified": true,
+      "statement": "notice",
+      "active_promises": 1,
+      "scored_history": 24,
+      "prices": [
+        0.001,
+        0.002
+      ],
+      "imagination": [
+        "imagined"
+      ],
+      "transitions": [
+        [
+          0,
+          "quiet",
+          "quiet",
+          "no_focus",
+          null
+        ],
+        [
+          2,
+          "hall",
+          "considering",
+          "chosen",
+          null
+        ],
+        [
+          7,
+          "hall",
+          "formed",
+          "chosen",
+          "compare_outcomes"
+        ],
+        [
+          8,
+          "hall",
+          "held",
+          "chosen",
+          "compare_outcomes"
+        ]
+      ],
+      "outlook": [
+        [
+          0,
+          0.5,
+          0.5,
+          {
+            "fixed": 0.5,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ],
+        [
+          7,
+          0.5,
+          0.923077,
+          {
+            "fixed": 0.076923,
+            "notice": 0,
+            "limit": 0,
+            "visit": 0,
+            "hope": 0
+          }
+        ]
+      ],
+      "before_return": "pending",
+      "work_control": {
+        "origin": "prompted",
+        "verified_work": true,
+        "initiative": false
+      }
+    }
+  }
+}

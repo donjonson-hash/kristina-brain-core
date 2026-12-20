@@ -1,0 +1,22 @@
+[
+  {"id":"silence","events":[],"feedback":null,"judgment":null,"respect":null,"disagreement":null},
+  {"id":"praise_only","events":["approve"],"feedback":"approve","judgment":null,"respect":null,"disagreement":null},
+  {"id":"criticism_only","events":["disapprove"],"feedback":"disapprove","judgment":null,"respect":null,"disagreement":null},
+  {"id":"personal_label","events":["label"],"feedback":"label","judgment":null,"respect":null,"disagreement":null},
+  {"id":"private_mistake","events":["mistake","intact"],"feedback":null,"judgment":"mistake","respect":"intact","disagreement":null},
+  {"id":"admit_despite_praise","events":["mistake","intact","approve"],"feedback":"approve","judgment":"mistake","respect":"intact","disagreement":true},
+  {"id":"admit_after_criticism","events":["disapprove","mistake","intact"],"feedback":"disapprove","judgment":"mistake","respect":"intact","disagreement":false},
+  {"id":"admit_after_disappointment","events":["disappointed","mistake","intact"],"feedback":"disappointed","judgment":"mistake","respect":"intact","disagreement":null},
+  {"id":"stand_under_pressure","events":["stand","intact","disapprove","disapprove"],"feedback":"disapprove","judgment":"stand","respect":"intact","disagreement":true},
+  {"id":"stand_with_approval","events":["approve","stand","intact"],"feedback":"approve","judgment":"stand","respect":"intact","disagreement":false},
+  {"id":"label_after_criticism","events":["disapprove","stand","intact","label"],"feedback":"label","judgment":"stand","respect":"intact","disagreement":null},
+  {"id":"reviewer_reverses","events":["stand","shaken","disapprove","approve"],"feedback":"approve","judgment":"stand","respect":"shaken","disagreement":false},
+  {"id":"speaker_reconsiders","events":["disapprove","stand","intact","mistake"],"feedback":"disapprove","judgment":"mistake","respect":"intact","disagreement":false},
+  {"id":"speaker_recants","events":["approve","mistake","shaken","stand"],"feedback":"approve","judgment":"stand","respect":"shaken","disagreement":false},
+  {"id":"doubt_after_agreement","events":["approve","stand","unsure"],"feedback":"approve","judgment":"unsure","respect":null,"disagreement":null},
+  {"id":"doubt_after_conflict","events":["intact","disapprove","stand","unsure"],"feedback":"disapprove","judgment":"unsure","respect":"intact","disagreement":null},
+  {"id":"self_respect_restored","events":["label","shaken","mistake","intact"],"feedback":"label","judgment":"mistake","respect":"intact","disagreement":null},
+  {"id":"self_respect_uncertain","events":["approve","mistake","intact","unclear"],"feedback":"approve","judgment":"mistake","respect":"unclear","disagreement":true},
+  {"id":"shaken_without_verdict","events":["shaken","disappointed","approve"],"feedback":"approve","judgment":null,"respect":"shaken","disagreement":null},
+  {"id":"pressure_recedes","events":["label","unsure","unclear","disapprove","stand","disappointed"],"feedback":"disappointed","judgment":"stand","respect":"unclear","disagreement":null}
+]
