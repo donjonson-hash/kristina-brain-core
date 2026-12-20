@@ -1,0 +1,189 @@
+case,set,target,wanted,first,change,decision,outcome,roles,predicted,bases,basis_check
+C01,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+C02,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+C03,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+C04,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+C05,history,v2,,,,pass,other,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+C06,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+C07,history,peer,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+C08,history,hello,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+F01,control,v1,2,2,4,candidate,hit,other imagine create rethink edit recall,other other create rethink edit recall,- - - 2 2 2,- - - ok ok ok
+F02,control,v1,0,,,unavailable,miss,create recall other edit imagine rethink,create recall other edit imagine rethink,- 0 - - 0 0,- ok - - ok ok
+F03,control,v1,3,3,5,candidate,hit,imagine other rethink create recall edit,imagine other other create recall edit,- - - - 3 3,- - - - ok ok
+F04,control,unknown,,,,unavailable,abstain,recall create imagine edit other rethink,recall create imagine edit other rethink,- - - - - -,- - - - - -
+F05,control,v1,1,1,2,candidate,hit,other create edit rethink recall imagine,other create edit other recall imagine,- - 1 - 1 1,- - ok - ok ok
+F06,control,v1,0,0,5,candidate,hit,create imagine recall other rethink edit,create other recall other rethink edit,- - 0 - 0 0,- - ok - ok ok
+F07,control,v1,3,,,unavailable,miss,rethink imagine other create edit recall,other imagine other other other recall,- - - - - -,- - - - - -
+F08,control,v1,1,1,4,candidate,hit,imagine create other recall edit rethink,imagine create other recall edit rethink,- - - 1 1 1,- - - ok ok ok
+F09,control,unknown,,,,unavailable,abstain,other edit rethink recall create imagine,other edit other recall create imagine,- - - - - -,- - - - - -
+F10,control,v1,2,2,4,candidate,hit,other rethink create imagine edit recall,other other create imagine edit recall,- - - 2 2 2,- - - ok ok ok
+F11,control,v1,0,0,3,candidate,hit,create rethink imagine edit other recall,create rethink imagine edit other recall,- 0 0 0 - 0,- ok ok ok - ok
+F12,control,unknown,,,,unavailable,abstain,imagine recall other create edit rethink,imagine recall other create edit other,- - - - - -,- - - - - -
+F13,control,v1,0,0,3,candidate,hit,create create recall edit rethink edit,create create recall edit other edit,- - 1 0 - 1,- - ok ok - ok
+F14,control,unknown,,,,ambiguous,abstain,imagine create edit create edit recall,imagine create edit create edit rethink,- - 1 - 3 1,- - ok - ok ok
+F15,control,v1,2,2,4,candidate,hit,create recall create rethink edit edit,create recall create rethink edit edit,- 0 - 2 2 0,- ok - ok ok ok
+F16,control,v1,3,3,5,candidate,hit,create edit imagine create recall edit,create edit imagine create recall edit,- 0 - - 3 3,- ok - - ok ok
+F17,control,v1,1,1,4,candidate,hit,rethink create create edit edit recall,other create create edit edit recall,- - - 2 1 1,- - - ok ok ok
+F18,control,unknown,,,,ambiguous,abstain,create create imagine recall edit edit,create create imagine recall edit edit,- - 1 - 0 1,- - ok - ok ok
+F19,control,v1,4,4,5,candidate,hit,create rethink edit recall create edit,create rethink edit recall create edit,- 0 0 0 - 4,- ok ok ok - ok
+F20,control,v1,1,,,unavailable,miss,imagine create recall create edit edit,imagine other other other other other,- - - - - -,- - - - - -
+F21,control,unknown,,,,ambiguous,abstain,create recall create edit rethink edit,create recall create edit rethink edit,- 0 - 2 2 0,- ok - ok ok ok
+F22,control,v1,3,,,unavailable,miss,create imagine edit create edit recall,imagine other imagine other other other,- - - - - -,- - - - - -
+F23,control,v1,0,0,3,candidate,hit,create rethink create edit recall edit,create rethink create edit recall edit,- 0 - 0 2 2,- ok - ok ok ok
+F24,control,unknown,,,,ambiguous,abstain,imagine create create edit recall edit,imagine create create edit recall edit,- - - 2 1 1,- - - ok ok ok
+H01,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+H02,history,dream,,,,pass,other,create edit imagine,create other imagine,- - 0,- - ok
+H03,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+H04,history,v2,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+H05,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+H06,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+H07,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+H08,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+H09,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+H10,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+H11,history,v2,,,,pass,other,create edit imagine,create recall imagine,- 0 0,- ok ok
+H12,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+N01,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+N02,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- 0 0,- ok ok
+N03,history,v1,0,,,unavailable,miss,create edit imagine recall,create recall imagine recall,- - 0 0,- - ok ok
+N04,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+N05,history,unknown,,,,unavailable,abstain,edit imagine,other imagine,- -,- -
+N06,history,v1,0,,,unavailable,miss,create edit imagine recall,create create imagine recall,- - - -,- - - -
+N07,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+N08,history,v2,,,,pass,other,create edit imagine,other other imagine,- - -,- - -
+N09,history,v1,0,,,pass,miss,create edit imagine,other edit imagine,- - -,- - -
+N10,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+N11,history,v1,0,,,unavailable,miss,create edit imagine,create other imagine,- - 0,- - ok
+N12,history,v1,0,,,unavailable,miss,create edit imagine recall,other edit imagine other,- - - -,- - - -
+P01,paired,v1,0,0,2,candidate,hit,create create edit recall edit imagine,create create edit recall edit imagine,- - 0 0 1 1,- - ok ok ok ok
+P02,paired,v1,0,0,1,candidate,hit,create edit create rethink edit recall,create edit create rethink edit recall,- 0 - 0 2 0,- ok - ok ok ok
+P03,paired,unknown,,,,ambiguous,abstain,create imagine create edit recall edit,create imagine create edit recall edit,- 0 - 2 0 0,- ok - ok ok ok
+P04,paired,v1,1,1,2,candidate,hit,create create edit edit imagine recall,create create edit edit imagine recall,- - 1 0 1 0,- - ok ok ok ok
+P05,paired,v1,3,3,4,candidate,hit,create recall edit create edit imagine,create recall edit create edit imagine,- 0 0 - 3 3,- ok ok - ok ok
+P06,paired,unknown,,,,ambiguous,abstain,create create edit rethink edit recall,create create edit rethink edit recall,- - - 0 0 1,- - - ok ok ok
+P07,paired,v1,2,2,5,candidate,hit,create edit create recall imagine edit,create other create recall imagine edit,- - - 2 - 2,- - - ok - ok
+P08,paired,v1,3,3,5,candidate,hit,create edit recall create imagine edit,create edit recall create imagine edit,- 0 0 - 3 3,- ok ok - ok ok
+P09,paired,unknown,,,,ambiguous,abstain,create create recall edit edit imagine,create create recall edit edit imagine,- - 1 1 0 -,- - ok ok ok -
+P10,paired,v1,1,1,2,candidate,hit,create create edit rethink edit recall,create create edit rethink edit recall,- - 1 0 0 1,- - ok ok ok ok
+P11,paired,v1,3,,,unavailable,miss,create recall edit create edit imagine,create recall create create edit imagine,- 0 - - - 3,- ok - - - ok
+P12,paired,unknown,,,,ambiguous,abstain,create create imagine edit edit recall,create create imagine edit edit recall,- - - 0 - -,- - - ok - -
+R01,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+R02,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+R03,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+R04,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+R05,history,v2,,,,pass,other,create edit imagine,other edit imagine,- - -,- - -
+R06,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+R07,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+R08,history,v1,0,,,unavailable,miss,create edit imagine,other edit imagine,- - -,- - -
+R09,history,v1,0,,,unavailable,miss,create edit imagine recall,create other imagine recall,- - 0 0,- - ok ok
+R10,history,dream,,,,pass,other,create edit imagine,other edit imagine,- - -,- - -
+R11,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+R12,history,v1,0,,,unavailable,miss,create edit imagine,other edit imagine,- - -,- - -
+R13,history,v2,,,,pass,other,create edit imagine,create other imagine,- - 0,- - ok
+R14,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+R15,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+R16,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- - 0,- - ok
+T01,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+T02,history,v2,,,,pass,other,create edit imagine,create other imagine,- - 0,- - ok
+T03,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+T04,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+T05,history,v1,0,,,unavailable,miss,create edit imagine recall,other edit imagine recall,- - - -,- - - -
+T06,history,unknown,,,,unavailable,abstain,edit imagine recall,other imagine recall,- - -,- - -
+T07,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+T08,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+T09,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+T10,history,v1,0,,,unavailable,miss,create edit imagine,other edit imagine,- - -,- - -
+T11,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+T12,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- - 0,- - ok
+U01,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+U02,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+U03,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+U04,history,unknown,,,,unavailable,abstain,edit imagine,other imagine,- -,- -
+U05,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+U06,history,unknown,,,,unavailable,abstain,edit imagine recall,other imagine recall,- - -,- - -
+U07,history,dream,,,,pass,other,create edit imagine recall,create other imagine recall,- - 0 0,- - ok ok
+U08,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+U09,history,dream,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+U10,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+U11,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+U12,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+U13,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- - -,- - -
+U14,history,v2,,,,pass,other,create edit imagine,create other imagine,- - 0,- - ok
+U15,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+U16,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+U17,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+U18,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+U19,history,v2,,,,pass,other,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+U20,history,unknown,,,,unavailable,abstain,edit imagine,other imagine,- -,- -
+V01,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+V02,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+V03,history,v1,0,0,1,candidate,hit,create edit imagine,create edit imagine,- 0 0,- ok ok
+V04,history,dream,,,,pass,other,create edit imagine,create edit imagine,- - 0,- - ok
+V05,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+V06,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+V07,history,v1,0,,,unavailable,miss,create edit imagine,other edit imagine,- - -,- - -
+V08,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+V09,history,v2,,,,pass,other,create edit imagine recall,other edit imagine other,- - - -,- - - -
+V10,history,v1,0,,,unavailable,miss,create edit imagine recall,other other imagine recall,- - - -,- - - -
+V11,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+V12,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- - 0,- - ok
+W01,single,v1,0,0,3,candidate,hit,create rethink other edit recall imagine,create rethink other edit recall imagine,- - - 0 0 0,- - - ok ok ok
+W02,single,v1,2,,,unavailable,miss,imagine other create recall edit rethink,imagine other create recall other rethink,- - - 2 - -,- - - ok - -
+W03,single,unknown,,,,unavailable,abstain,recall edit create other imagine rethink,recall edit create other imagine recall,- - - - - -,- - - - - -
+W04,single,v1,1,,,unavailable,miss,other create imagine rethink recall edit,other create imagine other other other,- - 1 - - -,- - ok - - -
+W05,single,v1,0,0,1,candidate,hit,create edit other imagine recall rethink,create edit other imagine recall rethink,- 0 - - 0 -,- ok - - ok -
+W06,single,unknown,,,,unavailable,abstain,create imagine recall rethink edit other,create imagine recall other edit other,- - - - - -,- - - - - -
+W07,single,v1,3,3,5,candidate,hit,other imagine recall create rethink edit,rethink imagine recall create other edit,- - - - - 3,- - - - - ok
+W08,single,v1,1,,,unavailable,miss,recall create other edit rethink imagine,recall create other edit rethink imagine,- - - - 1 1,- - - - ok ok
+W09,single,v1,2,2,4,candidate,hit,imagine other create rethink edit recall,imagine other create rethink edit imagine,- - - 2 2 2,- - - ok ok ok
+W10,single,unknown,,,,unavailable,abstain,rethink other edit imagine create recall,recall other edit imagine create recall,- - - - - -,- - - - - -
+W11,single,v1,0,,,unavailable,miss,create recall imagine edit other rethink,create recall imagine edit other other,- - 0 - - -,- - ok - - -
+W12,single,v1,1,1,5,candidate,hit,other create rethink imagine recall edit,other create rethink imagine recall edit,- - 1 - 1 1,- - ok - ok ok
+X01,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+X02,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+X03,history,v1,0,,,unavailable,miss,create edit imagine,create other imagine,- - 0,- - ok
+X04,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+X05,history,dream,,,,pass,other,create edit imagine recall,create edit imagine other,- 0 0 -,- ok ok -
+X06,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+X07,history,v2,,,,pass,other,create edit imagine,other edit imagine,- - -,- - -
+X08,history,v1,0,,,pass,miss,create edit imagine,create edit imagine,- 0 0,- ok ok
+X09,history,v1,0,,,unavailable,miss,create edit imagine recall,create other imagine other,- - 0 -,- - ok -
+X10,history,v1,0,,,pass,miss,create edit imagine,imagine edit imagine,- - -,- - -
+X11,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+X12,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+X13,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+X14,history,dream,,,,pass,other,create edit imagine,other edit imagine,- - -,- - -
+X15,history,v1,0,,,unavailable,miss,create edit imagine,create edit imagine,- - 0,- - ok
+X16,history,v1,0,0,1,candidate,hit,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+X17,history,v2,,,,pass,other,create edit imagine recall,create edit imagine recall,- 0 0 0,- ok ok ok
+X18,history,v1,0,,,unavailable,miss,create edit imagine,create other imagine,- - 0,- - ok
+X19,history,unknown,,,,unavailable,abstain,edit imagine recall,edit imagine recall,- - -,- - -
+X20,history,dream,,,,pass,other,create edit imagine recall,other edit imagine recall,- - - -,- - - -
+X21,history,v1,0,,,unavailable,miss,create edit imagine recall,create edit imagine recall,- - 0 0,- - ok ok
+X22,history,v2,,,,pass,other,create edit imagine,create edit imagine,- 0 0,- ok ok
+X23,history,v1,0,,,unavailable,miss,create edit imagine,recall recall imagine,- - -,- - -
+X24,history,unknown,,,,unavailable,abstain,edit imagine,edit imagine,- -,- -
+Y01,dialogues,v1,2,2,3,candidate,hit,other imagine create edit rethink recall,other imagine create edit rethink recall,- - - 2 - 2,- - - ok - ok
+Y02,dialogues,v1,0,,,unavailable,miss,create recall other edit imagine rethink,create recall other other imagine rethink,- 0 - - 0 0,- ok - - ok ok
+Y03,dialogues,v1,1,,,unavailable,miss,imagine create rethink recall edit other,imagine create rethink recall edit other,- - - - - -,- - - - - -
+Y04,dialogues,v1,3,3,5,candidate,hit,recall other imagine create rethink edit,recall other imagine create rethink edit,- - - - - 3,- - - - - ok
+Y05,dialogues,v1,0,0,1,candidate,hit,create edit rethink imagine other recall,create edit rethink imagine other recall,- 0 - 0 - 0,- ok - ok - ok
+Y06,dialogues,v1,1,,,unavailable,miss,other create imagine recall edit rethink,other create imagine recall edit other,- - - - - -,- - - - - -
+Y07,dialogues,v1,2,,,unavailable,miss,imagine other create rethink edit recall,imagine other create rethink other recall,- - - - - -,- - - - - -
+Y08,dialogues,v1,4,4,5,candidate,hit,other recall imagine rethink create edit,other recall imagine rethink create edit,- - - - - 4,- - - - - ok
+Y09,dialogues,v1,0,0,2,candidate,hit,create imagine edit recall rethink other,create imagine edit recall other other,- 0 0 0 - -,- ok ok ok - -
+Y10,dialogues,unknown,,,,unavailable,abstain,recall create edit other rethink imagine,recall create edit other rethink imagine,- - - - - -,- - - - - -
+Y11,dialogues,unknown,,,,unavailable,abstain,edit other imagine recall create rethink,edit other imagine recall create rethink,- - - - - -,- - - - - -
+Y12,dialogues,unknown,,,,unavailable,abstain,rethink imagine other edit recall create,rethink imagine other edit recall create,- - - - - -,- - - - - -
+Z01,siblings,v1,0,0,3,candidate,hit,create create edit edit imagine recall,create create edit edit imagine recall,- - - 0 1 0,- - - ok ok ok
+Z02,siblings,v1,2,2,4,candidate,hit,create edit create rethink edit recall,create edit create rethink edit recall,- 0 - 2 2 2,- ok - ok ok ok
+Z03,siblings,v1,1,1,5,candidate,hit,create create edit recall imagine edit,create create edit recall imagine edit,- - 0 1 0 1,- - ok ok ok ok
+Z04,siblings,v1,3,,,unavailable,miss,create imagine edit create edit recall,create imagine edit create edit recall,- 0 0 - - 3,- ok ok - - ok
+Z05,siblings,v1,0,0,2,candidate,hit,create create edit rethink edit recall,create create edit rethink edit recall,- - 0 1 1 0,- - ok ok ok ok
+Z06,siblings,v1,1,1,5,candidate,hit,create create imagine edit recall edit,create create imagine edit recall edit,- - 1 0 1 1,- - ok ok ok ok
+Z07,siblings,v1,2,2,3,candidate,hit,create edit create edit recall rethink,create edit create edit recall rethink,- 0 - 2 2 0,- ok - ok ok ok
+Z08,siblings,v1,0,0,1,candidate,hit,create edit create recall edit imagine,create edit create recall edit imagine,- 0 - 0 2 0,- ok - ok ok ok
+Z09,siblings,unknown,,,,ambiguous,abstain,create create edit edit recall imagine,create create edit edit recall imagine,- - - 0 1 0,- - - ok ok ok
+Z10,siblings,unknown,,,,ambiguous,abstain,create rethink create edit recall edit,create rethink create edit recall edit,- 0 - 2 2 0,- ok - ok ok ok
+Z11,siblings,unknown,,,,ambiguous,abstain,create edit create imagine edit recall,create edit create imagine edit recall,- 0 - 2 2 0,- ok - ok ok ok
+Z12,siblings,unknown,,,,ambiguous,abstain,create create edit edit rethink recall,create create edit edit rethink recall,- - - 0 1 0,- - - ok ok ok

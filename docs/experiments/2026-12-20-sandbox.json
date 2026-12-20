@@ -1,0 +1,751 @@
+{
+  "mode": "scripted_private_associations",
+  "minutes": [
+    0,
+    10,
+    30,
+    60
+  ],
+  "seeds": [
+    1001,
+    1024
+  ],
+  "reads": 768,
+  "panel": {
+    "empty": {
+      "first_seeds": {
+        "quiet": [
+          1001,
+          1002,
+          1003,
+          1004,
+          1005,
+          1006,
+          1007,
+          1008,
+          1009,
+          1010,
+          1011,
+          1012,
+          1013,
+          1014,
+          1015,
+          1016,
+          1017,
+          1018,
+          1019,
+          1020,
+          1021,
+          1022,
+          1023,
+          1024
+        ]
+      },
+      "blocked": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "quiet": 24
+        },
+        {
+          "quiet": 24
+        },
+        {
+          "quiet": 24
+        },
+        {
+          "quiet": 24
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "story": {
+      "first_seeds": {
+        "story": [
+          1001,
+          1002,
+          1003,
+          1004,
+          1005,
+          1006,
+          1007,
+          1008,
+          1009,
+          1010,
+          1011,
+          1012,
+          1013,
+          1014,
+          1015,
+          1016,
+          1017,
+          1018,
+          1019,
+          1020,
+          1021,
+          1022,
+          1023,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "habit": {
+      "first_seeds": {
+        "story+harbor": [
+          1002,
+          1003,
+          1004,
+          1005,
+          1008,
+          1013,
+          1017,
+          1018,
+          1023
+        ],
+        "story+stage": [
+          1006,
+          1011,
+          1012,
+          1016
+        ],
+        "story+studio": [
+          1009,
+          1010,
+          1021,
+          1022
+        ],
+        "story+voice": [
+          1001,
+          1007,
+          1014,
+          1015,
+          1019,
+          1020,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "wish": {
+      "first_seeds": {
+        "story+harbor": [
+          1002,
+          1003,
+          1004,
+          1005,
+          1008,
+          1013,
+          1017,
+          1018,
+          1023
+        ],
+        "story+stage": [
+          1006,
+          1011,
+          1012,
+          1016
+        ],
+        "story+studio": [
+          1009,
+          1010,
+          1021,
+          1022
+        ],
+        "story+voice": [
+          1001,
+          1007,
+          1014,
+          1015,
+          1019,
+          1020,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        7,
+        7,
+        7,
+        7
+      ],
+      "paths": [
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "withdrawn": {
+      "first_seeds": {
+        "story+harbor": [
+          1002,
+          1008,
+          1010,
+          1014,
+          1021
+        ],
+        "story+stage": [
+          1003,
+          1004,
+          1005,
+          1013,
+          1017,
+          1018,
+          1023
+        ],
+        "story+studio": [
+          1006,
+          1011,
+          1012,
+          1016
+        ],
+        "story+voice": [
+          1009,
+          1022
+        ],
+        "story+withdraw": [
+          1001,
+          1007,
+          1015,
+          1019,
+          1020,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story+harbor": 5,
+          "story+stage": 7,
+          "story+studio": 4,
+          "story+voice": 2,
+          "story+withdraw": 6
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 7,
+          "story+studio": 4,
+          "story+voice": 2,
+          "story+withdraw": 6
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 7,
+          "story+studio": 4,
+          "story+voice": 2,
+          "story+withdraw": 6
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 7,
+          "story+studio": 4,
+          "story+voice": 2,
+          "story+withdraw": 6
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "fiction": {
+      "first_seeds": {
+        "story+harbor": [
+          1005,
+          1016,
+          1017,
+          1018,
+          1023
+        ],
+        "story+stage": [
+          1003,
+          1008,
+          1011,
+          1013
+        ],
+        "story+studio": [
+          1002,
+          1012
+        ],
+        "story+voice": [
+          1004,
+          1006
+        ],
+        "voice+story": [
+          1001,
+          1007,
+          1009,
+          1010,
+          1014,
+          1015,
+          1019,
+          1020,
+          1021,
+          1022,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story+harbor": 5,
+          "story+stage": 4,
+          "story+studio": 2,
+          "story+voice": 2,
+          "voice+story": 11
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 4,
+          "story+studio": 2,
+          "story+voice": 2,
+          "voice+story": 11
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 4,
+          "story+studio": 2,
+          "story+voice": 2,
+          "voice+story": 11
+        },
+        {
+          "story+harbor": 5,
+          "story+stage": 4,
+          "story+studio": 2,
+          "story+voice": 2,
+          "voice+story": 11
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "unlinked": {
+      "first_seeds": {
+        "story": [
+          1001,
+          1002,
+          1003,
+          1004,
+          1005,
+          1006,
+          1007,
+          1008,
+          1009,
+          1010,
+          1011,
+          1012,
+          1013,
+          1014,
+          1015,
+          1016,
+          1017,
+          1018,
+          1019,
+          1020,
+          1021,
+          1022,
+          1023,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        },
+        {
+          "story": 24
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    },
+    "unchecked": {
+      "first_seeds": {
+        "story+harbor": [
+          1002,
+          1003,
+          1004,
+          1005,
+          1008,
+          1013,
+          1017,
+          1018,
+          1023
+        ],
+        "story+stage": [
+          1006,
+          1011,
+          1012,
+          1016
+        ],
+        "story+studio": [
+          1009,
+          1010,
+          1021,
+          1022
+        ],
+        "story+voice": [
+          1001,
+          1007,
+          1014,
+          1015,
+          1019,
+          1020,
+          1024
+        ]
+      },
+      "blocked": [
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn",
+        "awaiting_user_turn"
+      ],
+      "wishes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "paths": [
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        },
+        {
+          "story+harbor": 9,
+          "story+stage": 4,
+          "story+studio": 4,
+          "story+voice": 7
+        }
+      ],
+      "changes_vs_first_by_seed": [
+        [],
+        [],
+        []
+      ]
+    }
+  },
+  "wish_only": {
+    "observations": 61,
+    "wishes": 61,
+    "intentions": 0,
+    "message_decisions": 0,
+    "jobs": 0
+  },
+  "theatre": {
+    "original": {
+      "images": [
+        {
+          "paths": [
+            [
+              "reply.season"
+            ],
+            [
+              "source.flood"
+            ]
+          ],
+          "observations": 33
+        }
+      ],
+      "operations": [
+        "compare_outcomes"
+      ],
+      "wish_readings": 0,
+      "states": [
+        [
+          0,
+          "quiet"
+        ],
+        [
+          2,
+          "considering"
+        ],
+        [
+          7,
+          "formed"
+        ],
+        [
+          8,
+          "held"
+        ]
+      ],
+      "outreach": [
+        "none"
+      ],
+      "rest_at_minute_29": "quiet",
+      "job": "pending"
+    },
+    "unchecked": {
+      "images": [
+        {
+          "paths": [
+            [
+              "reply.season"
+            ],
+            [
+              "source.flood"
+            ],
+            [
+              "story",
+              "voice"
+            ]
+          ],
+          "observations": 33
+        }
+      ],
+      "operations": [
+        "compare_outcomes"
+      ],
+      "wish_readings": 0,
+      "states": [
+        [
+          0,
+          "quiet"
+        ],
+        [
+          2,
+          "considering"
+        ],
+        [
+          7,
+          "formed"
+        ],
+        [
+          8,
+          "held"
+        ]
+      ],
+      "outreach": [
+        "none"
+      ],
+      "rest_at_minute_29": "quiet",
+      "job": "pending"
+    },
+    "checked": {
+      "images": [
+        {
+          "paths": [
+            [
+              "reply.season"
+            ],
+            [
+              "source.flood"
+            ],
+            [
+              "story",
+              "voice"
+            ]
+          ],
+          "observations": 33
+        }
+      ],
+      "operations": [
+        "compare_outcomes"
+      ],
+      "wish_readings": 33,
+      "states": [
+        [
+          0,
+          "quiet"
+        ],
+        [
+          2,
+          "considering"
+        ],
+        [
+          7,
+          "formed"
+        ],
+        [
+          8,
+          "held"
+        ]
+      ],
+      "outreach": [
+        "none"
+      ],
+      "rest_at_minute_29": "quiet",
+      "job": "pending"
+    }
+  },
+  "matched_attention_cost_intention_forecast_outreach_and_job_status": true,
+  "passive_commits": 0
+}
