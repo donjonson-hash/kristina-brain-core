@@ -51,6 +51,15 @@ REACTION_ALIASES: Mapping[str, str] = {
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+_REACTION_TOKEN = re.compile(r"[A-Za-z][A-Za-z_]{0,31}")
+
+
+@dataclass(frozen=True, slots=True)
+class ReactionEvidence:
+    """Исходная метка и сила до замены, округления и подстановки значений."""
+
+    raw: str | None
+    intensity: float | None
 
 
 @dataclass(frozen=True)
@@ -69,6 +78,26 @@ class Appraisal:
     @classmethod
     def parse(cls, raw: str, user_input: str) -> Appraisal:
         """Строгий парсинг и нормализация JSON-ответа LLM с маппингом синонимов."""
+        return cls._from_data(cls._decode(raw), user_input)
+
+    @classmethod
+    def parse_with_evidence(cls, raw: str, user_input: str) -> tuple[Appraisal, ReactionEvidence]:
+        """Возвращает ту же оценку и два поля для теневого расчёта из одного ответа."""
+        data = cls._decode(raw)
+        label = data.get("reaction")
+        token = label.strip() if isinstance(label, str) else ""
+        strength = data.get("intensity")
+        intensity = None
+        if isinstance(strength, (float, int)) and not isinstance(strength, bool) and 0 <= strength <= 1:
+            intensity = float(strength)
+        evidence = ReactionEvidence(
+            raw=token if _REACTION_TOKEN.fullmatch(token) else None,
+            intensity=intensity,
+        )
+        return cls._from_data(data, user_input), evidence
+
+    @staticmethod
+    def _decode(raw: str) -> Mapping[str, Any]:
         cleaned = _THINK_BLOCK_RE.sub("", raw).strip()
         fence_match = _JSON_FENCE_RE.search(cleaned)
         if fence_match:
@@ -82,7 +111,10 @@ class Appraisal:
         data = json.loads(cleaned)
         if not isinstance(data, Mapping):
             raise ValueError("Appraisal JSON must be an object")
+        return data
 
+    @classmethod
+    def _from_data(cls, data: Mapping[str, Any], user_input: str) -> Appraisal:
         raw_reaction = str(data.get("reaction", "neutral")).strip().lower()
         reaction = REACTION_ALIASES.get(raw_reaction, raw_reaction)
         if reaction not in ALLOWED_REACTIONS:
