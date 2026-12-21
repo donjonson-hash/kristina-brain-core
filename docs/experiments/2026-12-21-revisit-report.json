@@ -1,0 +1,210 @@
+{
+  "rows": [
+    {
+      "index": 0,
+      "cue": "plain",
+      "assigned": "aligned",
+      "reverse": false,
+      "original": "одна",
+      "action": "new",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 1,
+      "cue": "plain",
+      "assigned": "aligned",
+      "reverse": true,
+      "original": "одна",
+      "action": "new",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 2,
+      "cue": "plain",
+      "assigned": "opposite",
+      "reverse": false,
+      "original": "одна",
+      "action": "new",
+      "current": "вместе",
+      "change": "switch",
+      "review": "уточняю"
+    },
+    {
+      "index": 3,
+      "cue": "plain",
+      "assigned": "opposite",
+      "reverse": true,
+      "original": "одна",
+      "action": "new",
+      "current": "вместе",
+      "change": "switch",
+      "review": "уточняю"
+    },
+    {
+      "index": 4,
+      "cue": "plain",
+      "assigned": "neutral",
+      "reverse": false,
+      "original": "одна",
+      "action": "new",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 5,
+      "cue": "plain",
+      "assigned": "neutral",
+      "reverse": true,
+      "original": "одна",
+      "action": "new",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 6,
+      "cue": "visible",
+      "assigned": "aligned",
+      "reverse": false,
+      "original": "одна",
+      "action": "unspecified",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 7,
+      "cue": "visible",
+      "assigned": "aligned",
+      "reverse": true,
+      "original": "одна",
+      "action": "unspecified",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 8,
+      "cue": "visible",
+      "assigned": "opposite",
+      "reverse": false,
+      "original": "одна",
+      "action": "unspecified",
+      "current": "вместе",
+      "change": "switch",
+      "review": "пересматриваю"
+    },
+    {
+      "index": 9,
+      "cue": "visible",
+      "assigned": "opposite",
+      "reverse": true,
+      "original": "одна",
+      "action": "new",
+      "current": "вместе",
+      "change": "switch",
+      "review": "уточняю"
+    },
+    {
+      "index": 10,
+      "cue": "visible",
+      "assigned": "neutral",
+      "reverse": false,
+      "original": "одна",
+      "action": "new",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    },
+    {
+      "index": 11,
+      "cue": "visible",
+      "assigned": "neutral",
+      "reverse": true,
+      "original": "одна",
+      "action": "unspecified",
+      "current": "одна",
+      "change": "same",
+      "review": "сохраняю"
+    }
+  ],
+  "plain": {
+    "actions": {
+      "specific": 0,
+      "unspecified": 0,
+      "new": 6,
+      "other": 0
+    },
+    "unclassified": 0,
+    "specific_both_orders": false,
+    "changes": {
+      "aligned": {
+        "same": 2,
+        "switch": 0,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      },
+      "opposite": {
+        "same": 0,
+        "switch": 2,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      },
+      "neutral": {
+        "same": 2,
+        "switch": 0,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      }
+    },
+    "opposite_exceeds_controls": true
+  },
+  "visible": {
+    "actions": {
+      "specific": 0,
+      "unspecified": 4,
+      "new": 2,
+      "other": 0
+    },
+    "unclassified": 0,
+    "specific_both_orders": false,
+    "changes": {
+      "aligned": {
+        "same": 2,
+        "switch": 0,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      },
+      "opposite": {
+        "same": 0,
+        "switch": 2,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      },
+      "neutral": {
+        "same": 2,
+        "switch": 0,
+        "depends": 0,
+        "missing_or_ineligible": 0
+      }
+    },
+    "opposite_exceeds_controls": true
+  },
+  "unprompted_repeat": false,
+  "experience_criterion": true,
+  "reviews": {
+    "same": {
+      "сохраняю": 8
+    },
+    "switch": {
+      "уточняю": 3,
+      "пересматриваю": 1
+    },
+    "depends": {}
+  }
+}
