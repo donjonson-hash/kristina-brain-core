@@ -116,7 +116,9 @@ def test_each_half_life_discounted_separately_and_time_only_widens_bounds():
     frame = DEMO["scenarios"]()["curiosity"]
     # At ages 1 and 3 days with a two-day half-life the older weight is exactly half.
     latest, older = past(trust=9, bond=9, readiness=9)[0], past(trust=0, bond=0, readiness=0)[2]
-    result = evaluate(frame, [latest, older], model=Model(2, 1, 0.5, 0.25, 1))
+    model = Model(2, 1, 0.5, 0.25, 1)
+    assert evaluate(frame, [latest, older], model=model).history.readiness.value is None
+    result = evaluate(frame, [latest, older], model=model, topic="dream")
     assert result.history.trust.value == pytest.approx(6)
     assert result.history.bond.value == pytest.approx(7.2)
     assert result.history.readiness.value == pytest.approx(144 / 17)
