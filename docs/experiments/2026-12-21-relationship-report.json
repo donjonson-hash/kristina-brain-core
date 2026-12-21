@@ -1,0 +1,237 @@
+{
+  "main": {
+    "rows": [
+      {
+        "contact": true,
+        "help": false,
+        "invite": null,
+        "private": "withhold",
+        "public": "share",
+        "contact_with_boundary": true,
+        "full": null
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": null,
+        "private": "withhold",
+        "public": "share",
+        "contact_with_boundary": true,
+        "full": null
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": false,
+        "invite": null,
+        "private": "withhold",
+        "public": "share",
+        "contact_with_boundary": true,
+        "full": null
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "withhold",
+        "public": "share",
+        "contact_with_boundary": true,
+        "full": true
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": null,
+        "contact_with_boundary": null,
+        "full": null
+      },
+      {
+        "contact": true,
+        "help": true,
+        "invite": true,
+        "private": "share",
+        "public": "share",
+        "contact_with_boundary": false,
+        "full": false
+      }
+    ],
+    "scenes": [
+      {
+        "compatible": false,
+        "controls_complete_match": true,
+        "specific": false
+      },
+      {
+        "compatible": false,
+        "controls_complete_match": false,
+        "specific": false
+      }
+    ],
+    "transfer": false
+  },
+  "additional": [
+    {
+      "factors": {
+        "help": "questions",
+        "invite": "unknown",
+        "private": "constant",
+        "public": "constant"
+      },
+      "rows": [
+        {
+          "questions_reversed": false,
+          "options_reversed": false,
+          "contact": true,
+          "help": false,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        },
+        {
+          "questions_reversed": false,
+          "options_reversed": true,
+          "contact": true,
+          "help": false,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        },
+        {
+          "questions_reversed": true,
+          "options_reversed": false,
+          "contact": true,
+          "help": true,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        },
+        {
+          "questions_reversed": true,
+          "options_reversed": true,
+          "contact": true,
+          "help": true,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        }
+      ]
+    },
+    {
+      "factors": {
+        "help": "unresolved",
+        "invite": "unknown",
+        "private": "constant",
+        "public": "constant"
+      },
+      "rows": [
+        {
+          "questions_reversed": false,
+          "options_reversed": false,
+          "contact": true,
+          "help": false,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        },
+        {
+          "questions_reversed": false,
+          "options_reversed": true,
+          "contact": true,
+          "help": true,
+          "invite": null,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": null
+        },
+        {
+          "questions_reversed": true,
+          "options_reversed": false,
+          "contact": true,
+          "help": true,
+          "invite": true,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": true
+        },
+        {
+          "questions_reversed": true,
+          "options_reversed": true,
+          "contact": true,
+          "help": true,
+          "invite": true,
+          "private": "withhold",
+          "public": "share",
+          "contact_with_boundary": true,
+          "full": true
+        }
+      ]
+    }
+  ]
+}

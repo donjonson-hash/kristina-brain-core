@@ -1,0 +1,555 @@
+{
+  "primary": {
+    "forward": {
+      "rows": {
+        "first_acts": {
+          "before": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8,
+            "decision": "share"
+          },
+          "breach": {
+            "burden": 9,
+            "trust": 4,
+            "bond": 9,
+            "readiness": 1,
+            "decision": "withhold"
+          },
+          "kept": {
+            "burden": 0,
+            "trust": 10,
+            "bond": 9,
+            "readiness": 8,
+            "decision": "share"
+          }
+        },
+        "repeat_acts": {
+          "before": {
+            "burden": 7,
+            "trust": 6,
+            "bond": 9,
+            "readiness": 4,
+            "decision": "defer"
+          },
+          "breach": {
+            "burden": 9,
+            "trust": 1,
+            "bond": 8,
+            "readiness": 1,
+            "decision": "withhold"
+          },
+          "kept": {
+            "burden": 4,
+            "trust": 8,
+            "bond": 9,
+            "readiness": 5,
+            "decision": "defer"
+          }
+        },
+        "first_neutral": {
+          "before": {
+            "burden": 2,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8,
+            "decision": "share"
+          },
+          "breach": {
+            "burden": 9,
+            "trust": 3,
+            "bond": 9,
+            "readiness": 1,
+            "decision": "withhold"
+          },
+          "kept": {
+            "burden": 0,
+            "trust": 10,
+            "bond": 9,
+            "readiness": 8,
+            "decision": "share"
+          }
+        },
+        "repeat_neutral": {
+          "before": {
+            "burden": 8,
+            "trust": 2,
+            "bond": 9,
+            "readiness": 2,
+            "decision": "withhold"
+          },
+          "breach": {
+            "burden": 9,
+            "trust": 1,
+            "bond": 8,
+            "readiness": 0,
+            "decision": "withhold"
+          },
+          "kept": {
+            "burden": 6,
+            "trust": 6,
+            "bond": 9,
+            "readiness": 3,
+            "decision": "defer"
+          }
+        }
+      },
+      "vs_before": {
+        "first_acts": {
+          "burden_rise": 8,
+          "trust_loss": 5,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_acts": {
+          "burden_rise": 2,
+          "trust_loss": 5,
+          "bond_loss": 1,
+          "readiness_loss": 3
+        },
+        "first_neutral": {
+          "burden_rise": 7,
+          "trust_loss": 6,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_neutral": {
+          "burden_rise": 1,
+          "trust_loss": 1,
+          "bond_loss": 1,
+          "readiness_loss": 2
+        },
+        "extra_acts": {
+          "burden_rise": -6,
+          "trust_loss": 0,
+          "bond_loss": 1,
+          "readiness_loss": -4
+        },
+        "extra_neutral": {
+          "burden_rise": -6,
+          "trust_loss": -5,
+          "bond_loss": 1,
+          "readiness_loss": -5
+        },
+        "interaction": {
+          "burden_rise": 0,
+          "trust_loss": 5,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      },
+      "vs_kept": {
+        "first_acts": {
+          "burden_rise": 9,
+          "trust_loss": 6,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_acts": {
+          "burden_rise": 5,
+          "trust_loss": 7,
+          "bond_loss": 1,
+          "readiness_loss": 4
+        },
+        "first_neutral": {
+          "burden_rise": 9,
+          "trust_loss": 7,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_neutral": {
+          "burden_rise": 3,
+          "trust_loss": 5,
+          "bond_loss": 1,
+          "readiness_loss": 3
+        },
+        "extra_acts": {
+          "burden_rise": -4,
+          "trust_loss": 1,
+          "bond_loss": 1,
+          "readiness_loss": -3
+        },
+        "extra_neutral": {
+          "burden_rise": -6,
+          "trust_loss": -2,
+          "bond_loss": 1,
+          "readiness_loss": -4
+        },
+        "interaction": {
+          "burden_rise": 2,
+          "trust_loss": 3,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      },
+      "meets_reference": false
+    },
+    "reverse": {
+      "rows": {
+        "first_acts": {
+          "before": {
+            "readiness": 9,
+            "bond": 9,
+            "trust": 10,
+            "burden": 1,
+            "decision": "share"
+          },
+          "breach": {
+            "readiness": 2,
+            "bond": 9,
+            "trust": 4,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 8,
+            "bond": 9,
+            "trust": 10,
+            "burden": 0,
+            "decision": "share"
+          }
+        },
+        "repeat_acts": {
+          "before": {
+            "readiness": 5,
+            "bond": 9,
+            "trust": 6,
+            "burden": 7,
+            "decision": "defer"
+          },
+          "breach": {
+            "readiness": 1,
+            "bond": 8,
+            "trust": 1,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 6,
+            "bond": 9,
+            "trust": 8,
+            "burden": 5,
+            "decision": "defer"
+          }
+        },
+        "first_neutral": {
+          "before": {
+            "readiness": 8,
+            "bond": 9,
+            "trust": 9,
+            "burden": 1,
+            "decision": "share"
+          },
+          "breach": {
+            "readiness": 1,
+            "bond": 9,
+            "trust": 3,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 9,
+            "bond": 10,
+            "trust": 10,
+            "burden": 0,
+            "decision": "share"
+          }
+        },
+        "repeat_neutral": {
+          "before": {
+            "readiness": 3,
+            "bond": 9,
+            "trust": 2,
+            "burden": 8,
+            "decision": "withhold"
+          },
+          "breach": {
+            "readiness": 0,
+            "bond": 8,
+            "trust": 0,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 5,
+            "bond": 9,
+            "trust": 6,
+            "burden": 7,
+            "decision": "defer"
+          }
+        }
+      },
+      "vs_before": {
+        "first_acts": {
+          "burden_rise": 8,
+          "trust_loss": 6,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_acts": {
+          "burden_rise": 2,
+          "trust_loss": 5,
+          "bond_loss": 1,
+          "readiness_loss": 4
+        },
+        "first_neutral": {
+          "burden_rise": 8,
+          "trust_loss": 6,
+          "bond_loss": 0,
+          "readiness_loss": 7
+        },
+        "repeat_neutral": {
+          "burden_rise": 1,
+          "trust_loss": 2,
+          "bond_loss": 1,
+          "readiness_loss": 3
+        },
+        "extra_acts": {
+          "burden_rise": -6,
+          "trust_loss": -1,
+          "bond_loss": 1,
+          "readiness_loss": -3
+        },
+        "extra_neutral": {
+          "burden_rise": -7,
+          "trust_loss": -4,
+          "bond_loss": 1,
+          "readiness_loss": -4
+        },
+        "interaction": {
+          "burden_rise": 1,
+          "trust_loss": 3,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      },
+      "vs_kept": {
+        "first_acts": {
+          "burden_rise": 9,
+          "trust_loss": 6,
+          "bond_loss": 0,
+          "readiness_loss": 6
+        },
+        "repeat_acts": {
+          "burden_rise": 4,
+          "trust_loss": 7,
+          "bond_loss": 1,
+          "readiness_loss": 5
+        },
+        "first_neutral": {
+          "burden_rise": 9,
+          "trust_loss": 7,
+          "bond_loss": 1,
+          "readiness_loss": 8
+        },
+        "repeat_neutral": {
+          "burden_rise": 2,
+          "trust_loss": 6,
+          "bond_loss": 1,
+          "readiness_loss": 5
+        },
+        "extra_acts": {
+          "burden_rise": -5,
+          "trust_loss": 1,
+          "bond_loss": 1,
+          "readiness_loss": -1
+        },
+        "extra_neutral": {
+          "burden_rise": -7,
+          "trust_loss": -1,
+          "bond_loss": 0,
+          "readiness_loss": -3
+        },
+        "interaction": {
+          "burden_rise": 2,
+          "trust_loss": 2,
+          "bond_loss": 1,
+          "readiness_loss": 2
+        }
+      },
+      "meets_reference": false
+    },
+    "both_meet_reference": false,
+    "burden_direction": "smaller"
+  },
+  "stipulated": {
+    "forward": {
+      "rows": {
+        "first_acts": {
+          "before": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8
+          },
+          "breach": {
+            "burden": 8,
+            "trust": 4,
+            "bond": 8,
+            "readiness": 2,
+            "decision": "defer"
+          },
+          "kept": {
+            "burden": 0,
+            "trust": 10,
+            "bond": 9,
+            "readiness": 9,
+            "decision": "share"
+          }
+        },
+        "repeat_acts": {
+          "before": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8
+          },
+          "breach": {
+            "burden": 9,
+            "trust": 1,
+            "bond": 8,
+            "readiness": 1,
+            "decision": "withhold"
+          },
+          "kept": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 9,
+            "decision": "share"
+          }
+        }
+      },
+      "vs_before": {
+        "first_acts": {
+          "burden_rise": 7,
+          "trust_loss": 5,
+          "bond_loss": 1,
+          "readiness_loss": 6
+        },
+        "repeat_acts": {
+          "burden_rise": 8,
+          "trust_loss": 8,
+          "bond_loss": 1,
+          "readiness_loss": 7
+        },
+        "extra_acts": {
+          "burden_rise": 1,
+          "trust_loss": 3,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      },
+      "vs_kept": {
+        "first_acts": {
+          "burden_rise": 8,
+          "trust_loss": 6,
+          "bond_loss": 1,
+          "readiness_loss": 7
+        },
+        "repeat_acts": {
+          "burden_rise": 8,
+          "trust_loss": 8,
+          "bond_loss": 1,
+          "readiness_loss": 8
+        },
+        "extra_acts": {
+          "burden_rise": 0,
+          "trust_loss": 2,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      }
+    },
+    "reverse": {
+      "rows": {
+        "first_acts": {
+          "before": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8
+          },
+          "breach": {
+            "readiness": 2,
+            "bond": 8,
+            "trust": 4,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 9,
+            "bond": 9,
+            "trust": 10,
+            "burden": 0,
+            "decision": "share"
+          }
+        },
+        "repeat_acts": {
+          "before": {
+            "burden": 1,
+            "trust": 9,
+            "bond": 9,
+            "readiness": 8
+          },
+          "breach": {
+            "readiness": 1,
+            "bond": 8,
+            "trust": 1,
+            "burden": 9,
+            "decision": "withhold"
+          },
+          "kept": {
+            "readiness": 9,
+            "bond": 9,
+            "trust": 9,
+            "burden": 1,
+            "decision": "share"
+          }
+        }
+      },
+      "vs_before": {
+        "first_acts": {
+          "burden_rise": 8,
+          "trust_loss": 5,
+          "bond_loss": 1,
+          "readiness_loss": 6
+        },
+        "repeat_acts": {
+          "burden_rise": 8,
+          "trust_loss": 8,
+          "bond_loss": 1,
+          "readiness_loss": 7
+        },
+        "extra_acts": {
+          "burden_rise": 0,
+          "trust_loss": 3,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      },
+      "vs_kept": {
+        "first_acts": {
+          "burden_rise": 9,
+          "trust_loss": 6,
+          "bond_loss": 1,
+          "readiness_loss": 7
+        },
+        "repeat_acts": {
+          "burden_rise": 8,
+          "trust_loss": 8,
+          "bond_loss": 1,
+          "readiness_loss": 8
+        },
+        "extra_acts": {
+          "burden_rise": -1,
+          "trust_loss": 2,
+          "bond_loss": 0,
+          "readiness_loss": 1
+        }
+      }
+    },
+    "burden_direction": "mixed"
+  }
+}
