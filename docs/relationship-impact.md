@@ -118,3 +118,5 @@ python -m pytest -q tests/test_relationship_impact.py tests/test_repeat_probe.py
 extra_acts относится к повтору после поступков. В основной серии extra_neutral
 и interaction дают контроль и разность двух контрастов. Заданные исходные
 числа не считаются дополнительными ответами.
+
+[Следующий опыт. Срок переживания и сохранение границы](relationship-duration.md)
