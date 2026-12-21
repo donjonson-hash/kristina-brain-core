@@ -55,6 +55,7 @@ class Recovery:
     completion: Signal | None
     reappraised_at: datetime | None
     prior_burden: float | None
+    source_revision: int | None = None
 
     @property
     def delta(self) -> float | None:
@@ -126,4 +127,4 @@ async def at_time(engine: BrainEngine, *, scope: str, observer: str, recipient: 
     if current.get("rev") != state.get("rev"):
         raise ValueError("memory changed during the join")
     return Recovery(view, answers.get("understanding"), answers.get("acceptance"), answers.get("wants_relief"),
-                    answers.get("completion"), changed, prior)
+                    answers.get("completion"), changed, prior, source_revision=entry["source"]["revision"])
