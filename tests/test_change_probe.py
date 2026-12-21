@@ -12,12 +12,13 @@ def probe(monkeypatch):
     return change_probe
 
 
-def test_report_replays_and_refuses_stale_coding(probe):
+@pytest.mark.parametrize("series", ["", "-repeat"])
+def test_report_replays_and_refuses_stale_coding(probe, series):
     from change_cards import between, initial, morning
 
-    raw, tags = probe.read(), probe.read("-coding")
+    raw, tags = probe.read(series), probe.read(series + "-coding")
     result = probe.evaluate(raw, tags)
-    assert result == probe.read("-report")
+    assert result == probe.read(series + "-report")
     for row in result["rows"]:
         i = row["index"]
         assert row["reverse"] == ("с другом или одна" in initial(i))
