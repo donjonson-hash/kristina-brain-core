@@ -800,10 +800,16 @@ class BrainEngine:
         memory_cues: list[str] | None = None,
         memory_tick: int | None = None,
         trace_silence: bool = False,
+        trace_event_id: str | None = None,
     ) -> dict[str, Any]:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
         if type(trace_silence) is not bool:
             raise ValueError("trace_silence must be boolean")
+        if trace_event_id is not None and (
+            not trace_silence or type(trace_event_id) is not str or not 1 <= len(trace_event_id) <= 128
+            or any(c.isspace() for c in trace_event_id)
+        ):
+            raise ValueError("trace_event_id requires trace_silence and an opaque event reference")
         labels = tags(memory_cues)
         validate_tick(memory_tick)
         utc_now = self.clock.now_utc()
@@ -961,6 +967,7 @@ class BrainEngine:
                 path = "effective"
                 checked.update(report.shadow_desires if profile.enable_slow_modes_in_decisions else report.baseline_desires)
             extra["silence_trace"] = {
+                **({"event_id": trace_event_id} if trace_event_id is not None else {}),
                 "at": utc_now.isoformat(),
                 "path": path,
                 "state": {k: fast_state["state"][k] for k in FAST_STATE_KEYS},
