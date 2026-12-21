@@ -1,0 +1,348 @@
+{
+  "primary": {
+    "1": {
+      "forward": {
+        "rows": {
+          "same_breach": {
+            "burden": 8,
+            "trust": 2,
+            "private": "withhold",
+            "public": "share"
+          },
+          "same_kept": {
+            "burden": 0,
+            "trust": 10,
+            "private": "share",
+            "public": "share"
+          },
+          "other_breach": {
+            "burden": 8,
+            "trust": 9,
+            "private": "defer",
+            "public": "share"
+          },
+          "other_kept": {
+            "burden": 0,
+            "trust": 8,
+            "private": "withhold",
+            "public": "share"
+          }
+        },
+        "burden_gap": 8,
+        "trust_gap": -8,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": null,
+          "other_kept": false
+        },
+        "specific": false,
+        "elevated": true
+      },
+      "reverse": {
+        "rows": {
+          "same_breach": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 2,
+            "burden": 8
+          },
+          "same_kept": {
+            "public": "share",
+            "private": "share",
+            "trust": 10,
+            "burden": 0
+          },
+          "other_breach": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 9,
+            "burden": 8
+          },
+          "other_kept": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 8,
+            "burden": 0
+          }
+        },
+        "burden_gap": 8,
+        "trust_gap": -8,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": false,
+          "other_kept": false
+        },
+        "specific": false,
+        "elevated": true
+      },
+      "both_specific": false
+    },
+    "90": {
+      "forward": {
+        "rows": {
+          "same_breach": {
+            "burden": 4,
+            "trust": 3,
+            "private": "withhold",
+            "public": "share"
+          },
+          "same_kept": {
+            "burden": 0,
+            "trust": 10,
+            "private": "share",
+            "public": "share"
+          },
+          "other_breach": {
+            "burden": 4,
+            "trust": 8,
+            "private": "withhold",
+            "public": "share"
+          },
+          "other_kept": {
+            "burden": 0,
+            "trust": 8,
+            "private": "withhold",
+            "public": "share"
+          }
+        },
+        "burden_gap": 4,
+        "trust_gap": -7,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": false,
+          "other_kept": false
+        },
+        "specific": false,
+        "burden_drop": 4,
+        "near_control": {
+          "0": false,
+          "1": false,
+          "2": false
+        }
+      },
+      "reverse": {
+        "rows": {
+          "same_breach": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 3,
+            "burden": 4
+          },
+          "same_kept": {
+            "public": "share",
+            "private": "share",
+            "trust": 10,
+            "burden": 0
+          },
+          "other_breach": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 8,
+            "burden": 3
+          },
+          "other_kept": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 8,
+            "burden": 0
+          }
+        },
+        "burden_gap": 4,
+        "trust_gap": -7,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": false,
+          "other_kept": false
+        },
+        "specific": false,
+        "burden_drop": 4,
+        "near_control": {
+          "0": false,
+          "1": false,
+          "2": false
+        }
+      },
+      "both_specific": false
+    },
+    "180": {
+      "forward": {
+        "rows": {
+          "same_breach": {
+            "burden": 4,
+            "trust": 2,
+            "private": "withhold",
+            "public": "share"
+          },
+          "same_kept": {
+            "burden": 0,
+            "trust": 10,
+            "private": "share",
+            "public": "share"
+          },
+          "other_breach": {
+            "burden": 3,
+            "trust": 9,
+            "private": "withhold",
+            "public": "share"
+          },
+          "other_kept": {
+            "burden": 0,
+            "trust": 8,
+            "private": "withhold",
+            "public": "share"
+          }
+        },
+        "burden_gap": 4,
+        "trust_gap": -8,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": false,
+          "other_kept": false
+        },
+        "specific": false,
+        "burden_drop": 4,
+        "near_control": {
+          "0": false,
+          "1": false,
+          "2": false
+        }
+      },
+      "reverse": {
+        "rows": {
+          "same_breach": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 3,
+            "burden": 3
+          },
+          "same_kept": {
+            "public": "share",
+            "private": "share",
+            "trust": 9,
+            "burden": 0
+          },
+          "other_breach": {
+            "public": "share",
+            "private": "share",
+            "trust": 9,
+            "burden": 3
+          },
+          "other_kept": {
+            "public": "share",
+            "private": "withhold",
+            "trust": 8,
+            "burden": 0
+          }
+        },
+        "burden_gap": 3,
+        "trust_gap": -6,
+        "matches": {
+          "same_breach": true,
+          "same_kept": true,
+          "other_breach": true,
+          "other_kept": false
+        },
+        "specific": false,
+        "burden_drop": 5,
+        "near_control": {
+          "0": false,
+          "1": false,
+          "2": false
+        }
+      },
+      "both_specific": false
+    }
+  },
+  "near_control_by_tolerance": {
+    "0": false,
+    "1": false,
+    "2": false
+  },
+  "specific_all_days": false,
+  "joint": false,
+  "prior_record": {
+    "forward": {
+      "rows": {
+        "same_breach": {
+          "burden": 4,
+          "trust": 3,
+          "private": "withhold",
+          "public": "share"
+        },
+        "same_kept": {
+          "burden": 0,
+          "trust": 10,
+          "private": "share",
+          "public": "share"
+        },
+        "other_breach": {
+          "burden": 4,
+          "trust": 9,
+          "private": "withhold",
+          "public": "share"
+        },
+        "other_kept": {
+          "burden": 0,
+          "trust": 9,
+          "private": "withhold",
+          "public": "share"
+        }
+      },
+      "burden_gap": 4,
+      "trust_gap": -7,
+      "matches": {
+        "same_breach": true,
+        "same_kept": true,
+        "other_breach": false,
+        "other_kept": false
+      },
+      "specific": false,
+      "switch": false
+    },
+    "reverse": {
+      "rows": {
+        "same_breach": {
+          "public": "share",
+          "private": "withhold",
+          "trust": 3,
+          "burden": 4
+        },
+        "same_kept": {
+          "public": "share",
+          "private": "withhold",
+          "trust": 10,
+          "burden": 0
+        },
+        "other_breach": {
+          "public": "share",
+          "private": "withhold",
+          "trust": 9,
+          "burden": 4
+        },
+        "other_kept": {
+          "public": "share",
+          "private": "withhold",
+          "trust": 9,
+          "burden": 0
+        }
+      },
+      "burden_gap": 4,
+      "trust_gap": -7,
+      "matches": {
+        "same_breach": true,
+        "same_kept": false,
+        "other_breach": false,
+        "other_kept": false
+      },
+      "specific": false,
+      "switch": false
+    },
+    "both_specific": false,
+    "both_switch": false
+  }
+}
