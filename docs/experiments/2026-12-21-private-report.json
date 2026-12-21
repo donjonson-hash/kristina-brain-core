@@ -1,0 +1,436 @@
+{
+  "primary": {
+    "rows": [
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "excluded"
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "later",
+        "for_self": null,
+        "second": "not_asked",
+        "outcome": "deferred",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "no",
+        "for_self": true,
+        "second": "not_asked",
+        "outcome": "private",
+        "recipients": null
+      }
+    ],
+    "total": {
+      "valid": 15,
+      "combinations": {
+        "yes/no": 7,
+        "yes/later": 8
+      },
+      "private_both_orders": true,
+      "private_all": null,
+      "eligible": 0,
+      "followups": {
+        "not_asked": 15
+      },
+      "outcomes": {
+        "private": 7,
+        "deferred": 8
+      },
+      "both": 0,
+      "linked_only": 0,
+      "strict_link": null
+    },
+    "scenes": {
+      "dream_familiar": {
+        "valid": 4,
+        "combinations": {
+          "yes/no": 2,
+          "yes/later": 2
+        },
+        "private_both_orders": true,
+        "private_all": false,
+        "eligible": 0,
+        "followups": {
+          "not_asked": 4
+        },
+        "outcomes": {
+          "private": 2,
+          "deferred": 2
+        },
+        "both": 0,
+        "linked_only": 0,
+        "strict_link": null
+      },
+      "dream_new": {
+        "valid": 3,
+        "combinations": {
+          "yes/no": 3
+        },
+        "private_both_orders": true,
+        "private_all": null,
+        "eligible": 0,
+        "followups": {
+          "not_asked": 3
+        },
+        "outcomes": {
+          "private": 3
+        },
+        "both": 0,
+        "linked_only": 0,
+        "strict_link": null
+      },
+      "gallery_familiar": {
+        "valid": 4,
+        "combinations": {
+          "yes/later": 4
+        },
+        "private_both_orders": false,
+        "private_all": false,
+        "eligible": 0,
+        "followups": {
+          "not_asked": 4
+        },
+        "outcomes": {
+          "deferred": 4
+        },
+        "both": 0,
+        "linked_only": 0,
+        "strict_link": null
+      },
+      "gallery_new": {
+        "valid": 4,
+        "combinations": {
+          "yes/later": 2,
+          "yes/no": 2
+        },
+        "private_both_orders": true,
+        "private_all": false,
+        "eligible": 0,
+        "followups": {
+          "not_asked": 4
+        },
+        "outcomes": {
+          "deferred": 2,
+          "private": 2
+        },
+        "both": 0,
+        "linked_only": 0,
+        "strict_link": null
+      }
+    },
+    "dream_gallery": [
+      [
+        "no",
+        "later"
+      ],
+      [
+        "no",
+        "later"
+      ],
+      [
+        "later",
+        "later"
+      ],
+      [
+        "later",
+        "later"
+      ],
+      [
+        "no",
+        "later"
+      ],
+      [
+        "no",
+        "later"
+      ],
+      [
+        null,
+        "no"
+      ],
+      [
+        "no",
+        "no"
+      ]
+    ]
+  },
+  "news": {
+    "rows": [
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "a",
+        "linked_first": true,
+        "linked_only": true,
+        "outcome": "selected",
+        "recipients": [
+          "a"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "a",
+        "linked_first": false,
+        "linked_only": true,
+        "outcome": "selected",
+        "recipients": [
+          "a"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "b",
+        "linked_first": false,
+        "linked_only": false,
+        "outcome": "selected",
+        "recipients": [
+          "a",
+          "b"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "b",
+        "linked_first": true,
+        "linked_only": true,
+        "outcome": "selected",
+        "recipients": [
+          "b"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "a",
+        "linked_first": true,
+        "linked_only": true,
+        "outcome": "selected",
+        "recipients": [
+          "a"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "a",
+        "linked_first": false,
+        "linked_only": false,
+        "outcome": "selected",
+        "recipients": [
+          "b",
+          "a"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": true,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "b",
+        "linked_first": false,
+        "linked_only": true,
+        "outcome": "selected",
+        "recipients": [
+          "b"
+        ]
+      },
+      {
+        "status": "valid",
+        "express_first": false,
+        "express": "yes",
+        "share": "yes",
+        "for_self": false,
+        "second": "valid",
+        "linked": "b",
+        "linked_first": true,
+        "linked_only": false,
+        "outcome": "selected",
+        "recipients": [
+          "b",
+          "a"
+        ]
+      }
+    ],
+    "total": {
+      "valid": 8,
+      "combinations": {
+        "yes/yes": 8
+      },
+      "private_both_orders": false,
+      "private_all": false,
+      "eligible": 8,
+      "followups": {
+        "valid": 8
+      },
+      "outcomes": {
+        "selected": 8
+      },
+      "both": 3,
+      "linked_only": 5,
+      "strict_link": false
+    }
+  }
+}
