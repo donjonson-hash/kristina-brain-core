@@ -34,7 +34,8 @@ from .dialogue import (
     empty_dialogue_state,
     is_repeated_question,
 )
-from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
+from .disclosure import diagnose
+from .emotions import FAST_STATE_KEYS, REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
 from .episodes import tags
 from .expectations import ExpectationMemory
 from .goals import ExperienceGoals
@@ -798,8 +799,11 @@ class BrainEngine:
         game_hour: float | None = None,
         memory_cues: list[str] | None = None,
         memory_tick: int | None = None,
+        trace_silence: bool = False,
     ) -> dict[str, Any]:
         """Решает, писать ли первым; ``affect_scope`` — см. `ingest_message`."""
+        if type(trace_silence) is not bool:
+            raise ValueError("trace_silence must be boolean")
         labels = tags(memory_cues)
         validate_tick(memory_tick)
         utc_now = self.clock.now_utc()
@@ -937,6 +941,8 @@ class BrainEngine:
         effective: AutonomousDecision = (
             report.shadow if profile.enable_slow_modes_in_decisions else report.baseline
         )
+        # Capture the actual path on this tick. A second heartbeat would evolve state again.
+        checked: dict[str, float] | None = {} if trace_silence else None
         silence = self._silence_reason(
             profile,
             dialogue_block=dialogue_block,
@@ -946,7 +952,22 @@ class BrainEngine:
             hours_since_contact=hours_since_contact,
             projection=projection,
             now=utc_now,
+            checked=checked,
         )
+        extra: dict[str, Any] = {}
+        if checked is not None:
+            path = "clean" if checked else "prior_gate"
+            if not checked and silence == "wants_space":
+                path = "effective"
+                checked.update(report.shadow_desires if profile.enable_slow_modes_in_decisions else report.baseline_desires)
+            extra["silence_trace"] = {
+                "at": utc_now.isoformat(),
+                "path": path,
+                "state": {k: fast_state["state"][k] for k in FAST_STATE_KEYS},
+                "slow_bias": projection.be_alone_bias if profile.enable_slow_modes_in_decisions else 0.0,
+                "desires": checked or None,
+                "gate": dataclasses.asdict(diagnose(checked or None, silence)),
+            }
         if dialogue_block is not None and effective.action == "message":
             effective = AutonomousDecision(
                 action="none",
@@ -1081,6 +1102,7 @@ class BrainEngine:
             },
             "world_clock": dual_clock,
             "silence_reason": silence,
+            **extra,
             "shadow_comparison": {
                 "decision_changed": report.decision_changed,
                 "max_abs_score_delta": report.max_abs_score_delta,
@@ -1541,6 +1563,7 @@ class BrainEngine:
         hours_since_contact: float,
         projection: Any,
         now: datetime,
+        checked: dict[str, float] | None = None,
     ) -> str:
         """Почему сейчас нельзя беспокоить непрошеным сообщением, или '' — можно.
 
@@ -1561,6 +1584,8 @@ class BrainEngine:
         if profile.enable_slow_modes_in_decisions:
             clean["organism_projection"] = projection
         desires = self.desire_engine.calculate(fast_state, clean)
+        if checked is not None:
+            checked.update(desires)
         decision = self._decision(profile).decide(desires, {}, now=now)
         return "wants_space" if decision.reason == "wants_space" else ""
 
