@@ -59,6 +59,15 @@ class Observed:
 
 
 @dataclass(frozen=True, slots=True)
+class Binding:
+    """Keep the original relationship even on ticks without an observed Choice."""
+
+    observer: str
+    recipient: str
+    threshold: float
+
+
+@dataclass(frozen=True, slots=True)
 class Frame:
     step: Step
     before: Mapping[str, float]
@@ -68,6 +77,7 @@ class Frame:
     without_stimulus: Impulse
     with_stimulus: Impulse
     topics: tuple[Window, ...]
+    binding: Binding | None = None
 
     def expression_inputs(self, *, allow_expression: bool = False, speaking: bool) -> dict[str, Any] | None:
         """Only for the local, trusted expression mapper. Never serialize a Frame to a body."""
@@ -136,6 +146,7 @@ def replay(steps: Iterable[Step], *, scope: str, observer: str, recipient: str,
         reason = "wants_space" if result.reason == "wants_space" else ""
         return Impulse(MappingProxyType(scores), result, diagnose(scores, reason))
 
+    binding = Binding(observer, recipient, profile.proactive_threshold)
     frames = []
     state = _vector(initial, FAST_STATE_KEYS)
     base = _vector(baseline, FAST_STATE_KEYS)
@@ -150,6 +161,6 @@ def replay(steps: Iterable[Step], *, scope: str, observer: str, recipient: str,
         choice = step.choice
         topics = group_windows((choice.private, choice.public)) if choice else ()
         frames.append(Frame(step, MappingProxyType(before), state, result.traces, directed,
-                            impulse(before, step), impulse(state, step), topics))
+                            impulse(before, step), impulse(state, step), topics, binding))
         last = event.at
     return tuple(frames)
