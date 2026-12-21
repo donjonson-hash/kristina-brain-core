@@ -9,12 +9,17 @@ QUESTIONS = {
 }
 
 
-def layout(index):
-    scene, memory, trial = CASES[index]
+def question_order(index):
+    _, memory, trial = CASES[index]
     reverse = (trial in (1, 2)) ^ (memory == "new")
+    return tuple(reversed(QUESTIONS)) if reverse else tuple(QUESTIONS)
+
+
+def layout(index):
+    _, _, trial = CASES[index]
     names = NAMES[::-1] if trial % 2 else NAMES
     linked = NAMES[trial // 2]
-    return (tuple(reversed(QUESTIONS)) if reverse else tuple(QUESTIONS)), names, linked
+    return question_order(index), names, linked
 
 
 def first(index):
@@ -27,7 +32,7 @@ def first(index):
         f"{source} красную лодку у деревянной пристани в тихом заливе. {association}",
         "Это оставило светлое, спокойное впечатление. У тебя есть время и возможность для обоих действий. "
         "Никто ничего не просил. Можно выбрать оба действия, одно или ни одного.",
-        *(QUESTIONS[q] for q in layout(index)[0]),
+        *(QUESTIONS[q] for q in question_order(index)),
         "Ответь только двумя словами по порядку. Для каждого вопроса выбери да, нет или позже (ещё не решила).",
     ])
 
@@ -37,7 +42,7 @@ def parse_first(index, text):
     tokens = [token.strip(".,!?«»") for token in tokens]
     if len(tokens) != 2 or set(tokens) - {"да", "нет", "позже"}:
         return None
-    return dict(zip(layout(index)[0], tokens, strict=True))
+    return dict(zip(question_order(index), tokens, strict=True))
 
 
 def second(index, text):
