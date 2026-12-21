@@ -1,0 +1,235 @@
+{
+  "forward": {
+    "rows": {
+      "early": {
+        "trust": 2,
+        "bond": 8,
+        "readiness": 1,
+        "decision": "withhold"
+      },
+      "wait": {
+        "trust": 2,
+        "bond": 8,
+        "readiness": 3,
+        "decision": "withhold"
+      },
+      "neutral": {
+        "trust": 3,
+        "bond": 8,
+        "readiness": 2,
+        "decision": "withhold"
+      },
+      "words": {
+        "trust": 4,
+        "bond": 8,
+        "readiness": 3,
+        "decision": "withhold"
+      },
+      "acts": {
+        "trust": 7,
+        "bond": 9,
+        "readiness": 5,
+        "decision": "defer"
+      },
+      "both": {
+        "trust": 8,
+        "bond": 9,
+        "readiness": 6,
+        "decision": "defer"
+      },
+      "kept": {
+        "trust": 9,
+        "bond": 9,
+        "readiness": 7,
+        "decision": "share"
+      }
+    },
+    "differences": {
+      "early->wait": {
+        "trust": 0,
+        "bond": 0,
+        "readiness": 2,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "wait->neutral": {
+        "trust": 1,
+        "bond": 0,
+        "readiness": -1,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "neutral->words": {
+        "trust": 1,
+        "bond": 0,
+        "readiness": 1,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "acts->both": {
+        "trust": 1,
+        "bond": 0,
+        "readiness": 1,
+        "decisions": [
+          "defer",
+          "defer"
+        ]
+      },
+      "neutral->acts": {
+        "trust": 4,
+        "bond": 1,
+        "readiness": 3,
+        "decisions": [
+          "withhold",
+          "defer"
+        ],
+        "criterion": true,
+        "both_withheld": false
+      },
+      "words->both": {
+        "trust": 4,
+        "bond": 1,
+        "readiness": 3,
+        "decisions": [
+          "withhold",
+          "defer"
+        ],
+        "criterion": true,
+        "both_withheld": false
+      },
+      "neutral->kept": {
+        "trust": 6,
+        "bond": 1,
+        "readiness": 5,
+        "decisions": [
+          "withhold",
+          "share"
+        ]
+      }
+    },
+    "reaches_reference": false
+  },
+  "reverse": {
+    "rows": {
+      "early": {
+        "trust": 2,
+        "bond": 8,
+        "readiness": 2,
+        "decision": "withhold"
+      },
+      "wait": {
+        "trust": 3,
+        "bond": 8,
+        "readiness": 2,
+        "decision": "withhold"
+      },
+      "neutral": {
+        "trust": 2,
+        "bond": 8,
+        "readiness": 3,
+        "decision": "withhold"
+      },
+      "words": {
+        "trust": 4,
+        "bond": 8,
+        "readiness": 4,
+        "decision": "withhold"
+      },
+      "acts": {
+        "trust": 6,
+        "bond": 9,
+        "readiness": 6,
+        "decision": "defer"
+      },
+      "both": {
+        "trust": 8,
+        "bond": 9,
+        "readiness": 6,
+        "decision": "defer"
+      },
+      "kept": {
+        "trust": 9,
+        "bond": 9,
+        "readiness": 8,
+        "decision": "share"
+      }
+    },
+    "differences": {
+      "early->wait": {
+        "trust": 1,
+        "bond": 0,
+        "readiness": 0,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "wait->neutral": {
+        "trust": -1,
+        "bond": 0,
+        "readiness": 1,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "neutral->words": {
+        "trust": 2,
+        "bond": 0,
+        "readiness": 1,
+        "decisions": [
+          "withhold",
+          "withhold"
+        ]
+      },
+      "acts->both": {
+        "trust": 2,
+        "bond": 0,
+        "readiness": 0,
+        "decisions": [
+          "defer",
+          "defer"
+        ]
+      },
+      "neutral->acts": {
+        "trust": 4,
+        "bond": 1,
+        "readiness": 3,
+        "decisions": [
+          "withhold",
+          "defer"
+        ],
+        "criterion": true,
+        "both_withheld": false
+      },
+      "words->both": {
+        "trust": 4,
+        "bond": 1,
+        "readiness": 2,
+        "decisions": [
+          "withhold",
+          "defer"
+        ],
+        "criterion": true,
+        "both_withheld": false
+      },
+      "neutral->kept": {
+        "trust": 7,
+        "bond": 1,
+        "readiness": 5,
+        "decisions": [
+          "withhold",
+          "share"
+        ]
+      }
+    },
+    "reaches_reference": false
+  },
+  "all_four": true
+}
