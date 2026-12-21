@@ -13,6 +13,12 @@ Most AI agent frameworks solve *what an agent remembers* (passive RAG / context 
 - **Physiological Response Pacing (`ResponsePacingEngine`)**: deterministic typing/reply delay (`delay_seconds`), verbosity hints, and sensory curiosity flags.
 - **Built-in MCP Server (`brain-core-mcp`)**: zero-overhead JSON-RPC 2.0 stdio server for Hermes Agent, Claude Desktop, Cursor, and custom runtimes.
 
+## Current research priority
+
+[Emotional dynamics and disclosure](docs/affect-contour.md) tracks the offline study for #69.
+The reaction vocabulary is frozen. The experimental model and optional Python
+diagnostics do not change the default policy.
+
 ## Live Model & B2B Pilot Benchmarks (v1.1.0)
 
 | Provider / Contour | JSON Validity | Appraisal Accuracy | Avg Latency | Role in Cascade |
