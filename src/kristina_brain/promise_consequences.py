@@ -94,6 +94,8 @@ class Report:
     regret: float | None
     without_event: Regard
     with_event: Regard
+    as_of: datetime
+    reserved: frozenset[str]
 
 
 def _read(rows: dict[int, Valuation], clock: tuple[Tick, ...]) -> tuple[list[Reading], float | None]:
@@ -188,7 +190,8 @@ class Study:
         gains, satisfaction = _read(outcomes, snapshot.clock)
         losses, regret = _read(promises, snapshot.clock)
         readings = tuple(sorted(gains + losses, key=lambda r: (r.tick.at, r.valuation.basis)))
-        return Report(verified, result, readings, satisfaction, approval, regret, without_event, with_event)
+        return Report(verified, result, readings, satisfaction, approval, regret, without_event, with_event,
+                      cut, frozenset(reserved))
 
 
 async def reconstruct(engine: BrainEngine, source: Source, *, terms: Terms, answers: Iterable[Answer],
