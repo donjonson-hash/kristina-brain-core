@@ -121,6 +121,10 @@ class Reflection:
 class Timeline:
     history: tuple[Reflection, ...]
     current: Reflection | None
+    as_of: datetime
+    forecasts: tuple[Forecast, ...]
+    reserved: frozenset[str]
+    clock: tuple[Tick, ...]
 
 
 def _change(room: float | None, fraction: float | None) -> float | None:
@@ -202,7 +206,7 @@ def replay(memory: Report, impact: Impact, *, preferences: Iterable[Review], for
         if row.memory != memory or row.impact != impact or versions.setdefault(row.version, row) != row:
             raise ValueError("foreign or conflicting forecast")
     if not versions:
-        return Timeline((), None)
+        return Timeline((), None, cut, (), memory.reserved, tuple(ordered))
 
     act = impact.result.fact.case.act
     prior = tuple(r for r in preferences if r.known_at < act.event.at)
@@ -230,4 +234,5 @@ def replay(memory: Report, impact: Impact, *, preferences: Iterable[Review], for
             continue
         history.append(_reflect(item, tick, prior))
     current = history[-1] if history and history[-1].forecast == previous else None
-    return Timeline(tuple(history), current)
+    ordered_forecasts = tuple(versions[i] for i in sorted(versions))
+    return Timeline(tuple(history), current, cut, ordered_forecasts, frozenset(used), tuple(ordered))
