@@ -67,6 +67,7 @@ class Report:
     active: bool
     history: tuple[Evaluation, ...]
     current: Evaluation | None
+    reserved: frozenset[str]
 
     @property
     def choice(self) -> Choice | None:
@@ -131,4 +132,4 @@ def replay(timeline: Timeline, proposal: Proposal, *, contacts: Iterable[Contact
     current = None
     if frame.active and history and history[-1].outlook == rows[-1] and history[-1].outlook.view == latest:
         current = history[-1]
-    return Report(latest, frame.active, tuple(history), current)
+    return Report(latest, frame.active, tuple(history), current, frozenset(used))
