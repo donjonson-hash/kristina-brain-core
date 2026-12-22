@@ -91,8 +91,10 @@ class Evidence:
     records: tuple[Record, ...]
     reserved: frozenset[str]
 
-    def status(self, question: Question) -> Status:
-        observed = {r.positive for r in self.records if type(r) is Observation and r.question == question}
+    def status(self, question: Question, *, before: datetime | None = None) -> Status:
+        cut = _utc(before) if before is not None else None
+        observed = {r.positive for r in self.records if type(r) is Observation and r.question == question
+                    and (cut is None or r.known_at < cut)}
         if len(observed) == 2:
             return "conflict"
         if not observed:
