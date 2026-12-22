@@ -108,6 +108,18 @@ def _latest(log: Log, event: str, budgets: Iterable[Budget], cut: datetime) -> B
     return previous
 
 
+def cost_range(budget: Budget, recovery: Recovery) -> tuple[float, float] | None:
+    """Bounds for total effort before applying capacity or a personal spending limit."""
+    effort, sensitivity = budget.effort, budget.sensitivity
+    if effort is None or sensitivity is None:
+        return None
+    view = recovery.view
+    if view.status != "active" or view.burden is None:
+        return effort, effort + sensitivity
+    cost = effort + sensitivity * view.burden / 10
+    return cost, cost
+
+
 async def at_time(engine: BrainEngine, log: Log, *, event: str, at: datetime, budgets: Iterable[Budget],
                   marks: Iterable[Mark], signals: Iterable[Signal]) -> Readiness:
     """Read one private budget history and one associated emotional source, strictly before at."""
@@ -137,15 +149,10 @@ async def at_time(engine: BrainEngine, log: Log, *, event: str, at: datetime, bu
         raise ValueError("unrelated emotional topic")
 
     capacity, limit = budget.capacity, budget.limit
-    effort, sensitivity = budget.effort, budget.sensitivity
-    if capacity is None or limit is None or effort is None or sensitivity is None:
+    costs = cost_range(budget, recovery)
+    if capacity is None or limit is None or costs is None:
         return Readiness(finding, budget, recovery, None, "unknown")
-    base = min(capacity, limit) - effort
-    # A missing burden spans the entire scale. A withdrawal never restores an older value.
-    burden = view.burden if view.status == "active" else None
-    if burden is None:
-        low, high = base - sensitivity, base
-    else:
-        low = high = base - sensitivity * burden / 10
+    available = min(capacity, limit)
+    low, high = available - costs[1], available - costs[0]
     status: Status = "ready" if low >= -1e-12 else "defer" if high < -1e-12 else "unknown"
     return Readiness(finding, budget, recovery, (low, high), status)
