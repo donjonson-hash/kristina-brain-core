@@ -19,27 +19,40 @@ COSTS = frozenset({"anxiety", "loneliness", "irritation"})
 
 
 @dataclass(frozen=True, slots=True)
-class Activity:
+class Action:
     """An earlier action identified by the host, not a candidate or a delivery."""
 
     event: Episode
     observer: str
     recipient: str
     synthetic: bool
-    aim: Aim
+    aim: str
 
     def __post_init__(self) -> None:
         _key(self.observer)
         _key(self.recipient)
-        if self.observer == self.recipient or type(self.synthetic) is not bool or self.aim not in get_args(Aim):
+        _key(self.aim)
+        if self.observer == self.recipient or type(self.synthetic) is not bool:
             raise ValueError("invalid activity binding")
+
+
+@dataclass(frozen=True, slots=True)
+class Activity(Action):
+    """The restricted set of actions accepted by the farewell choice adapter."""
+
+    aim: Aim
+
+    def __post_init__(self) -> None:
+        Action.__post_init__(self)
+        if self.aim not in get_args(Aim):
+            raise ValueError("unknown farewell aim")
 
 
 @dataclass(frozen=True, slots=True)
 class Observation:
     """A raw episode and the first time it was available to the observer."""
 
-    activity: Activity
+    activity: Action
     event: Episode
     known_at: datetime
 
@@ -74,7 +87,7 @@ class Appraisal:
     experience: Experience | None
 
 
-def _linked(activity: Activity, event: Episode) -> bool:
+def _linked(activity: Action, event: Episode) -> bool:
     origin = activity.event
     if event.scope != origin.scope or event.at < origin.at:
         raise ValueError("unrelated or premature affect event")
@@ -97,10 +110,16 @@ def _effect(frame: Frame) -> float | None:
                 for k in FAST_STATE_KEYS) / len(FAST_STATE_KEYS)
 
 
-def appraise(activity: Activity, observations: Iterable[Observation], *, at: datetime,
-             initial: Mapping[str, float], baseline: Mapping[str, float], profile: PersonaProfile,
-             outcome: Fulfilment | None = None) -> Appraisal:
-    """Rebuild from the full history. Strictly earlier evidence only, one row per activity."""
+@dataclass(frozen=True, slots=True)
+class Valence:
+    contributions: tuple[tuple[str, float], ...]
+    score: float | None
+    available: datetime
+
+
+def valence_at(activity: Action, observations: Iterable[Observation], *, at: datetime,
+               initial: Mapping[str, float], baseline: Mapping[str, float], profile: PersonaProfile) -> Valence:
+    """Signed affect only. The same replay is available beyond the farewell vocabulary."""
     at = _utc(at)
     if activity.event.at >= at:
         raise ValueError("need a past activity")
@@ -133,6 +152,16 @@ def appraise(activity: Activity, observations: Iterable[Observation], *, at: dat
 
     contributions = tuple(sorted(effects.items()))
     value = fsum(v for _, v in contributions) / len(effects) if effects else None
+    return Valence(contributions, value, available)
+
+
+def appraise(activity: Activity, observations: Iterable[Observation], *, at: datetime,
+             initial: Mapping[str, float], baseline: Mapping[str, float], profile: PersonaProfile,
+             outcome: Fulfilment | None = None) -> Appraisal:
+    """Stage 3 control only. Stage 4 uses personal_value.reflect for a separate repeat decision."""
+    at = _utc(at)
+    cut = valence_at(activity, observations, at=at, initial=initial, baseline=baseline, profile=profile)
+    value, available = cut.score, cut.available
     repeat = None if value is None or abs(value) <= DEADBAND + 1e-12 else value > 0
     kept = None
     if outcome is not None and outcome.known_at < at:
@@ -144,4 +173,4 @@ def appraise(activity: Activity, observations: Iterable[Observation], *, at: dat
     if repeat is not None or kept is not None:
         result = Experience(activity.event, activity.observer, activity.recipient, activity.synthetic,
                             available, activity.aim, repeat, kept)
-    return Appraisal(contributions, value, repeat, result)
+    return Appraisal(cut.contributions, value, repeat, result)
