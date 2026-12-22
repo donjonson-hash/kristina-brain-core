@@ -86,6 +86,22 @@ class Report:
     findings: tuple[Finding, ...]
 
 
+def projected_losses(plan: Prospect, target: Formation) -> dict[str, float] | None:
+    """Evaluate the two alternatives before any choice is known."""
+    # Target levels are minima. Surplus in one concern cannot erase a deficit in another.
+    if target.intention is None:
+        return None
+    goals = dict(target.intention.profile)
+    weights = target.outlook.target.priorities.perspective.priorities
+    losses = {}
+    for option in (plan.first, plan.second):
+        levels = {k: x for k, x in option.levels if x is not None}
+        if levels.keys() != goals.keys():
+            return None
+        losses[option.aim] = fsum(p.weight * max(0.0, goals[p.goal] - levels[p.goal]) for p in weights)
+    return losses
+
+
 def _compare(plan: Prospect, target: Formation, fact: Observed, clock: tuple[Tick, ...]) -> Finding:
     def skip(reason: Result) -> Finding:
         return Finding(plan, target, fact, reason)
@@ -99,16 +115,9 @@ def _compare(plan: Prospect, target: Formation, fact: Observed, clock: tuple[Tic
     if max(plan.first.cost, plan.second.cost) > plan.limit:
         return skip("over_limit")
 
-    # Target levels are minima. Surplus in one concern cannot erase a deficit in another.
-    assert target.intention is not None
-    goals = dict(target.intention.profile)
-    weights = target.outlook.target.priorities.perspective.priorities
-    losses = {}
-    for option in (plan.first, plan.second):
-        levels = {k: x for k, x in option.levels if x is not None}
-        if levels.keys() != goals.keys():
-            return skip("unknown")
-        losses[option.aim] = fsum(p.weight * max(0.0, goals[p.goal] - levels[p.goal]) for p in weights)
+    losses = projected_losses(plan, target)
+    if losses is None:
+        return skip("unknown")
     chosen, other = losses[fact.case.act.aim], losses[fact.case.alternative]
     delta = chosen - other
     result: Result = "tie" if abs(delta) <= EPS else "farther" if delta > 0 else "closer"
