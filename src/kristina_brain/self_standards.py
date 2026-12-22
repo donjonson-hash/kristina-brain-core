@@ -127,6 +127,9 @@ class Report:
     history: tuple[Assessment, ...]
     current: Assessment | None
     positions: tuple[Position, ...]
+    # Retain all choices for independent analyses, including those without a notice.
+    findings: tuple[Finding, ...] = ()
+    active_intention: bool = False
 
     def stance(self, axis: Axis) -> bool | None:
         return next((p.value for p in reversed(self.positions) if p.axis == axis and p.target == self.current), None)
@@ -282,4 +285,6 @@ async def replay(engine: BrainEngine, source: Source, *, outlook_basis: str, at:
         used.add(view.basis)
         last[key] = view
         views.append(view)
-    return Report(active, tuple(history), current, tuple(views))
+    findings = tuple(f for f in prior.findings if f.formation == target)
+    return Report(active, tuple(history), current, tuple(views), findings,
+                  target.intention is not None and target in prior.directions.current)
