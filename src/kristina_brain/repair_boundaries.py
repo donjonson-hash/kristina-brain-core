@@ -175,9 +175,36 @@ def _versions(rows: Iterable[T], kind: type[T], cut: datetime, used: set[str]) -
     return ordered
 
 
-def replay(timeline: Timeline, proposal: Proposal, *, contacts: Iterable[Contact] = (),
-           assistance: Iterable[Assistance] = (), answers: Iterable[Answer] = ()) -> Report:
-    """Replay one proposal against a complete recipient and owner history at the same cut."""
+@dataclass(frozen=True, slots=True)
+class Frame:
+    """Common time cut and evidence for attested answers and computed choices."""
+    timeline: Timeline
+    proposal: Proposal
+    contacts: tuple[Contact, ...]
+    assistance: tuple[Assistance, ...]
+    end: datetime
+    reserved: frozenset[str]
+
+    @property
+    def active(self) -> bool:
+        return self.timeline.current == self.proposal.intention
+
+    def view(self, at: datetime) -> View:
+        contact = next((c for c in reversed(self.contacts) if c.known_at < at), None)
+        position = next((a for a in reversed(self.assistance) if a.known_at < at), None)
+        return View(self.proposal, contact, position)
+
+    def opportunity(self, row: Statement, view: View, superseded: datetime) -> Tick | None:
+        if view != self.view(row.at) or row.at >= self.end:
+            raise ValueError("statement concerns a different or outdated situation")
+        tick = next((t for t in self.timeline.clock if row.known_at < t.at), None)
+        if tick is None or tick.at >= self.end or tick.trigger != "free" or superseded < tick.at:
+            return None
+        return tick if view == self.view(tick.at) else None
+
+
+def prepare(timeline: Timeline, proposal: Proposal, contacts: Iterable[Contact],
+            assistance: Iterable[Assistance]) -> Frame:
     cut = timeline.as_of
     if proposal.known_at >= cut or proposal.intention not in timeline.history or proposal.basis in timeline.reserved:
         raise ValueError("need an independent proposal about a recorded intention")
@@ -187,31 +214,27 @@ def replay(timeline: Timeline, proposal: Proposal, *, contacts: Iterable[Contact
     used = set(timeline.reserved) | {proposal.basis}
     boundaries = _versions(contacts, Contact, cut, used)
     positions = _versions(assistance, Assistance, cut, used)
-    personal = _versions(answers, Answer, cut, used)
     if (any(c.parties != proposal.parties for c in boundaries)
             or any(a.proposal != proposal for a in positions)):
         raise ValueError("foreign recipient, sender, source or proposal")
+    return Frame(timeline, proposal, tuple(boundaries), tuple(positions), end, frozenset(used))
 
-    def view(at: datetime) -> View:
-        contact = next((c for c in reversed(boundaries) if c.known_at < at), None)
-        position = next((a for a in reversed(positions) if a.known_at < at), None)
-        return View(proposal, contact, position)
 
+def replay(timeline: Timeline, proposal: Proposal, *, contacts: Iterable[Contact] = (),
+           assistance: Iterable[Assistance] = (), answers: Iterable[Answer] = ()) -> Report:
+    """Replay one proposal against a complete recipient and owner history at the same cut."""
+    frame = prepare(timeline, proposal, contacts, assistance)
+    cut = timeline.as_of
+    personal = _versions(answers, Answer, cut, set(frame.reserved))
     history = []
     for i, answer in enumerate(personal):
-        if answer.view != view(answer.at) or answer.at >= end:
-            raise ValueError("answer concerns a different or outdated situation")
-        tick = next((t for t in timeline.clock if answer.known_at < t.at), None)
-        if tick is None or tick.at >= end or tick.trigger != "free" or answer.voluntary is not True:
-            continue
-        if i + 1 < len(personal) and personal[i + 1].known_at < tick.at:
-            continue
-        if answer.view == view(tick.at):
+        newer = personal[i + 1].known_at if i + 1 < len(personal) else cut
+        tick = frame.opportunity(answer, answer.view, newer)
+        if tick and answer.voluntary is True:
             history.append(Decision(answer, tick))
 
-    latest = view(cut)
-    active = timeline.current == proposal.intention
+    latest = frame.view(cut)
     current = None
-    if active and history and history[-1].answer == personal[-1] and history[-1].answer.view == latest:
+    if frame.active and history and history[-1].answer == personal[-1] and history[-1].answer.view == latest:
         current = history[-1]
-    return Report(latest, active, tuple(history), current)
+    return Report(latest, frame.active, tuple(history), current)
