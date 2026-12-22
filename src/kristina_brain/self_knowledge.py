@@ -118,6 +118,11 @@ def _estimate(budget: Budget, trials: Iterable[Trial], cut: datetime, reserved: 
     # Stage 5 checks provenance, immutable actions, chronology, versions and unique grounds.
     latest = _latest(observed.case.act, (t.review for t in rows.values()), cut, budget.basis)
     evidence = tuple(rows[r.tradeoff.act.event.event_id, r.version] for r in latest)
+    return _summarize(evidence)
+
+
+def _summarize(evidence: tuple[Trial, ...]) -> Estimate:
+    """Summarize already validated, unique event versions."""
     yes = no = 0
     lower, upper = [], []
     for item in evidence:
@@ -156,17 +161,22 @@ async def at_time(engine: BrainEngine, log: Log, *, event: str, at: datetime,
     used.update((budget.fact.source.event_id, budget.fact.source.source_id))
     estimate = _estimate(budget, trials, cut, used)
     costs = cost_range(budget, experience)
+    return Result(state, estimate, costs, _classify(estimate, costs, budget.capacity))
+
+
+def _classify(estimate: Estimate, costs: tuple[float, float] | None,
+              capacity: float | None) -> Status | Literal["conflict"]:
     if estimate.conflict:
-        return Result(state, estimate, costs, "conflict")
-    if costs is None or budget.capacity is None:
-        return Result(state, estimate, costs, "unknown")
+        return "conflict"
+    if costs is None or capacity is None:
+        return "unknown"
 
     # All compatible limits must agree. Equality is affordable at the lower bound.
     # The observed refusal is a strict upper bound, including a refusal at price 1.
     low, high = costs
     floor = estimate.accepted if estimate.accepted is not None else 0.0
-    if high <= min(budget.capacity, floor) + 1e-12:
-        return Result(state, estimate, costs, "ready")
-    if low > budget.capacity + 1e-12 or (estimate.refused is not None and low >= estimate.refused - 1e-12):
-        return Result(state, estimate, costs, "defer")
-    return Result(state, estimate, costs, "unknown")
+    if high <= min(capacity, floor) + 1e-12:
+        return "ready"
+    if low > capacity + 1e-12 or (estimate.refused is not None and low >= estimate.refused - 1e-12):
+        return "defer"
+    return "unknown"
