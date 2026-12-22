@@ -14,6 +14,7 @@ from kristina_brain import (
     MemorySource,
 )
 from kristina_brain.affect_contour import Frame, Step, replay
+from kristina_brain.affect_shadow import Assessment as Reaction
 from kristina_brain.affect_shadow import Episode
 from kristina_brain.cognitive_autonomy import Assessment, Candidate, Decision, Meaning, Probe, Public
 from kristina_brain.cognitive_input import Fact, load_fact
@@ -22,6 +23,7 @@ from kristina_brain.reappraisal import Mark
 from kristina_brain.recovery import Recovery, Signal, at_time
 from kristina_brain.relationship_history import Ratings
 from kristina_brain.relationship_impact import Reading
+from kristina_brain.self_appraisal import Activity, Appraisal, Fulfilment, Observation, appraise
 
 ROUTE = "До встречи, Алекс. Придумаю маршрут."
 WRITE = "До встречи, Алекс. Напишу тебе."
@@ -50,23 +52,60 @@ START = datetime(2000, 1, 1, tzinfo=UTC)
 BASE = dict(energy=0.8, happiness=0.5, curiosity=0.4, anxiety=0.2, loneliness=0.6, creativity=0.5, irritation=0.1)
 
 
+def reactions(activity: Activity, own: str | None, *, alex: str = "warmth",
+              evening: str | None = None, intensity: float = 1.0, later_intensity: float = 1.0) -> tuple[Observation, ...]:
+    """Only Chris's linked changes enter the appraisal. Alex also has a reaction."""
+    start = activity.event.at
+    parts = [Reaction(alex, 1.0, "alex", cause=activity.event.event_id, focus="chris")]
+    if own is not None:
+        parts.append(Reaction(own, intensity, "chris",
+                              cause=activity.event.event_id, focus="alex"))
+    key = activity.event.event_id
+    events = [Episode("scene", key + ".after", start, tuple(parts))]
+    if evening is not None:
+        later = Reaction(evening, later_intensity, "chris", cause=key, focus="alex")
+        events.append(Episode("scene", key + ".evening", start + timedelta(hours=8), (later,)))
+    return tuple(Observation(activity, event, event.at) for event in events)
+
+
+def evaluate(activity: Activity, rows: Iterable[Observation], *, at: datetime,
+             outcome: Fulfilment | None = None, initial: Mapping[str, float] = BASE) -> Appraisal:
+    return appraise(activity, rows, at=at, outcome=outcome, initial=initial, baseline=BASE, profile=AI_COMPANION_PACK)
+
+
 def history(*, swap: bool = False, fulfilled: bool | None = True) -> tuple[Experience, ...]:
-    """Only earlier self-ratings change in the swap. No action for the current event is supplied."""
-    often, mixed = (True, True, True, True), (True, False, True, False)
-    preferences: dict[Aim, tuple[bool, ...]] = {
-        "farewell": (False, True, False, False),
-        "plan_route": mixed if swap else often,
-        "write_first": often if swap else mixed,
-        "pause": (True, False, False, False),
+    """Supply synthetic reaction traces, never a would_repeat label."""
+    exploring = ("curiosity", "warmth", "warmth", "curiosity")
+    mixed = ("warmth", "frustration", "curiosity", "concern")
+    traces: dict[Aim, tuple[str, ...]] = {
+        "farewell": ("frustration", "warmth", "concern", "frustration"),
+        "plan_route": mixed if swap else exploring,
+        "write_first": exploring if swap else mixed,
+        "pause": ("curiosity", "concern", "frustration", "concern"),
     }
     past: list[Experience] = []
-    for aim, values in preferences.items():
-        for repeat in values:
+    for aim, values in traces.items():
+        for reaction in values:
             at = START - timedelta(days=16 - len(past))
             prior = Episode("scene", f"past-{len(past)}", at, ())
-            outcome = fulfilled if aim in ("plan_route", "write_first") else None
-            past.append(Experience(prior, "chris", "alex", True, at + timedelta(hours=1), aim, repeat, outcome))
+            activity = Activity(prior, "chris", "alex", True, aim)
+            outcome = None
+            if fulfilled is not None and aim in ("plan_route", "write_first"):
+                outcome = Fulfilment(activity, at + timedelta(hours=1), fulfilled)
+            row = evaluate(activity, reactions(activity, reaction), at=START, outcome=outcome).experience
+            assert row is not None
+            past.append(row)
     return tuple(past)
+
+
+def retrospective(*, warmth: float = 0.6, irritation: float = 1.0) -> tuple[Appraisal, Appraisal]:
+    """One fulfilled promise, Alex pleased both times. A later self-reaction revises the snapshot."""
+    morning = START - timedelta(hours=14)
+    activity = Activity(Episode("scene", "walk", morning, ()), "chris", "alex", True, "plan_route")
+    outcome = Fulfilment(activity, morning + timedelta(minutes=1), True)
+    evidence = reactions(activity, "warmth", evening="frustration", intensity=warmth, later_intensity=irritation)
+    return (evaluate(activity, evidence, at=morning + timedelta(hours=2), outcome=outcome),
+            evaluate(activity, evidence, at=START, outcome=outcome))
 
 
 def affect(state: Mapping[str, float]) -> Frame:
@@ -124,6 +163,11 @@ def render_line(text: str) -> Callable[[Public], Candidate]:
 
 async def main() -> None:
     fact, experience = await observation()
+    for warmth, irritation in ((0.6, 0.2), (0.6, 1.0), (0.4, 1.0)):
+        noon, evening = retrospective(warmth=warmth, irritation=irritation)
+        assert evening.experience is not None
+        print("reactions", warmth, irritation, "noon", noon.value, noon.would_repeat,
+              "evening", evening.value, evening.would_repeat, "fulfilled", evening.experience.kept_promise)
     baseline = decide(fact, experience, history())
     scenarios = {
         "baseline": baseline,
