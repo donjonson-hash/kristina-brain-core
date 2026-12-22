@@ -15,6 +15,19 @@ from .value_learning import Review, Tradeoff
 Facts = tuple[tuple[str, int | str], ...]
 
 
+def validate_facts(facts: Facts) -> None:
+    if type(facts) is not tuple or any(type(item) is not tuple or len(item) != 2 for item in facts):
+        raise ValueError("need immutable field/value pairs")
+    for name, value in facts:
+        _key(name)
+        if isinstance(value, str):
+            _key(value)
+        elif type(value) is not int:
+            raise ValueError("expected an actor ID or integer measurement")
+    if len(dict(facts)) != len(facts):
+        raise ValueError("duplicate field")
+
+
 @dataclass(frozen=True, slots=True)
 class Contrast:
     act: Action
@@ -30,16 +43,7 @@ class Contrast:
         if self.alternative == self.act.aim or (self.free is not None and type(self.free) is not bool):
             raise ValueError("need two alternatives and explicit or unknown availability")
         for facts in (self.actual, self.other):
-            if type(facts) is not tuple or any(type(item) is not tuple or len(item) != 2 for item in facts):
-                raise ValueError("need immutable field/value pairs")
-            for name, value in facts:
-                _key(name)
-                if isinstance(value, str):
-                    _key(value)
-                elif type(value) is not int:
-                    raise ValueError("expected an actor ID or integer measurement")
-            if len(dict(facts)) != len(facts):
-                raise ValueError("duplicate field")
+            validate_facts(facts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,10 +89,14 @@ class Rule:
 
     def predict(self, case: Contrast) -> int:
         """Return +1 for the actual option, -1 for the other, 0 for no contrast."""
-        left = dict(case.actual).get(self.field)
-        right = dict(case.other).get(self.field)
+        return self.compare(case.act.observer, case.actual, case.other)
+
+    def compare(self, observer: str, first: Facts, second: Facts) -> int:
+        """Compare two options without needing an action or a designated winner."""
+        left = dict(first).get(self.field)
+        right = dict(second).get(self.field)
         if self.kind == "role" and isinstance(left, str) and isinstance(right, str):
-            return self.direction * (int(left == case.act.observer) - int(right == case.act.observer))
+            return self.direction * (int(left == observer) - int(right == observer))
         if self.kind == "number" and isinstance(left, int) and isinstance(right, int):
             return self.direction * ((left > right) - (left < right))
         return 0
