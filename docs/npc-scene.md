@@ -75,8 +75,12 @@ passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick`
   screen, or `cancel_proactive_slot` when the line is suppressed. A rendered line is this game's
   transport; recording the dialogue turn alone never confirms delivery.
 - `speak_on_plan(npc)` — the host's own decision to speak, for instance because a recalled plan came
-  back. It still needs a reservation through `claim_proactive_slot` and obeys the same rules: in act
-  7 the plan is held back with `awaiting_user_turn` while the character's night line is unanswered.
+  back. It still needs a reservation through `claim_proactive_slot`, which checks the dialogue, the
+  daily limit and the cooldown but deliberately not the clock: night and distance are the host's to
+  check, so the helper reads `silence_reason` from a preview first. In act 7 the plan is held back
+  with `awaiting_user_turn` while the character's night line is unanswered.
+  The receipt for either path omits `affect_scope`: a reservation already carries the scope it was
+  taken under, and the two paths take it differently.
 - `answer(npc, line)` — a reply to something the player just said. Not outreach: no reservation, and
   the cooldown an inbound event opens does not apply to it.
 - `report(npc)` — inspection only. A heartbeat is a working tick, so `look` uses `preview_proactive`

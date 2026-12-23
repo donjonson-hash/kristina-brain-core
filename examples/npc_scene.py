@@ -36,7 +36,8 @@ from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock
 from kristina_brain.appraisal import Appraisal
 
 STORY = "stoneford"
-PLAYER = "player-1"
+PLAYER = "player-1"  # the traveller's stable entity ID inside scene facts
+PLAYER_SCOPE = "player:1"  # the same traveller as the relationship segment of a scope
 START = datetime(2026, 6, 21, 19, 0, tzinfo=UTC)  # wall clock only drives decay and cooldowns
 
 # ---------------------------------------------------------------------------- scene facts
@@ -138,7 +139,7 @@ class Npc:
     @property
     def scope(self) -> str:
         """One relationship: this character, this story, this player."""
-        return f"npc:{self.npc_id}/story:{STORY}/player:1"
+        return f"npc:{self.npc_id}/story:{STORY}/{PLAYER_SCOPE}"
 
     @property
     def soul(self) -> str:
@@ -443,8 +444,17 @@ class Scene:
     async def speak_on_plan(self, npc: Npc) -> str | None:
         """The host decided to speak because the character's own plan came back to mind.
 
-        Same budget, same silence rules: a host decision still needs a reservation.
+        A reservation is still required, but ``claim_proactive_slot`` deliberately checks only
+        the dialogue, the daily limit and the cooldown. Night and distance are the host's to
+        check, so the silence of a read-only preview is consulted first.
         """
+        preview = await self.brain.preview_proactive(
+            npc.scope, game_hour=self.world.hour, affect_scope=npc.soul,
+        )
+        silence = preview["variants"][0]["silence_reason"]
+        if silence:
+            say(f"      ({npc.name} holds the plan: {silence})")
+            return None
         slot = await self.brain.claim_proactive_slot(npc.scope, intention="plan")
         if not slot["claimed"]:
             say(f"      ({npc.name} keeps the plan to herself: {slot['reason']})")
@@ -477,11 +487,12 @@ class Scene:
             return None
         say(f"      {line}")
         if reservation:
+            # No affect_scope here: the reservation already carries the one it was taken under,
+            # and the two outreach paths take it differently. Passing a guess raises ValueError.
             receipt = await self.brain.confirm_proactive_delivery(
                 npc.scope,
                 reservation_id=reservation,
                 delivery_id=f"line:{npc.npc_id}:{tag}:{self.world.tick}",
-                affect_scope=npc.soul,
             )
             assert receipt["applied"] or receipt.get("duplicate"), receipt
         return line
@@ -873,7 +884,7 @@ class Play:
         elif verb == "wait":
             hours = 1
             if args:
-                if not args[0].isdigit() or not 1 <= int(args[0]) <= 24:
+                if not args[0].isdecimal() or not 1 <= int(args[0]) <= 24:
                     say("      wait takes 1 to 24 game hours")
                     return True
                 hours = int(args[0])

@@ -188,7 +188,7 @@ async def test_the_courier_errand_is_enough_for_the_letter(tmp_path: Path) -> No
         assert world.letter_passed, "courier plus a confirmed badge still did not release the letter"
 
 
-@pytest.mark.parametrize("command", ["badge bogus", "wait 0", "wait -3", "wait abc"])
+@pytest.mark.parametrize("command", ["badge bogus", "wait 0", "wait -3", "wait abc", "wait \u00b2", "wait 25"])
 async def test_bad_arguments_change_nothing(tmp_path: Path, command: str) -> None:
     clock = scene_module.FixedClock(scene_module.START)
     world = scene_module.World()
@@ -197,3 +197,34 @@ async def test_bad_arguments_change_nothing(tmp_path: Path, command: str) -> Non
         assert await driver.run(command) is True
         assert world.tick == 0 and world.events == 0
         assert not (await scene.brain.scene_memory(scene_module.BY_ID["mirel"].scope))["facts"]
+
+
+async def test_a_host_decision_delivers_and_closes_its_own_reservation(tmp_path: Path) -> None:
+    """The reservation a host takes differs from the heartbeat's: the receipt must still close it."""
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    onyx = scene_module.BY_ID["onyx"]
+    async with scene_module.session(tmp_path / "plan.db", clock, world) as scene:
+        await scene.observe(onyx, "greet", "The traveller greets the herbalist")
+        scene.advance()  # past the cooldown that an inbound event opens
+        assert await scene.speak_on_plan(onyx), "a host decision could not reach the player"
+        # The attempt is spent: the same call cannot take a second one in the same window.
+        assert await scene.speak_on_plan(onyx) is None
+
+
+async def test_a_host_decision_respects_the_game_night(tmp_path: Path) -> None:
+    """`claim_proactive_slot` checks no clock, so the scene must not speak through the night."""
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    mirel = scene_module.BY_ID["mirel"]
+    async with scene_module.session(tmp_path / "night.db", clock, world) as scene:
+        await scene.observe(mirel, "greet", "The traveller greets the innkeeper")
+        while not (scene_module.NIGHT[0] <= world.hour < scene_module.NIGHT[1]):
+            scene.advance()
+        beat = await scene.beat(mirel, commit=False)
+        assert beat["silence_reason"] == "quiet_hours", beat
+        assert await scene.speak_on_plan(mirel) is None, "a plan spoke in the middle of the game's night"
+        # The raw core call is unguarded on purpose; the guard belongs to the host.
+        slot = await scene.brain.claim_proactive_slot(mirel.scope, intention="plan")
+        assert slot["claimed"], slot
+        await scene.brain.cancel_proactive_slot(mirel.scope, reservation_id=slot["reservation_id"])
