@@ -102,7 +102,7 @@ probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
 | `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
 | `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears these collections, derived goals and scene memory for this relationship |
 
-`clear_expectations` is a reset, not deletion of personal data. For a person's request to delete their data, call `await engine.erase_scope(scope_id)` (Python only). It removes every core row and cache of that exact scope and reports state left in a shared `affect_scope`. It does not cover the tenant registry, player forecasts, backups or data held by the host.
+`clear_expectations` is a reset, not deletion of personal data. For a person's request to delete their data, call `await engine.erase_scope(scope_id)` or `DELETE /v1/scope/{scope_id}`. Both remove every core row and cache of that exact scope and report state left in a shared `affect_scope`. The HTTP route also removes the scope from the tenant registry. It works after the daily quota is spent, and a repeat is safe. Treat only a 200 response as done. Neither covers player forecasts (`POST /v1/forecast/forget/{name}`), backups or data held by the host. MCP deliberately has no such tool: an agent must not erase people.
 
 Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
 

@@ -39,7 +39,7 @@ from .expectations import ExpectationConflict
 from .forecast_service import ForecastError, ForecastService, ForecastStore
 from .ingest import IngestEvent, Intensity
 from .intentions import TERMINAL_INTENTION_STATUSES
-from .live_observatory import mount_neuro_observatory
+from .live_observatory import forget_scope_homeostasis, mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
 from .preview import PreviewRequest
@@ -920,6 +920,19 @@ def create_control_plane_app(
         """Забывает ожидания, результаты, цели, сцены, эпизоды, сны, замыслы, источники и интерпретации одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
+
+    @app.delete("/v1/scope/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def erase_scope(scope_id: str) -> dict[str, Any]:
+        """Удаляет все данные одного человека по его запросу. Повтор безопасен: ``erased`` станет ``false``.
+
+        Ответ 200 означает, что стёрты и состояние ядра, и запись в реестре. При любой ошибке
+        запрос нужно повторить. Прогнозы игроков удаляет ``/v1/forecast/forget``.
+        """
+        eng: BrainEngine = state_holder["engine"]
+        result = await _expectation_call(eng.erase_scope(scope_id))
+        forget_scope_homeostasis(scope_id)
+        registered = await asyncio.to_thread(app.state.tenant_registry.forget_scope, scope_id)
+        return {**result, "erased": result["erased"] or registered > 0, "registry_entries": registered}
 
     @app.get("/v1/scene/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def scene_memory(scope_id: str) -> dict[str, Any]:
