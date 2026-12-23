@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import socket
 from collections.abc import AsyncIterator, Awaitable
@@ -45,6 +46,12 @@ from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .provenance import MemoryInterpretation, MemorySource, ObservationKind
 from .state_store import StateStore
+
+logger = logging.getLogger(__name__)
+
+# PUT /v1/profile changes are kept as a character sheet under this id. The empty tenant
+# name cannot exist, and the gateway answers 403 to every tenant id that starts with "t$".
+ENGINE_PROFILE_ID = "t$$engine_profile"
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -601,10 +608,22 @@ def create_control_plane_app(
         "engine": BrainEngine(resolved_store, llm=llm, profile=profile, clock=clock),
     }
 
+    profile_update_lock = asyncio.Lock()
+
+    async def _stored_profile_changes(eng: BrainEngine) -> dict[str, Any]:
+        record = await eng.store.get_character(ENGINE_PROFILE_ID)
+        return dict(record["sheet"]) if record else {}
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         eng: BrainEngine = state_holder["engine"]
         await eng.start()
+        changes = await _stored_profile_changes(eng)
+        if changes:
+            try:
+                eng.apply_profile(replace(eng.profile, **changes))
+            except (KeyError, TypeError, ValueError):
+                logger.exception("Stored engine profile is invalid; using the configured one")
         try:
             yield
         finally:
@@ -699,21 +718,30 @@ def create_control_plane_app(
 
     @app.put("/v1/profile", dependencies=[Depends(verify_api_key)])
     async def update_profile(patch: ProfilePatchRequest) -> dict[str, Any]:
+        """Меняет профиль движка сразу в этом процессе и сохраняет изменённые поля.
+
+        После рестарта они накладываются поверх BRAIN_CORE_PROFILE_JSON; другие уже
+        запущенные процессы подхватят их при своём рестарте. Вернуться к файлу:
+        ``DELETE /v1/characters/t$$engine_profile`` под мастер-ключом и рестарт.
+        """
         eng: BrainEngine = state_holder["engine"]
-        p = eng.profile
-        try:
-            # Preserve every other profile field, including the character's game clock.
-            updated = replace(
-                p, timezone=patch.timezone or p.timezone,
-                **patch.model_dump(exclude={"timezone"}, exclude_none=True),
-            )
-        except (KeyError, ValueError) as exc:
-            # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
-            # night_hours и пр. -> 422, не 500
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Живой BrainEngine не пересоздаётся: пересоздание теряло стартовавший
-        # движок (lifespan стартует и гасит не его) и сбрасывало компоненты.
-        eng.apply_profile(updated)
+        async with profile_update_lock:
+            changes = await _stored_profile_changes(eng)
+            blank = set() if patch.timezone else {"timezone"}  # an empty timezone keeps the current one
+            changes.update(patch.model_dump(exclude=blank, exclude_none=True))
+            try:
+                # Preserve every other profile field, including the character's game clock.
+                updated = replace(eng.profile, **changes)
+            except (KeyError, TypeError, ValueError) as exc:
+                # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
+                # night_hours и пр. -> 422, не 500
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            # Сначала запись: при сбое хранилища клиент не увидит «принято» до рестарта.
+            if changes:
+                await eng.store.put_character(ENGINE_PROFILE_ID, changes)
+            # Живой BrainEngine не пересоздаётся: пересоздание теряло стартовавший
+            # движок (lifespan стартует и гасит не его) и сбрасывало компоненты.
+            eng.apply_profile(updated)
         return await get_profile()
 
     @app.post("/v1/ingest", dependencies=[Depends(verify_api_key)])
