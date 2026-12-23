@@ -12,12 +12,11 @@ from datetime import UTC, datetime
 from .clock import ClockProvider, SystemClock
 from .episodes import tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
-from .goals import _integer
+from .goals import _integer, close_promises
 from .provenance import projection
 from .scene import Row, evidence_index, requirements
 
 _MAX_PENDING = 32
-_HISTORY = 64
 
 
 def _utc(value: datetime) -> datetime:
@@ -150,10 +149,7 @@ class ProspectiveMemory:
                 if evidence["kind"] not in {"observed", "confirmed", "reported"}:
                     raise ExpectationConflict("a speculative source cannot resolve an intention")
                 resolved["outcome_source_id"] = evidence["source_id"]
-            state["prospects"] = {
-                "pending": [row for row in pending if row["intention_id"] != intention_id],
-                "history": [*history, resolved][-_HISTORY:],
-            }
+            close_promises(state, [resolved])
             return True
 
         saved = await self.memory.transact(scope_id, apply)

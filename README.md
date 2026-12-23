@@ -67,9 +67,19 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+See [incoming appraisal and retry behavior](docs/appraisal-parity.md) for the difference between an omitted reaction and an explicit neutral reaction in Python, HTTP and MCP.
+
+## Proactive delivery
+
+Compare possible decisions with [read-only previews](docs/isolated-preview.md). A heartbeat without a reservation still advances state.
+
+A successful claim or `heartbeat_tick(..., commit_proactive_send=True)` reserves a slot. Report the transport receipt with `confirm_proactive_delivery` to start reply learning. See the [delivery and retry contract](docs/proactive-delivery.md) for Python, HTTP and MCP.
+
 ## Learning from delayed outcomes (1.14.0+)
 
 A relationship can retain an open question across unrelated events and restarts. The host names an observable predicate and reports what happened. The core keeps evidence in the relationship's `scope_id`, even when several relationships share an `affect_scope`.
+
+For journaled relationships, [register the current observation and check its origin](docs/outcome-evidence.md) before each transition. A report can open an expectation. Scoring requires an observed or confirmed outcome. The example below uses the legacy host-only interface.
 
 ```python
 scope = "npc:guide:p:7"
@@ -92,6 +102,8 @@ probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
 | `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
 | `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears these collections, derived goals and scene memory for this relationship |
 
+`clear_expectations` is a reset, not deletion of personal data. For a person's request to delete their data, call `await engine.erase_scope(scope_id)` (Python only). It removes every core row and cache of that exact scope and reports state left in a shared `affect_scope`. It does not cover the tenant registry, player forecasts, backups or data held by the host.
+
 Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
 
 - The source and outcome must each be the latest successful inbound event when the corresponding update is first applied. The outcome must be newer and distinct. Process events in order within a scope. An optional `delivered_reply_id` links an action taken after the source event. Send it only after the host confirms delivery. The server checks that the reply was accepted on this turn. A concurrent turn can invalidate a prepared reply with `accepted=False` and `reason="stale_dialogue"`.
@@ -106,7 +118,7 @@ The host describes the current situation, costs and allowed actions. The core us
 
 Use `consider_goals` for simulation without execution. A separate `claim_goal` rechecks the scene and can issue one command. The host applies it, reports execution with `record_goal_step` and observes the result on a later tick. No message, LLM request or game action is dispatched by the core.
 
-[Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure.
+[Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure. Run `python examples/ferry.py` to see a past rescue and a promise compete for one choice.
 
 ## Scene memory for NPCs (1.16.0+)
 
