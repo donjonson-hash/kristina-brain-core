@@ -14,7 +14,7 @@ import asyncio
 import json
 import sqlite3
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -28,6 +28,7 @@ from typing import (
 )
 
 from .artifacts import CreativeArtifact
+from .erasure import SCOPE_TABLES, ScopeErasure
 from .intentions import DurableIntention
 from .world import WorldStateAnchor
 
@@ -2063,3 +2064,40 @@ class AsyncSQLiteStateStore:
             )
 
         await self._run(_op)
+
+    async def erase_scope(
+        self, scope_id: str, *, affect_scopes: Iterable[str] = (), shared: bool = False,
+    ) -> ScopeErasure:
+        """Delete every row of exactly this scope, except state that serves other people."""
+        known = set(affect_scopes)
+
+        def _op(conn: sqlite3.Connection) -> ScopeErasure:
+            with _write(conn):
+                affects = known | {row[0] for row in conn.execute(
+                    "SELECT DISTINCT affect_scope FROM brain_proactive_contacts WHERE scope_id = ?", (scope_id,)
+                )}
+                keep = shared or conn.execute(
+                    "SELECT 1 FROM brain_proactive_contacts WHERE affect_scope = ? AND scope_id <> ? LIMIT 1",
+                    (scope_id, scope_id),
+                ).fetchone() is not None
+                deleted = {
+                    t.name: conn.execute(f"DELETE FROM {t.name} WHERE {t.column} = ?", (t.key(scope_id),)).rowcount
+                    for t in SCOPE_TABLES if not (keep and t.shared)
+                }
+                # initialize() copies this pre-tenant row into 'default' on every start.
+                if scope_id == "default" and not keep and conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='emotional_state'"
+                ).fetchone():
+                    deleted["emotional_state"] = conn.execute("DELETE FROM emotional_state WHERE id = 1").rowcount
+                retained = {}
+                for affect in sorted((affects - {scope_id}) | ({scope_id} if keep else set())):
+                    counts = {
+                        t.name: int(conn.execute(
+                            f"SELECT COUNT(*) FROM {t.name} WHERE {t.column} = ?", (t.key(affect),)
+                        ).fetchone()[0])
+                        for t in SCOPE_TABLES if t.shared
+                    }
+                    retained[affect] = {name: count for name, count in counts.items() if count}
+                return ScopeErasure(deleted, retained)
+
+        return await self._run(_op)

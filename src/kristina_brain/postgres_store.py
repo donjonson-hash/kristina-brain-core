@@ -10,13 +10,14 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .artifacts import CreativeArtifact
+from .erasure import SCOPE_TABLES, ScopeErasure
 from .intentions import DurableIntention
 from .state_store import (
     _CONTACT_UPSERT,
@@ -1359,6 +1360,36 @@ class AsyncPostgresStateStore:
 
                     raise ExpectationConflict("memory record conflicts with the source history") from None
             return True
+
+    async def erase_scope(
+        self, scope_id: str, *, affect_scopes: Iterable[str] = (), shared: bool = False,
+    ) -> ScopeErasure:
+        """Delete every row of exactly this scope, except state that serves other people."""
+        # The ingest lock orders us against messages handled by other workers.
+        async with self.ingest_transaction(scope_id, scope_id), self._connection() as conn:
+            rows = await conn.fetch(
+                "SELECT DISTINCT affect_scope FROM brain_proactive_contacts WHERE scope_id = $1", scope_id
+            )
+            affects = set(affect_scopes) | {str(row["affect_scope"]) for row in rows}
+            keep = shared or await conn.fetchval(
+                "SELECT 1 FROM brain_proactive_contacts WHERE affect_scope = $1 AND scope_id <> $1 LIMIT 1", scope_id
+            ) is not None
+            deleted = {}
+            for t in SCOPE_TABLES:
+                if not (keep and t.shared):
+                    tag: str = await conn.execute(f"DELETE FROM {t.name} WHERE {t.column} = $1", t.key(scope_id))
+                    deleted[t.name] = int(tag.rsplit(" ", 1)[-1])
+            retained: dict[str, dict[str, int]] = {}
+            for affect in sorted((affects - {scope_id}) | ({scope_id} if keep else set())):
+                retained[affect] = {}
+                for t in SCOPE_TABLES:
+                    if t.shared:
+                        count = await conn.fetchval(
+                            f"SELECT COUNT(*) FROM {t.name} WHERE {t.column} = $1", t.key(affect)
+                        )
+                        if count:
+                            retained[affect][t.name] = int(count)
+            return ScopeErasure(deleted, retained)
 
     async def get_homeostasis_state(self, scope_id: str) -> dict[str, Any] | None:
         async with self._connection() as conn:
