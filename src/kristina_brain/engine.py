@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import functools
 import inspect
 import logging
 import math
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 from uuid import uuid4
 
 from . import outreach
+from ._locks import ScopeGate, drop_idle
 from .appraisal import Appraisal, CognitiveAppraiser
 from .artifacts import CreativeArtifact
 from .autonomy import (
@@ -39,6 +41,7 @@ from .dialogue import (
 )
 from .emotions import REACTION_DELTAS, AsyncEmotionalCore, EmotionalEvent, validate_game_hour
 from .episodes import tags
+from .erasure import ScopeErasureStore
 from .expectations import ExpectationMemory
 from .goals import ExperienceGoals
 from .governor import (
@@ -56,7 +59,7 @@ from .governor import (
     inherit_traits,
     maladaptation_reset,
 )
-from .homeostasis import CognitiveRegime, PersistentHomeostasisManager, ScopeHomeostasisState
+from .homeostasis import SOMA_SCOPE, CognitiveRegime, PersistentHomeostasisManager, ScopeHomeostasisState
 from .intentions import DurableIntentionEngine
 from .learning import (
     IGNORED_REWARD,
@@ -90,6 +93,9 @@ from .subagent_bus import BusDispatchResult, BusSignalEnvelope, SubAgentBus
 from .world import WorldStateAnchor
 
 logger = logging.getLogger(__name__)
+
+P = ParamSpec("P")
+R = TypeVar("R")
 
 URGENT_GATE = "gate_urgent_escalation"
 CREATIVE_GATE = "gate_creative_imagination"
@@ -159,6 +165,32 @@ def fatigue_from_telemetry(telemetry: Mapping[str, Any] | None, language: str = 
 SILENCE_REASONS = frozenset({"wants_space", "quiet_hours", "counterparty_quiet_hours", "user_requested_space"})
 
 
+def _uses_scope(
+    *names: str,
+) -> Callable[[Callable[P, Coroutine[Any, Any, R]]], Callable[P, Coroutine[Any, Any, R]]]:
+    """Mark a public operation that writes to the scopes in these arguments, see ``erase_scope``."""
+
+    def wrap(method: Callable[P, Coroutine[Any, Any, R]]) -> Callable[P, Coroutine[Any, Any, R]]:
+        signature = inspect.signature(method)
+
+        @functools.wraps(method)
+        async def run(*args: P.args, **kwargs: P.kwargs) -> R:
+            call = signature.bind(*args, **kwargs)
+            call.apply_defaults()
+            engine: BrainEngine = call.arguments["self"]
+            scopes = [call.arguments[name] for name in names]
+            async with engine._scope_gate.use(*scopes):
+                if affect_scope := call.arguments.get("affect_scope"):
+                    affect = engine._affect_scope(scopes[0], affect_scope)
+                    if affect != scopes[0]:
+                        engine._affect_users.setdefault(affect, set()).add(scopes[0])
+                return await method(*args, **kwargs)
+
+        return run
+
+    return wrap
+
+
 class BrainEngine:
     """Единая точка входа в автономный «мозг» агента (без зависимости от мессенджера)."""
 
@@ -213,6 +245,8 @@ class BrainEngine:
         self._profile_cache: dict[tuple[str, str], PersonaProfile] = {}
         self._character_cache: dict[str, PersonaProfile] = {}
         self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
+        self._scope_gate = ScopeGate()
+        self._affect_users: dict[str, set[str]] = {}  # shared affect -> scopes seen using it
 
     def apply_profile(self, profile: PersonaProfile) -> None:
         """Горячее обновление профиля без пересоздания движка (PUT /v1/profile).
@@ -318,6 +352,7 @@ class BrainEngine:
             "effective": profile_to_dict(effective),
         }
 
+    @_uses_scope("source_scope_id", "target_scope_id")
     async def inherit_character_line(
         self,
         source_scope_id: str,
@@ -371,6 +406,7 @@ class BrainEngine:
             "synapse_weights": await self.synapses.synapse_weights(target_scope_id),
         }
 
+    @_uses_scope("scope_id")
     async def reset_maladapted_traits(
         self, scope_id: str, *, pressure: float, threshold: float
     ) -> dict[str, Any]:
@@ -397,6 +433,7 @@ class BrainEngine:
         self._forget_characters()
         return deleted
 
+    @_uses_scope("scope_id")
     async def bind_scope(self, scope_id: str, character_id: str) -> None:
         """Привязывает scope к персонажу; неизвестный персонаж — ValueError."""
         if await self.store.get_character(character_id) is None:
@@ -602,6 +639,7 @@ class BrainEngine:
             ),
         }
 
+    @_uses_scope("scope_id")
     async def ingest_message(
         self,
         *,
@@ -1093,6 +1131,7 @@ class BrainEngine:
 
         return effective, silence, _gov_summary, governor_decision
 
+    @_uses_scope("scope_id")
     async def heartbeat_tick(
         self,
         scope_id: str = "default",
@@ -1295,6 +1334,7 @@ class BrainEngine:
             await contacts.save_proactive_contact(ProactiveContact(scope, key, affect, "pending", at))
             return {"scope_id": scope, "claimed": True, "reason": "claimed", "reservation_id": key}
 
+    @_uses_scope("scope_id")
     async def cancel_proactive_slot(self, scope_id: str, *, reservation_id: str) -> dict[str, Any]:
         """Close a failed attempt without refunding the attempt limit or teaching the engine."""
         contacts = self._contacts()
@@ -1310,6 +1350,7 @@ class BrainEngine:
                 "applied": applied, "duplicate": not applied,
             }
 
+    @_uses_scope("scope_id")
     async def confirm_proactive_delivery(
         self, scope_id: str, *, reservation_id: str, delivery_id: str, affect_scope: str | None = None,
     ) -> dict[str, Any]:
@@ -1320,6 +1361,7 @@ class BrainEngine:
             scope_id, reservation_id=reservation_id, delivery_id=delivery_id, affect_scope=affect_scope,
         )
 
+    @_uses_scope("scope_id")
     async def record_external_proactive(
         self,
         scope_id: str,
@@ -1538,6 +1580,7 @@ class BrainEngine:
         """Ожидания и наблюдённые исходы конкретной пары агент–собеседник."""
         return await self._expectation_memory.read(scope_id)
 
+    @_uses_scope("scope_id")
     async def open_expectation(
         self,
         scope_id: str,
@@ -1558,6 +1601,7 @@ class BrainEngine:
             delivered_reply_id=delivered_reply_id,
         )
 
+    @_uses_scope("scope_id")
     async def resolve_expectation(
         self, scope_id: str, *, expectation_id: str, outcome_event_id: str, outcome: str,
     ) -> dict[str, Any]:
@@ -1566,14 +1610,71 @@ class BrainEngine:
             scope_id, expectation_id=expectation_id, outcome_event_id=outcome_event_id, outcome=outcome,
         )
 
+    @_uses_scope("scope_id")
     async def clear_expectations(self, scope_id: str) -> dict[str, Any]:
         """Забыть ожидания, историю, счётчики, производные цели и память сцены только этой пары."""
         return await self._expectation_memory.clear(scope_id)
+
+    async def erase_scope(self, scope_id: str, *, affect_scope: str | None = None) -> dict[str, Any]:
+        """Delete everything stored about one person, at that person's request.
+
+        Not the character forgetting: its memory stays protected from manipulation, and
+        ``clear_expectations`` keeps receipts for that reason. A human's request to delete
+        their own data takes precedence, so no row, receipt or cache of this exact scope remains.
+
+        Operations already running in this engine finish first and are erased with the rest.
+        Later ones wait and start a new history. State in an ``affect_scope`` shared with
+        other people is never deleted: ``retained_shared`` lists it with its row counts.
+        Its recent reflections carry no author, so they can still mention this person.
+        Affects are known from this engine's calls and stored contacts. Name any other one.
+        """
+        if not isinstance(scope_id, str) or not scope_id.strip():
+            raise ValueError("scope_id must be non-empty")
+        if not isinstance(self.store, ScopeErasureStore):
+            raise RuntimeError("erasure requires a store with erase_scope")
+        async with self._scope_gate.close(scope_id):
+            affects = {affect for affect, users in self._affect_users.items() if scope_id in users}
+            affects.add(self._affect_scope(scope_id, affect_scope))
+            shared = scope_id == SOMA_SCOPE or bool(self._affect_users.get(scope_id))
+            try:
+                async with AsyncExitStack() as stack:
+                    # Components can also be called directly, past the gate.
+                    await self._lock_components(stack, scope_id, scope_id)
+                    erased = await self.store.erase_scope(scope_id, affect_scopes=affects, shared=shared)
+            finally:
+                # Even a cancelled call may have committed. The caches reload from the store.
+                self._forget_scope(scope_id, shared=shared)
+        total = sum(erased.deleted.values())
+        logger.info("scope erased: %d rows, %d shared affects retained", total, len(erased.retained))
+        return {
+            "scope_id": scope_id,
+            "erased": total > 0,
+            "deleted": dict(erased.deleted),
+            "retained_shared": [
+                {"affect_scope": affect, "tables": dict(tables)} for affect, tables in erased.retained.items()
+            ],
+        }
+
+    def _forget_scope(self, scope_id: str, *, shared: bool) -> None:
+        if not shared:  # Another person's operation may be holding this instance.
+            self._governors.pop(scope_id, None)
+        for affect in [a for a, users in self._affect_users.items() if scope_id in users]:
+            self._affect_users[affect].discard(scope_id)
+            if not self._affect_users[affect]:
+                del self._affect_users[affect]
+        self._forget_characters()
+        self.homeostasis._fallback_mem.pop(scope_id, None)
+        self.subagent_bus._last_summary_by_scope.pop(scope_id, None)
+        for locks in (
+            self.emotions._scope_locks, self.modes._scope_locks, self.synapses._scope_locks, self.homeostasis._locks,
+        ):
+            drop_idle(locks, scope_id)
 
     async def scene_memory(self, scope_id: str) -> dict[str, Any]:
         """Read facts, alias candidates and unconfirmed leads for one relationship."""
         return await self._scene_memory.read(scope_id)
 
+    @_uses_scope("scope_id")
     async def observe_scene(
         self, scope_id: str, *, event_id: str, source: str, facts: list[dict[str, str | None]],
         cues: list[str] | None = None, episode_id: str | None = None, agent_timezone: str | None = None,
@@ -1584,10 +1685,12 @@ class BrainEngine:
             agent_timezone=agent_timezone,
         )
 
+    @_uses_scope("scope_id")
     async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
         """Register an immutable reference to the latest observation or delivered reply."""
         return await self._journal.record(scope_id, source)
 
+    @_uses_scope("scope_id")
     async def interpret_memory(
         self, scope_id: str, *, interpretation: MemoryInterpretation,
     ) -> dict[str, Any]:
@@ -1609,6 +1712,7 @@ class BrainEngine:
             routing=(await self.profile_for(scope_id)).memory_routing,
         )
 
+    @_uses_scope("scope_id")
     async def remember_intention(
         self, scope_id: str, *, intention_id: str, reply_id: str, topic: str, target: dict[str, str],
         cues: list[str] | None = None, not_before: datetime | None = None, not_before_tick: int | None = None,
@@ -1620,12 +1724,14 @@ class BrainEngine:
             not_before=not_before, not_before_tick=not_before_tick, requires=requires,
         )
 
+    @_uses_scope("scope_id")
     async def resolve_intention_memory(
         self, scope_id: str, *, intention_id: str, event_id: str, outcome: str,
     ) -> dict[str, Any]:
         """Withdraw an intention or close it against a new observation of the target."""
         return await self._prospective.resolve(scope_id, intention_id=intention_id, event_id=event_id, outcome=outcome)
 
+    @_uses_scope("scope_id")
     async def record_dream(
         self, scope_id: str, *, reply_id: str, facts: list[dict[str, str | None]],
         cues: list[str] | None = None,
@@ -1637,6 +1743,7 @@ class BrainEngine:
         """Read the current goal and recent decisions without dispatching work."""
         return await self._goals.read(scope_id)
 
+    @_uses_scope("scope_id")
     async def consider_goals(
         self, scope_id: str, *, event_id: str, tick: int, opportunities: list[dict[str, Any]],
         effect_command_id: str | None = None,
@@ -1646,18 +1753,21 @@ class BrainEngine:
             scope_id, event_id, tick, opportunities, effect_command_id=effect_command_id
         )
 
+    @_uses_scope("scope_id")
     async def claim_goal(
         self, scope_id: str, *, goal_id: str, event_id: str, tick: int, opportunities: list[dict[str, Any]],
     ) -> dict[str, Any]:
         """Recheck the goal against a new observation and reserve at most one step."""
         return await self._goals.claim(scope_id, goal_id, event_id, tick, opportunities)
 
+    @_uses_scope("scope_id")
     async def record_goal_step(
         self, scope_id: str, *, command_id: str, event_id: str, executed: bool,
     ) -> dict[str, Any]:
         """Acknowledge execution. Only a later world observation can establish success."""
         return await self._goals.record(scope_id, command_id, event_id, executed)
 
+    @_uses_scope("scope_id")
     async def record_assistant_reply(
         self,
         *,
@@ -1703,6 +1813,7 @@ class BrainEngine:
             "proactive_since_user": updated.get("proactive_since_user", 0),
         }
 
+    @_uses_scope("scope_id")
     async def apply_drift_event(
         self,
         scope_id: str,
@@ -1732,6 +1843,7 @@ class BrainEngine:
         await self._governor_persist(affect)
         return {"applied": True, "agent": affect}
 
+    @_uses_scope("scope_id")
     async def record_governor_feedback(
         self, scope_id: str, *, improved: bool, affect_scope: str | None = None
     ) -> dict[str, Any]:
@@ -1745,6 +1857,7 @@ class BrainEngine:
         await self._governor_persist(affect)
         return {"recorded": True, "improved": bool(improved)}
 
+    @_uses_scope("scope_id")
     async def request_governor_guidance(self, scope_id: str, *, affect_scope: str | None = None) -> dict[str, Any]:
         """Явный запрос подсказки: открывает hint-канал для следующего решения (§11)."""
         profile = await self.profile_for(scope_id, affect_scope=affect_scope)
@@ -1796,6 +1909,7 @@ class BrainEngine:
         telemetry = await self.homeostasis.get_telemetry(scope_id, chem_dict={})
         return {"homeostasis": telemetry, "fatigue": fatigue_from_telemetry(telemetry, profile.language)}
 
+    @_uses_scope("scope_id")
     async def claim_proactive_slot(self, scope_id: str, *, intention: str = "event") -> dict[str, Any]:
         """Слот для сообщения, которое клиент решил отправить сам (напоминание о событии собеседника).
 
@@ -1807,6 +1921,7 @@ class BrainEngine:
         profile = await self.profile_for(scope_id)
         return await self._reserve_outreach(scope_id, scope_id, intention.strip()[:32] or "event", profile, utc_now)
 
+    @_uses_scope("scope_id")
     async def apply_experience(
         self,
         *,
@@ -1865,6 +1980,7 @@ class BrainEngine:
         )
         return {"scope_id": scope_id, "fast_state": fast_state, "modes_changed": changed}
 
+    @_uses_scope("scope_id")
     async def complete_intention(
         self,
         *,
@@ -1884,6 +2000,7 @@ class BrainEngine:
             only_active=True,
         )
 
+    @_uses_scope("scope_id")
     async def save_artifact(
         self,
         *,
@@ -1907,6 +2024,7 @@ class BrainEngine:
     async def get_artifacts(self, scope_id: str = "default", *, limit: int = 5) -> list[CreativeArtifact]:
         return await self.store.list_artifacts(scope_id, limit=limit)
 
+    @_uses_scope("scope_id")
     async def initialize_scope_with_prior(
         self,
         scope_id: str,
@@ -1943,6 +2061,7 @@ class BrainEngine:
         )
         return prior
 
+    @_uses_scope("scope_id")
     async def pulse_synapses(
         self,
         scope_id: str,
@@ -1969,6 +2088,7 @@ class BrainEngine:
         )
         return await self.synapses.propagate_stimuli(stimuli, chem, scope_id=scope_id, at=utc_now)
 
+    @_uses_scope("scope_id")
     async def run_sleep_consolidation(
         self,
         scope_id: str = "default",
@@ -2017,6 +2137,7 @@ class BrainEngine:
             else None,
         }
 
+    @_uses_scope("scope_id")
     async def dispatch_subagents(
         self,
         *,
