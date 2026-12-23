@@ -86,7 +86,14 @@ class World:
     letter_passed: bool = False
     herbs_dried: bool = False
     player_place: str = "gate"
+    # The host's durable action log and event counter. Event IDs must stay unique per scope for
+    # the life of the save, so the counter belongs to the save file, never to a process.
     journal: list[str] = field(default_factory=list)
+    events: int = 0
+
+    def next_event_id(self, npc_id: str) -> str:
+        self.events += 1
+        return f"{npc_id}-e{self.events:04d}"
 
     def execute(self, action: str, command_id: str) -> str:
         """Apply one authorized step. The core never touches this state."""
@@ -258,6 +265,7 @@ CAST: tuple[Npc, ...] = (
             "ask": "Onyx: \"The river moved. Ask me before you trust that crossing.\"",
             "talk": "Onyx: \"Couldn't sleep either?\"",
             "share": "Onyx: \"I dreamt of the ford. Two stones, and the water over both.\"",
+            "plan": "Onyx: \"Before you go — the river moved in the night. Two stones, and the water over both.\"",
         },
     ),
 )
@@ -276,15 +284,10 @@ class Scene:
         self.brain = brain
         self.clock = clock
         self.world = world
-        self._seq = 0
 
     async def cast_sheets(self) -> None:
         for npc in CAST:
             await self.brain.set_character(npc.npc_id, npc.sheet)
-
-    def _event(self, npc: Npc) -> str:
-        self._seq += 1
-        return f"{npc.npc_id}-e{self._seq:03d}"
 
     async def observe(
         self,
@@ -299,7 +302,7 @@ class Scene:
         episode_id: str | None = None,
     ) -> str:
         """One inbound event for one NPC, optionally carrying what that NPC can see."""
-        event = self._event(npc)
+        event = self.world.next_event_id(npc.npc_id)
         result = await self.brain.ingest_message(
             scope_id=npc.scope,
             event_id=event,
@@ -362,14 +365,44 @@ class Scene:
         command = step.get("command")
         if not (step.get("applied") and command):
             return step
+        # The world changes first and the journal is the durable record of that fact.
         detail = self.world.execute(command["action"], command["command_id"])
         say(f"      -> {npc.name} acts: {command['action']} — {detail}")
-        receipt = await self.observe(npc, "chore", f"{npc.name} finishes")
-        await self.brain.record_goal_step(npc.scope, command_id=command["command_id"], event_id=receipt, executed=True)
+        await self.settle(npc, command["command_id"])
         return step
+
+    async def settle(self, npc: Npc, command_id: str) -> bool:
+        """Acknowledge a step the world already applied. A lost receipt is retried, not dropped."""
+        try:
+            receipt = await self.observe(npc, "chore", f"{npc.name} finishes")
+            await self.brain.record_goal_step(npc.scope, command_id=command_id, event_id=receipt, executed=True)
+            return True
+        except Exception as exc:  # noqa: BLE001 — the host owns reconciliation, so it must not crash here
+            say(f"      (receipt for {command_id} lost: {exc}; reconciled before the next plan)")
+            return False
+
+    async def reconcile(self, npc: Npc) -> bool:
+        """Close an outstanding claim before planning again, by matching the host's own log.
+
+        Returns True when a step was acknowledged, because the result of that step can only be
+        inspected on a later tick.
+        """
+        goal = (await self.brain.goals(npc.scope))["active"]
+        if not goal or goal["phase"] != "claimed":
+            return False
+        command_id = goal["command"]["command_id"]
+        if any(command_id in row for row in self.world.journal):
+            return await self.settle(npc, command_id)
+        # The world never applied it: report the refusal so another command can be issued.
+        declined = await self.observe(npc, "chore", f"{npc.name} lets it go")
+        await self.brain.record_goal_step(npc.scope, command_id=command_id, event_id=declined, executed=False)
+        say(f"      ({npc.name} never carried out {command_id}; the step is released)")
+        return False
 
     async def pursue(self, npc: Npc, *, max_steps: int = 4, note: str = "takes stock") -> dict[str, Any]:
         """Plan, claim one step, run it, inspect the world again. Repeat while the goal lives."""
+        if await self.reconcile(npc):
+            self.advance()  # a step just acknowledged can only be inspected on a later tick
         decision = await self.plan(npc, note=note)
         for _ in range(max_steps):
             goal = decision.get("active")
@@ -400,33 +433,54 @@ class Scene:
         )
 
     async def speak(self, npc: Npc, beat: dict[str, Any]) -> str | None:
-        """The core reserved an attempt; the game writes the line and reports the receipt.
-
-        A rendered line is this game's transport. The reservation is only closed once the
-        line is actually on screen, and a suppressed line cancels it instead.
-        """
+        """The core decided to reach out and reserved one attempt; the game writes the line."""
         decision = beat["effective_decision"]
         if decision["action"] != "message":
             return None
-        reservation = beat.get("reservation_id")
         line = npc.lines.get(decision["intention"] or "talk", npc.lines["talk"])
+        return await self.deliver(npc, line, beat.get("reservation_id"), tag="say")
+
+    async def speak_on_plan(self, npc: Npc) -> str | None:
+        """The host decided to speak because the character's own plan came back to mind.
+
+        Same budget, same silence rules: a host decision still needs a reservation.
+        """
+        slot = await self.brain.claim_proactive_slot(npc.scope, intention="plan")
+        if not slot["claimed"]:
+            say(f"      ({npc.name} keeps the plan to herself: {slot['reason']})")
+            return None
+        return await self.deliver(npc, npc.lines.get("plan", npc.lines["talk"]), slot["reservation_id"], tag="plan")
+
+    async def answer(self, npc: Npc, line: str, *, tag: str = "reply") -> str | None:
+        """A reply to something the player just said. Not outreach, so no attempt is budgeted."""
+        reply = await self.brain.record_assistant_reply(
+            scope_id=npc.scope, reply_id=f"{npc.npc_id}-{tag}-{self.world.tick}", reply_text=line,
+        )
+        if not reply["accepted"]:
+            say(f"      ({npc.name} says nothing: {reply['reason']})")
+            return None
+        say(f"      {line}")
+        return line
+
+    async def deliver(self, npc: Npc, line: str, reservation: str | None, *, tag: str) -> str | None:
+        """A rendered line is this game's transport, so the receipt closes the reservation."""
         reply = await self.brain.record_assistant_reply(
             scope_id=npc.scope,
-            reply_id=f"{npc.npc_id}-say-{self.world.tick}",
+            reply_id=f"{npc.npc_id}-{tag}-{self.world.tick}",
             reply_text=line,
             is_proactive=True,
         )
         if not reply["accepted"]:
             if reservation:
                 await self.brain.cancel_proactive_slot(npc.scope, reservation_id=reservation)
-                say(f"      ({npc.name} starts to speak and stops: {reply['reason']}; attempt cancelled)")
+            say(f"      ({npc.name} starts to speak and stops: {reply['reason']}; the attempt is cancelled)")
             return None
         say(f"      {line}")
         if reservation:
             receipt = await self.brain.confirm_proactive_delivery(
                 npc.scope,
                 reservation_id=reservation,
-                delivery_id=f"line:{npc.npc_id}:{self.world.tick}",
+                delivery_id=f"line:{npc.npc_id}:{tag}:{self.world.tick}",
                 affect_scope=npc.soul,
             )
             assert receipt["applied"] or receipt.get("duplicate"), receipt
@@ -439,12 +493,18 @@ class Scene:
             self.clock.advance(hours=1)
 
     async def report(self, npc: Npc) -> str:
-        beat = await self.beat(npc, commit=False)
-        decision = beat["effective_decision"]
-        memory = beat.get("memory")
-        attention = f", attention={memory['attention']['mode']}" if memory else ""
+        """Read-only inspection. A heartbeat is a working tick, so looking around uses a preview."""
+        preview = await self.brain.preview_proactive(
+            npc.scope, game_hour=self.world.hour, affect_scope=npc.soul,
+        )
+        decision = preview["variants"][0]["effective_decision"]
+        mood = (await self.brain.emotions.get_emotional_state(npc.soul))["dominant_emotion"]
+        attention = ""
+        if npc.sheet.get("memory_neurons"):
+            recall = await self.brain.recall_memory(npc.scope, tick=self.world.tick)
+            attention = f", attention={recall['attention']['mode']}"
         return (
-            f"{npc.name:<6} mood={beat['mood']:<10} "
+            f"{npc.name:<6} mood={mood:<10} "
             f"decision={decision['action']}/{decision['reason']} score={decision['score']:.2f}{attention}"
         )
 
@@ -614,7 +674,12 @@ async def act_dawn(scene: Scene, dawn_tick: int) -> None:
     assert memory["working"][0].get("intention_id") == "ford", memory["working"][0]
     say(f"      Onyx attention={memory['attention']['mode']} first={memory['working'][0]['zone']}"
         f" topic={memory['working'][0].get('topic')}")
-    await scene.speak(onyx, beat)
+    # The recalled plan is why the host would speak here, not an impulse of the engine's own, so
+    # the attempt is reserved by the host. The core only reported that the plan is ready.
+    assert beat["effective_decision"]["action"] == "none", beat["effective_decision"]
+    held = await scene.speak_on_plan(onyx)
+    assert held is None, "a plan should not outrank an unanswered line"
+    say("      her own night line is still unanswered, so even a ready plan waits for a turn")
 
     calls: dict[str, dict[str, Any]] = {}
     spoken: dict[str, str | None] = {}
@@ -631,13 +696,20 @@ async def act_dawn(scene: Scene, dawn_tick: int) -> None:
     assert calls["mirel"]["reservation"] and spoken["mirel"], calls["mirel"]
     assert calls["bran"]["reservation"] is None and spoken["bran"] is None, calls["bran"]
 
-    told = await scene.observe(
-        onyx, "ask", "The traveller comes down and asks about the crossing", source="confirmed",
+    # Once the traveller speaks, the warning is an answer rather than outreach: no attempt is
+    # budgeted for it, and the cooldown an inbound event opens does not apply.
+    await scene.observe(onyx, "ask", "The traveller comes down and asks about the crossing", cues=["ford"])
+    warning = await scene.answer(onyx, onyx.lines["plan"], tag="ford")
+    assert warning, "the recalled plan never reached the player"
+
+    # Only a later observation of the target can close a plan: the traveller repeats it back.
+    heard = await scene.observe(
+        onyx, "chore", "The traveller repeats the warning back", source="confirmed",
         facts=[FORD_TOLD], cues=["ford"],
     )
-    closed = await scene.brain.resolve_intention_memory(onyx.scope, intention_id="ford", event_id=told, outcome="completed")
+    closed = await scene.brain.resolve_intention_memory(onyx.scope, intention_id="ford", event_id=heard, outcome="completed")
     assert closed["applied"], closed
-    say("      the warning is given; the intention closes against the observed fact")
+    say("      the intention closes against the fact the traveller's answer confirmed")
 
     harvest = await scene.pursue(onyx, note="looks at the frost on the butt")
     assert harvest["status"] in ("fulfilled", "satisfied"), harvest
@@ -758,7 +830,12 @@ class Play:
             key = self._id("pickup")
             await scene.promise(BY_ID["mirel"], key, "courier-1", "A courier asks whether anything is held for them")
             await scene.outcome(BY_ID["mirel"], key, occurred=True, text="The courier collected the parcel")
-            say("      Mirel has seen a courier collect what was left for them")
+            # The same errand puts the sealed letter behind the bar: the action requires that fact.
+            await scene.observe(
+                BY_ID["mirel"], "chore", "The sealed letter goes behind the bar", source="confirmed",
+                facts=[LETTER_AT_INN], cues=["letter"],
+            )
+            say("      Mirel has seen a courier collect what was left, and the letter is behind the bar")
         elif verb == "rumour":
             await scene.observe(
                 BY_ID["mirel"], "rumour", "A carter claims Val is already inside", source="reported",
@@ -776,6 +853,9 @@ class Play:
             say("      recorded as a lead; the name now maps to two identities")
         elif verb == "badge" and args:
             guest = args[0]
+            if guest not in ("guest-17", "guest-29"):
+                say("      a badge names guest-17 or guest-29; nothing is confirmed")
+                return True
             fact: dict[str, Any] = {"subject": "visit-1", "relation": "visitor", "value": guest}
             if self.badge_event is not None:
                 fact["replaces"] = self.badge_event
@@ -791,7 +871,12 @@ class Play:
                 decision = await scene.pursue(npc)
                 say(f"      {npc.name}: {decision['status']}/{decision['reason']}")
         elif verb == "wait":
-            hours = int(args[0]) if args and args[0].isdigit() else 1
+            hours = 1
+            if args:
+                if not args[0].isdigit() or not 1 <= int(args[0]) <= 24:
+                    say("      wait takes 1 to 24 game hours")
+                    return True
+                hours = int(args[0])
             for _ in range(hours):
                 scene.advance()
                 say(f"      -- hour {world.hour:.0f} (tick {world.tick})")

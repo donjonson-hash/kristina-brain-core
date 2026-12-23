@@ -15,6 +15,7 @@ from types import ModuleType
 import pytest
 
 from kristina_brain.appraisal import Appraisal
+from kristina_brain.expectations import ExpectationConflict
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "npc_scene.py"
 
@@ -118,3 +119,81 @@ async def test_interactive_letter_waits_for_the_right_traveller(tmp_path: Path) 
         for command in ("badge guest-17", "plan mirel"):
             await driver.run(command)
         assert world.letter_passed, "the corrected badge still did not unblock the hand-over"
+
+
+async def test_event_ids_keep_growing_across_sessions(tmp_path: Path) -> None:
+    """The counter lives in the save file: a second session must not reuse the first one's IDs."""
+    db = tmp_path / "ids.db"
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    bran = scene_module.BY_ID["bran"]
+    async with scene_module.session(db, clock, world) as scene:
+        first = await scene.observe(bran, "chore", "A traveller walks out of the rain", facts=[scene_module.AT_GATE])
+    async with scene_module.session(db, clock, world) as scene:
+        second = await scene.observe(bran, "greet", "The traveller comes back through the gate")
+    assert first != second and world.events == 2
+
+
+async def test_a_lost_receipt_is_reconciled_from_the_journal(tmp_path: Path) -> None:
+    """The world changed but the receipt never landed: the next plan must not be wedged."""
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    bran = scene_module.BY_ID["bran"]
+    async with scene_module.session(tmp_path / "receipt.db", clock, world) as scene:
+        driver = scene_module.Play(scene)
+        await driver.run("trouble")
+        await driver.run("trouble")
+        goal = (await scene.plan(bran))["active"]
+        assert goal is not None
+
+        event = await scene.observe(bran, "chore", "Bran reaches for the brackets")
+        step = await scene.brain.claim_goal(
+            bran.scope, goal_id=goal["goal_id"], event_id=event, tick=world.tick,
+            opportunities=bran.offers(world),
+        )
+        command = step["command"]
+        world.execute(command["action"], command["command_id"])  # applied, receipt lost
+        with pytest.raises(ExpectationConflict):
+            await scene.plan(bran)
+
+        closed = await scene.pursue(bran)
+        assert world.gate_barred and closed["status"] in ("fulfilled", "satisfied"), closed
+
+
+async def test_looking_around_runs_no_tick(tmp_path: Path) -> None:
+    """`look` is inspection: it must not move the clock, the schedule or the emotional state."""
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    mirel = scene_module.BY_ID["mirel"]
+    async with scene_module.session(tmp_path / "look.db", clock, world) as scene:
+        await scene.observe(mirel, "greet", "The traveller greets the innkeeper")
+        schedule = await scene.brain.store.get_proactive_schedule(mirel.scope)
+        fast = await scene.brain.store.load_fast_state(mirel.soul)
+        events = world.events
+
+        assert await scene.report(mirel)
+        assert await scene.brain.store.get_proactive_schedule(mirel.scope) == schedule
+        assert await scene.brain.store.load_fast_state(mirel.soul) == fast
+        assert world.events == events
+
+
+async def test_the_courier_errand_is_enough_for_the_letter(tmp_path: Path) -> None:
+    """The help text promises two commands behind the hand-over; they have to be enough."""
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    async with scene_module.session(tmp_path / "errand.db", clock, world) as scene:
+        driver = scene_module.Play(scene)
+        for command in ("courier", "badge guest-17", "plan mirel"):
+            await driver.run(command)
+        assert world.letter_passed, "courier plus a confirmed badge still did not release the letter"
+
+
+@pytest.mark.parametrize("command", ["badge bogus", "wait 0", "wait -3", "wait abc"])
+async def test_bad_arguments_change_nothing(tmp_path: Path, command: str) -> None:
+    clock = scene_module.FixedClock(scene_module.START)
+    world = scene_module.World()
+    async with scene_module.session(tmp_path / f"bad-{abs(hash(command))}.db", clock, world) as scene:
+        driver = scene_module.Play(scene)
+        assert await driver.run(command) is True
+        assert world.tick == 0 and world.events == 0
+        assert not (await scene.brain.scene_memory(scene_module.BY_ID["mirel"].scope))["facts"]

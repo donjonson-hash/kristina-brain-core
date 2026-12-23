@@ -52,7 +52,7 @@ passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick`
 | 4 identity | `observe_scene(source="confirmed", replaces=...)` | The wrong Val is refused; the corrected badge releases the letter |
 | 5 gate | `resolve_expectation`, `consider_goals` | The guard bars the gate without being told to |
 | 6 night | `heartbeat_tick`, `record_dream`, `run_sleep_consolidation`, `remember_intention` | Everyone is silent for `quiet_hours`; a plan is stored, not queued |
-| 7 dawn | `heartbeat_tick(memory_tick=...)`, `resolve_intention_memory` | `attention.mode="revisit"`; the warm NPC speaks first, the antagonized one does not |
+| 7 dawn | `heartbeat_tick(memory_tick=...)`, `claim_proactive_slot`, `record_assistant_reply`, `resolve_intention_memory` | `attention.mode="revisit"` with no input; the plan is held while a night line is unanswered, then given as an answer; the warm NPC speaks first under a confirmed reservation, the antagonized one does not |
 | 8 restart | reopened SQLite, `clear_expectations` | Facts, beliefs and goal history survive; an erased NPC waits again |
 
 ## Reusing the harness
@@ -60,15 +60,27 @@ passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick`
 `Scene` is the adapter a real game needs, in about a hundred lines:
 
 - `observe(npc, kind, text, facts=...)` — one inbound event, then at most one scene batch on it.
-  Each observation needs a fresh event ID, and only the NPCs that were present receive it.
+  Only the NPCs that were present receive it. Event IDs must stay unique per scope for the life of
+  the save, so the counter lives in `World`, the game's own state, and not in the adapter.
 - `promise` / `outcome` — a forecast, then the later observation that closes it. Silence is never
   a zero: the host must actually see the result.
 - `pursue(npc)` — plan, claim one step, run it in the world, acknowledge, then look again with
   `effect_command_id`. It stops while a goal is `observing`: only a fresh inspection closes it.
+- `reconcile(npc)` — before planning, close any step the world already applied. The journal is the
+  host's durable action log, so a lost receipt is replayed by matching `active.command` against it;
+  a step the world never applied is released with `executed=False`. An acknowledged step can only
+  be inspected on a later tick.
 - `beat(npc)` — one heartbeat per game hour. `speak` turns a `message` decision into a line, then
   closes the heartbeat's `reservation_id` with `confirm_proactive_delivery` once the line is on
   screen, or `cancel_proactive_slot` when the line is suppressed. A rendered line is this game's
   transport; recording the dialogue turn alone never confirms delivery.
+- `speak_on_plan(npc)` — the host's own decision to speak, for instance because a recalled plan came
+  back. It still needs a reservation through `claim_proactive_slot` and obeys the same rules: in act
+  7 the plan is held back with `awaiting_user_turn` while the character's night line is unanswered.
+- `answer(npc, line)` — a reply to something the player just said. Not outreach: no reservation, and
+  the cooldown an inbound event opens does not apply to it.
+- `report(npc)` — inspection only. A heartbeat is a working tick, so `look` uses `preview_proactive`
+  plus a direct `recall_memory` and never moves the clock, the schedule or the emotional state.
 
 The scene uses unregistered dialogue turns and classifies evidence through `observe_scene`
 sources. For the provenance journal — an immutable original per event, several interpretations

@@ -145,6 +145,7 @@ Link a conversation event to the original kept by the host. A single delivered p
 ## Autonomous routing (1.21.0+)
 
 Enable `memory_routing=True` to classify newly registered sources across nine zones and bring related memories back on input or heartbeat. [See the routing rules and host integration](docs/autonomous-memory.md). Run `python examples/autonomous_memory.py` to retrieve the first words of each speaker after sleep and a restart.
+
 ## A playable NPC scene
 
 `examples/npc_scene.py` is a complete scene on the core alone: three NPCs, one world, one game
