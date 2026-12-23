@@ -26,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ._version import __version__ as OBSERVATORY_VERSION
+from .characters import TENANT_PREFIX
 from .drydock_math import (
     DRYDOCK_MATH_VERSION,
     MERIT_DELIVERED,
@@ -63,6 +64,8 @@ from .neuro_studio_html import NEURO_STUDIO_HTML
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
 SANDBOX_SCOPE = "demo:sandbox"
+# The gateway's limit for a client scope (multitenant_store.validate_client_scope_id).
+MAX_SCOPE_ID_LENGTH = 160
 
 NEURAL_CATEGORY_WEIGHTS: dict[str, float] = {
     "Neural_Stability": 0.30,
@@ -132,7 +135,7 @@ def reset_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
 
 
 class SandboxPulseRequest(BaseModel):
-    scope_id: str = Field(default=SANDBOX_SCOPE, max_length=64)
+    scope_id: str = SANDBOX_SCOPE
     action: Literal[
         "pulse",
         "sleep",
@@ -155,7 +158,7 @@ _FALLBACK_SUBAGENT_BUS = SubAgentBus(_FALLBACK_BUS_MGR)
 
 
 class SandboxBusRequest(BaseModel):
-    scope_id: str = Field(default=SANDBOX_SCOPE, max_length=64)
+    scope_id: str = SANDBOX_SCOPE
     preset: Literal[
         "noise",
         "habit_evening",
@@ -187,6 +190,23 @@ class DrydockEvalRequest(BaseModel):
     chain_state: dict[str, Any] = Field(default_factory=dict)
     signals: list[DrydockSignalInput] = Field(default_factory=list)
     examined_categories: list[str] | None = None
+
+
+def _clean_scope_id(raw: str, default: str) -> str:
+    return (raw or "").strip() or default
+
+
+def _require_scope_length(scope_id: str) -> None:
+    """422 вместо усечения: укороченный id указывал бы на чужой скоуп. Префикс
+    ``t$<tenant>$`` добавляет шлюз, в длину клиентского id он не входит."""
+    client_part = scope_id
+    if scope_id.startswith(TENANT_PREFIX):
+        client_part = scope_id[len(TENANT_PREFIX):].partition("$")[2] or scope_id
+    if len(client_part) > MAX_SCOPE_ID_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"scope_id exceeds maximum length of {MAX_SCOPE_ID_LENGTH} characters.",
+        )
 
 
 def _extract_api_key_candidate(request: Request) -> str | None:
@@ -636,13 +656,14 @@ def create_observatory_router(
     ) -> str:
         """Строгий 401 ДО аллокации скоупа: без ключа закрыт весь /v1/ алиас
         и все не-песочничные скоупы UI-пути (scope_id != SANDBOX_SCOPE)."""
-        clean_scope = (scope_id or "default").strip()[:64] or "default"
+        clean_scope = _clean_scope_id(scope_id, "default")
         needs_key = not sandbox_open or clean_scope != SANDBOX_SCOPE
         if needs_key and not _has_valid_api_key(request, expected_api_key):
             raise HTTPException(
                 status_code=401,
                 detail="Valid API key required before scope allocation.",
             )
+        _require_scope_length(clean_scope)
         return clean_scope
 
     @router.get("/neuro-studio/api/live/{scope_id:path}")
@@ -789,7 +810,7 @@ def create_observatory_router(
     async def neuro_sandbox_pulse(
         payload: SandboxPulseRequest, request: Request
     ) -> dict[str, Any]:
-        target_scope = (payload.scope_id or SANDBOX_SCOPE).strip()[:64] or SANDBOX_SCOPE
+        target_scope = _clean_scope_id(payload.scope_id, SANDBOX_SCOPE)
         if target_scope != SANDBOX_SCOPE and not _has_valid_api_key(
             request, expected_api_key
         ):
@@ -797,6 +818,7 @@ def create_observatory_router(
                 status_code=401,
                 detail="Valid X-API-Key required to mutate non-sandbox neural scopes.",
             )
+        _require_scope_length(target_scope)
 
         eng = _engine()
         t0 = time.perf_counter()
@@ -857,7 +879,7 @@ def create_observatory_router(
             nt_p = rt.nt_override or NeurotransmitterPool.from_mapping(
                 pre["neurotransmitters"]
             )
-            cid = (payload.causal_id or f"shock_{time.monotonic_ns()}")[:48]
+            cid = payload.causal_id or f"shock_{time.monotonic_ns()}"
             surge_before = rt.energy.v_surge_reserve
             accepted = rt.energy.inject_nociception(
                 NociceptivePulse("sandbox_nociceptor", cid, 0.88),
@@ -957,7 +979,7 @@ def create_observatory_router(
     async def neuro_sandbox_bus(
         payload: SandboxBusRequest, request: Request
     ) -> dict[str, Any]:
-        target_scope = (payload.scope_id or SANDBOX_SCOPE).strip()[:64] or SANDBOX_SCOPE
+        target_scope = _clean_scope_id(payload.scope_id, SANDBOX_SCOPE)
         if target_scope != SANDBOX_SCOPE and not _has_valid_api_key(
             request, expected_api_key
         ):
@@ -965,6 +987,7 @@ def create_observatory_router(
                 status_code=401,
                 detail="Valid X-API-Key required to dispatch non-sandbox SubAgentBus.",
             )
+        _require_scope_length(target_scope)
 
         eng = _engine()
         t0 = time.perf_counter()
