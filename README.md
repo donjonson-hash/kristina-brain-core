@@ -102,6 +102,8 @@ probability = result["beliefs"]["partner_checks_in"]["probability"]  # 2/3
 | `expectations` | `GET /v1/expectations/{scope_id}` | Returns pending records, beliefs and recent history |
 | `clear_expectations` | `DELETE /v1/expectations/{scope_id}` | Clears these collections, derived goals and scene memory for this relationship |
 
+`clear_expectations` is a reset, not deletion of personal data. For a person's request to delete their data, call `await engine.erase_scope(scope_id)` (Python only). It removes every core row and cache of that exact scope and reports state left in a shared `affect_scope`. It does not cover the tenant registry, player forecasts, backups or data held by the host.
+
 Each write counts as one tenant tick. Use the Python keyword arguments as JSON fields. Use unique opaque IDs matching `[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}` for each expectation, event and optional reply. Use the same format for the stable predicate key.
 
 - The source and outcome must each be the latest successful inbound event when the corresponding update is first applied. The outcome must be newer and distinct. Process events in order within a scope. An optional `delivered_reply_id` links an action taken after the source event. Send it only after the host confirms delivery. The server checks that the reply was accepted on this turn. A concurrent turn can invalidate a prepared reply with `accepted=False` and `reason="stale_dialogue"`.
