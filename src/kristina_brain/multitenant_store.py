@@ -873,6 +873,20 @@ class TenantRegistryStore:
             for r in rows
         ]
 
+    def forget_scope(self, internal_scope_id: str) -> int:
+        """Drop the registry entry of an erased scope. Its client id can itself identify a person."""
+        self.ensure_schema()
+        with self._lock:
+            conn = self._connect()
+            try:
+                removed = conn.execute(
+                    "DELETE FROM brain_tenant_scopes WHERE internal_scope_id = ?", (internal_scope_id,)
+                ).rowcount
+                conn.commit()
+                return removed
+            finally:
+                self._close_if_ephemeral(conn)
+
     def revoke_tenant_keys(
         self,
         tenant_id: str,
@@ -1014,6 +1028,9 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/expectations/resolve/", True),
     ("GET", "/v1/expectations/", False),
     ("DELETE", "/v1/expectations/", True),
+    # Not counted as a write: a spent quota must never block a person's erasure request,
+    # and recording the scope here would register the id we are about to remove.
+    ("DELETE", "/v1/scope/", False),
     ("GET", "/v1/scene/", False),
     ("POST", "/v1/scene/", True),
     ("POST", "/v1/memory/source/", True),

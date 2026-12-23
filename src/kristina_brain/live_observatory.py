@@ -128,6 +128,10 @@ def get_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
     return rt
 
 
+def forget_scope_homeostasis(scope_id: str) -> None:
+    _HOMEOSTASIS_SCOPES.pop(scope_id, None)
+
+
 def reset_scope_homeostasis(scope_id: str) -> _ScopeHomeostasisRuntime:
     rt = _ScopeHomeostasisRuntime()
     _remember_scope_homeostasis(scope_id, rt)
