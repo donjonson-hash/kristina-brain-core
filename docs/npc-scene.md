@@ -1,0 +1,72 @@
+# A playable scene for NPC integration
+
+`examples/npc_scene.py` is a complete game scene built on the core alone: three NPCs, one
+world, one SQLite file, one game clock and no LLM. It is the reference answer to "what does
+my game have to send, and what does the core decide for me".
+
+```bash
+python examples/npc_scene.py          # scripted night; every claim is checked with assert
+python examples/npc_scene.py --play   # drive the same scene by hand
+```
+
+The scripted run is deterministic: a `FixedClock`, host-supplied appraisals and opaque IDs
+produce the same transcript on every machine. It runs in under a second and is covered by
+`tests/test_npc_scene.py`.
+
+## The boundary
+
+| The game owns | The core owns |
+| --- | --- |
+| The map, the stock, the text of every line, each side effect | Mood and the twelve slow modes per character |
+| Classifying an input event into an appraisal (`PERCEPTION`) | Learned outcome counts and their probabilities |
+| Stable IDs for places, encounters, travellers and cues | Which goal is worth one step, and whether to wait |
+| Executing a claimed command and reporting the receipt | Whether a character reaches out or stays silent, and why |
+| The clock: a game hour per tick, an absolute tick per read | Which memories come to mind on an input or a heartbeat |
+
+The core never writes to the world, never sends a message and never reads the game's prose.
+`World.execute` is the only place the scene changes, and it runs exclusively on a top-level
+`command` returned by a successful `claim_goal`.
+
+## The cast
+
+One character per `character_id`, one soul per character (`affect_scope`), one relationship
+scope per story and player: `npc:<id>/story:stoneford/player:1`.
+
+| NPC | Sheet | What it shows |
+| --- | --- | --- |
+| Mirel, innkeeper | `game_npc` template, `memory_neurons=True`, agreeable and conscientious | Demand learned from two confirmed asks; a hand-over gated on a confirmed identity |
+| Bran, gate guard | low agreeableness, higher neuroticism, `memory_neurons` off (the default) | Acting on his own confirmed trouble; silence as `wants_space` after being threatened |
+| Onyx, herbalist | open and curious, `memory_neurons=True` | A dream, sleep consolidation, and an intention that wakes at dawn with no input |
+
+Every character runs on `clock="game"`, so `night_hours` refer to the game's night. The scene
+passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick` with it.
+
+## The acts
+
+| Act | Core calls | Checked in the example |
+| --- | --- | --- |
+| 1 arrival | `ingest_message`, `observe_scene` | The same arrival produces different temperaments |
+| 2 rooms | `open_expectation`, `resolve_expectation`, `consider_goals`, `claim_goal`, `record_goal_step` | Two confirmed asks raise the goal to two prepared rooms |
+| 3 namesakes | `observe_scene(source="reported")`, `scene_memory` | A rumour stays a lead; one name maps to two identities; the planner waits |
+| 4 identity | `observe_scene(source="confirmed", replaces=...)` | The wrong Val is refused; the corrected badge releases the letter |
+| 5 gate | `resolve_expectation`, `consider_goals` | The guard bars the gate without being told to |
+| 6 night | `heartbeat_tick`, `record_dream`, `run_sleep_consolidation`, `remember_intention` | Everyone is silent for `quiet_hours`; a plan is stored, not queued |
+| 7 dawn | `heartbeat_tick(memory_tick=...)`, `resolve_intention_memory` | `attention.mode="revisit"`; the warm NPC speaks first, the antagonized one does not |
+| 8 restart | reopened SQLite, `clear_expectations` | Facts, beliefs and goal history survive; an erased NPC waits again |
+
+## Reusing the harness
+
+`Scene` is the adapter a real game needs, in about a hundred lines:
+
+- `observe(npc, kind, text, facts=...)` — one inbound event, then at most one scene batch on it.
+  Each observation needs a fresh event ID, and only the NPCs that were present receive it.
+- `promise` / `outcome` — a forecast, then the later observation that closes it. Silence is never
+  a zero: the host must actually see the result.
+- `pursue(npc)` — plan, claim one step, run it in the world, acknowledge, then look again with
+  `effect_command_id`. It stops while a goal is `observing`: only a fresh inspection closes it.
+- `beat(npc)` — one heartbeat per game hour; `speak` turns a `message` decision into a line and
+  confirms delivery with `record_assistant_reply`.
+
+In a real loop, call `ingest_message` on player-visible input events rather than per frame, and
+`heartbeat_tick` on a cadence the game controls (one game hour here). Shared mood across several
+players is `affect_scope`; everything a character witnessed stays in that relationship's scope.

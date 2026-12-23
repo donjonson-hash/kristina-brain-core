@@ -51,3 +51,5 @@ jobs:
         run: python examples/goal_roles.py
       - name: Replay recall across sleep and a SQLite restart
         run: python examples/memory_replay.py
+      - name: Replay the Stoneford NPC scene
+        run: python examples/npc_scene.py

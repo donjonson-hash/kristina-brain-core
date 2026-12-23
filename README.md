@@ -126,6 +126,20 @@ Enable `memory_neurons=True` on a character to receive structured working memory
 
 The host can attach an intention to a reply with `remember_intention` and later confirm or withdraw it with `resolve_intention_memory`. [How a plan wakes up and how the network selects related evidence](docs/unified-memory.md#autonomous-attention).
 
+## A playable NPC scene (1.18.0+)
+
+`examples/npc_scene.py` is a complete scene on the core alone: three NPCs, one world, one game
+clock, no LLM. The scripted night checks perception, learned outcomes, a goal that changes the
+world, a hand-over gated on a confirmed identity, quiet hours by the game's clock, an intention
+that wakes at dawn and a restart.
+
+```bash
+python examples/npc_scene.py          # scripted night; every claim is checked with assert
+python examples/npc_scene.py --play   # drive the same scene by hand
+```
+
+[What the game owns and what the core decides](docs/npc-scene.md).
+
 ## MCP server configuration
 
 ```yaml
