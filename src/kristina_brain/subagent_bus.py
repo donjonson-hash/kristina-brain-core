@@ -340,7 +340,9 @@ class SubAgentBus:
         envelope: BusSignalEnvelope,
         *,
         chem_dict: Mapping[str, float] | None = None,
+        allow_llm: bool = True,
     ) -> BusDispatchResult:
+        """``allow_llm=False``: хоп PFC даёт тот же детерминированный план, что и без модели."""
         if self.MAX_HOPS < 1 or self.MAX_HOPS > 8:
             raise RuntimeError("Invalid SubAgentBus MAX_HOPS invariant")
 
@@ -419,7 +421,7 @@ class SubAgentBus:
         # провайдер больше не блокирует homeostasis-RMW этого скоупа.
         pfc_outcome = (
             await self._pfc_llm_reply(pending.payload)
-            if pending.payload is not None
+            if allow_llm and pending.payload is not None
             else None
         )
 

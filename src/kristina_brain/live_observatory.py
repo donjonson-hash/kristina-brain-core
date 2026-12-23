@@ -214,6 +214,15 @@ def _has_valid_api_key(request: Request, explicit_key: str | None = None) -> boo
     return hmac.compare_digest(candidate.encode("utf-8"), configured.encode("utf-8"))
 
 
+def _may_use_llm(request: Request, explicit_key: str | None = None) -> bool:
+    """Платную модель может вызвать только сам владелец ключа. Шлюз обновляет трассу
+    шины внутренним запросом под мастер-ключом и для анонимного посетителя, поэтому
+    внутренний запрос (метка в ASGI scope, клиенту недоступна) модель не получает."""
+    if request.scope.get("_be_internal"):
+        return False
+    return _has_valid_api_key(request, explicit_key)
+
+
 def evaluate_neural_drydock(
     *,
     pulse_seq: int,
@@ -1020,7 +1029,11 @@ def create_observatory_router(
             )
 
         pre_snap = await _build_zero_pii_snapshot(eng, target_scope)
-        res = await bus.dispatch(env, chem_dict=pre_snap["neurotransmitters"])
+        res = await bus.dispatch(
+            env,
+            chem_dict=pre_snap["neurotransmitters"],
+            allow_llm=_may_use_llm(request, expected_api_key),
+        )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
         snap = await _build_zero_pii_snapshot(eng, target_scope)
         return {
