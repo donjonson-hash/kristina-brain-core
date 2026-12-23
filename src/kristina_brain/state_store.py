@@ -14,8 +14,9 @@ import asyncio
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +28,7 @@ from typing import (
 )
 
 from .artifacts import CreativeArtifact
+from .erasure import SCOPE_TABLES, ScopeErasure
 from .intentions import DurableIntention
 from .world import WorldStateAnchor
 
@@ -43,6 +45,49 @@ class ProactiveScheduleRecord:
     next_opportunity_at: datetime | None
     proactive_count_24h: int = 0
     recent_intentions: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ProactiveContact:
+    """One reservation and its transport receipt, independent of the cooldown clock."""
+
+    scope_id: str
+    reservation_id: str
+    affect_scope: str
+    status: str
+    reserved_at: datetime
+    delivery_id: str | None = None
+    delivered_at: datetime | None = None
+    outcome: str | None = None
+
+
+@runtime_checkable
+class SnapshotStore(Protocol):
+    """Optional capability for a task-local, consistent and read-only view."""
+
+    def read_snapshot(self) -> AbstractAsyncContextManager[None]: ...
+
+
+@runtime_checkable
+class AtomicIngestStore(Protocol):
+    """Optional capability for a single durable commit across all ingest writes."""
+
+    def ingest_transaction(self, scope_id: str, affect: str) -> AbstractAsyncContextManager[None]: ...
+    async def try_claim_appraisal(
+        self, session_sha256: str, event_id: str, input_sha256: str, owner: str
+    ) -> str: ...
+    async def release_appraisal(self, session_sha256: str, event_id: str, owner: str) -> None: ...
+
+
+@runtime_checkable
+class ProactiveContactStore(AtomicIngestStore, Protocol):
+    """Read and transition contacts inside the scope's ingest transaction."""
+
+    async def get_proactive_contact(
+        self, scope_id: str, *, reservation_id: str | None = None,
+        delivery_id: str | None = None, delivered_only: bool = False,
+    ) -> ProactiveContact | None: ...
+    async def save_proactive_contact(self, record: ProactiveContact) -> None: ...
 
 
 @runtime_checkable
@@ -179,6 +224,10 @@ class StateStore(Protocol):
 
     # Ожидания привязаны к конкретным отношениям и имеют независимую ревизию.
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None: ...
+    async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None: ...
+    async def find_memory_entries(
+        self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]: ...
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -186,8 +235,12 @@ class StateStore(Protocol):
         *,
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
+        memory_write: Mapping[str, Any] | None = None,
+        memory_notes: Sequence[Mapping[str, Any]] = (),
+        memory_cues: Sequence[str] = (),
+        clear_sources: bool = False,
     ) -> bool:
-        """Атомарно сверяет ревизии ожиданий и, при передаче, диалога. Очистка через {} повышает rev."""
+        """Атомарно сверяет ревизии и при необходимости дописывает запись памяти или очищает архив пары."""
         ...
 
     # --- Приватная Shadow-телеметрия решений без PII ---
@@ -210,6 +263,265 @@ def _parse_iso_utc(raw: str | None) -> datetime | None:
     return dt.astimezone(UTC)
 
 
+def _contact_ddl(*, postgres: bool = False) -> tuple[str, ...]:
+    sequence = "BIGSERIAL PRIMARY KEY" if postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    timestamp = "TIMESTAMPTZ" if postgres else "TEXT"
+    return (
+        f"""
+        CREATE TABLE IF NOT EXISTS brain_proactive_contacts (
+            seq {sequence},
+            scope_id TEXT NOT NULL,
+            reservation_id TEXT NOT NULL,
+            affect_scope TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('pending', 'cancelled', 'superseded', 'delivered')),
+            reserved_at {timestamp} NOT NULL,
+            delivery_id TEXT,
+            delivered_at {timestamp},
+            outcome TEXT CHECK (outcome IN ('replied', 'ignored', 'disabled')),
+            UNIQUE (scope_id, reservation_id),
+            UNIQUE (scope_id, delivery_id),
+            CHECK (status <> 'delivered' OR (delivery_id IS NOT NULL AND delivered_at IS NOT NULL))
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_contact_latest ON brain_proactive_contacts(scope_id, seq DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_contact_delivered ON brain_proactive_contacts(scope_id, seq DESC) "
+        "WHERE status = 'delivered'",
+    )
+
+
+def _contact_lookup(
+    scope_id: str, reservation_id: str | None, delivery_id: str | None, delivered_only: bool, *, postgres: bool = False,
+) -> tuple[str, list[str]]:
+    # A fixed clock or several reservations within one tick can give equal timestamps.
+    args = [scope_id]
+    sql = "SELECT * FROM brain_proactive_contacts WHERE scope_id = " + ("$1" if postgres else "?")
+    for column, value in (("reservation_id", reservation_id), ("delivery_id", delivery_id)):
+        if value is not None:
+            args.append(value)
+            sql += f" AND {column} = " + (f"${len(args)}" if postgres else "?")
+    if delivered_only:
+        sql += " AND status = 'delivered'"
+    return sql + " ORDER BY seq DESC LIMIT 1", args
+
+
+def _decode_contact(row: Any, parse_time: Callable[[Any], datetime | None]) -> ProactiveContact | None:
+    if row is None:
+        return None
+    reserved_at = parse_time(row["reserved_at"])
+    if reserved_at is None:
+        raise ValueError("Missing reservation timestamp")
+    return ProactiveContact(
+        scope_id=row["scope_id"], reservation_id=row["reservation_id"], affect_scope=row["affect_scope"],
+        status=row["status"], reserved_at=reserved_at, delivery_id=row["delivery_id"],
+        delivered_at=parse_time(row["delivered_at"]), outcome=row["outcome"],
+    )
+
+
+_CONTACT_UPSERT = """
+    INSERT INTO brain_proactive_contacts (
+        scope_id, reservation_id, affect_scope, status, reserved_at, delivery_id, delivered_at, outcome
+    ) VALUES ({})
+    ON CONFLICT (scope_id, reservation_id) DO UPDATE SET
+        status = excluded.status, delivery_id = excluded.delivery_id,
+        delivered_at = excluded.delivered_at, outcome = excluded.outcome
+"""
+
+
+# Both stores keep the archive outside the frequently rewritten expectation snapshot.
+# The composite foreign key prevents links to another observer and cascades a scope reset.
+_MEMORY_DDL = (
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_sources (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        delivery_id TEXT,
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (scope_id, source_id),
+        UNIQUE (scope_id, channel, event_id),
+        UNIQUE (scope_id, delivery_id)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_interpretations (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        interpretation_id TEXT NOT NULL,
+        zone TEXT NOT NULL,
+        version BIGINT NOT NULL CHECK (version > 0),
+        sequence_no BIGINT NOT NULL CHECK (sequence_no > 0),
+        record_json TEXT NOT NULL,
+        PRIMARY KEY (scope_id, source_id, interpretation_id),
+        UNIQUE (scope_id, source_id, zone, version),
+        UNIQUE (scope_id, source_id, sequence_no),
+        FOREIGN KEY (scope_id, source_id)
+            REFERENCES brain_memory_sources (scope_id, source_id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS brain_memory_cues (
+        scope_id TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        cue TEXT NOT NULL,
+        revision BIGINT NOT NULL,
+        PRIMARY KEY (scope_id, source_id, cue),
+        FOREIGN KEY (scope_id, source_id)
+            REFERENCES brain_memory_sources (scope_id, source_id) ON DELETE CASCADE
+    )
+    """,
+    """CREATE INDEX IF NOT EXISTS idx_brain_memory_cues_lookup
+       ON brain_memory_cues(scope_id, cue, revision DESC, source_id)""",
+)
+
+_MEMORY_ENTRY_SQL = """
+    SELECT s.record_json AS source_json, i.record_json AS interpretation_json
+    FROM brain_memory_sources s
+    LEFT JOIN brain_memory_interpretations i
+      ON i.scope_id = s.scope_id AND i.source_id = s.source_id
+    WHERE s.scope_id = {} AND s.source_id = {}
+    ORDER BY i.sequence_no
+"""
+
+
+def _decode_memory_entry(rows: Sequence[Any]) -> dict[str, Any] | None:
+    if not rows:
+        return None
+    return {
+        "source": json.loads(rows[0]["source_json"]),
+        "interpretations": [
+            json.loads(row["interpretation_json"]) for row in rows if row["interpretation_json"] is not None
+        ],
+    }
+
+
+def _memory_search(
+    scope_id: str, cues: Sequence[str], limit: int, source_ids: Sequence[str], *, postgres: bool = False,
+) -> tuple[str, tuple[Any, ...]]:
+    # Select sources before expanding either child collection. UNION ALL
+    # returns one row per cue or interpretation, avoiding their cross product.
+    keys = sorted(set(source_ids or cues))
+    markers = [f"${i}" if postgres else "?" for i in range(1, len(keys) + 3)]
+    placeholders = ", ".join(markers[1:-1])
+    if source_ids:
+        # Enrich already selected projections, including sources without indexed cues.
+        candidates = f"""
+            SELECT scope_id, source_id, 0 AS revision, 0 AS hits
+            FROM brain_memory_sources
+            WHERE scope_id = {markers[0]} AND source_id IN ({placeholders})
+        """
+    else:
+        candidates = f"""
+            SELECT scope_id, source_id, revision, COUNT(*) AS hits
+            FROM brain_memory_cues
+            WHERE scope_id = {markers[0]} AND cue IN ({placeholders})
+            GROUP BY scope_id, source_id, revision
+        """
+    latest = """
+        WHERE NOT EXISTS (
+            SELECT 1 FROM brain_memory_interpretations n
+            WHERE n.scope_id = i.scope_id AND n.source_id = i.source_id
+              AND n.zone = i.zone AND n.version > i.version
+        )
+    """
+    sql = f"""
+        WITH chosen AS (
+            {candidates}
+            ORDER BY hits DESC, revision DESC, source_id
+            LIMIT {markers[-1]}
+        )
+        SELECT m.*, 0 AS part, 0 AS ordinal, s.record_json AS data
+        FROM chosen m JOIN brain_memory_sources s USING (scope_id, source_id)
+        UNION ALL
+        SELECT m.*, 1, i.sequence_no, i.record_json
+        FROM chosen m JOIN brain_memory_interpretations i USING (scope_id, source_id)
+        {latest}
+        UNION ALL
+        SELECT m.*, 2, 0, c.cue
+        FROM chosen m JOIN brain_memory_cues c USING (scope_id, source_id)
+        ORDER BY hits DESC, revision DESC, source_id, part, ordinal, data
+    """
+    return sql, (scope_id, *keys, limit)
+
+
+def _decode_memory_search(rows: Sequence[Any]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for row in rows:
+        if row["part"] == 0:
+            results.append({"source": json.loads(row["data"]), "interpretations": [], "cues": []})
+        elif row["part"] == 1:
+            results[-1]["interpretations"].append(json.loads(row["data"]))
+        else:
+            results[-1]["cues"].append(row["data"])
+    return results
+
+
+def _memory_insert(
+    scope_id: str, record: Mapping[str, Any], *, postgres: bool = False,
+) -> tuple[str, tuple[Any, ...]]:
+    payload = dict(record)
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    args: tuple[Any, ...]
+    if "interpretation_id" in payload:
+        sql = """INSERT INTO brain_memory_interpretations
+                 (scope_id, source_id, interpretation_id, zone, version, sequence_no, record_json)"""
+        args = (scope_id, payload["source_id"], payload["interpretation_id"], payload["zone"],
+                payload["version"], payload["sequence"], encoded)
+    else:
+        sql = """INSERT INTO brain_memory_sources
+                 (scope_id, source_id, channel, event_id, delivery_id, record_json)"""
+        args = (scope_id, payload["source_id"], payload["channel"], payload["event_id"],
+                payload.get("delivery_id"), encoded)
+    markers = ", ".join(f"${i}" if postgres else "?" for i in range(1, len(args) + 1))
+    return f"{sql} VALUES ({markers})", args
+
+
+def _memory_batches(
+    scope_id: str, record: Mapping[str, Any] | None, notes: Sequence[Mapping[str, Any]],
+    cues: Sequence[str], *, postgres: bool = False,
+) -> dict[str, list[tuple[Any, ...]]]:
+    """Insert in dependency order, batching identical statements for asyncpg."""
+    batches: dict[str, list[tuple[Any, ...]]] = {}
+    if record is not None:
+        sql, args = _memory_insert(scope_id, record, postgres=postgres)
+        batches[sql] = [args]
+    for note in notes:
+        if "interpretation_id" not in note:
+            raise ValueError("memory_notes must be interpretations")
+        sql, args = _memory_insert(scope_id, note, postgres=postgres)
+        batches.setdefault(sql, []).append(args)
+    if cues:
+        if record is not None and "interpretation_id" not in record:
+            source_id, revision = record["source_id"], record["revision"]
+        elif record is None and notes:
+            source_id, revision = notes[0]["source_id"], notes[0]["source_revision"]
+        else:
+            raise ValueError("memory cues require a source or linked readings")
+        if any(n["source_id"] != source_id or n["source_revision"] != revision for n in notes):
+            raise ValueError("indexed readings must identify the same source revision")
+        markers = "$1, $2, $3, $4" if postgres else "?, ?, ?, ?"
+        sql = f"INSERT INTO brain_memory_cues(scope_id, source_id, cue, revision) VALUES ({markers})"
+        batches[sql] = [(scope_id, source_id, cue, revision) for cue in sorted(set(cues))]
+    return batches
+
+
+def _inherits_signals(state: Mapping[str, Any]) -> bool:
+    # Clearing a scope removes pending signals without advancing the dialogue.
+    # An in-flight reply must not restore the old observation from its snapshot.
+    return "last_reply_id" in state and bool(state.get("_memory_signals", {}).get("observation"))
+
+
+@contextmanager
+def _write(conn: sqlite3.Connection) -> Iterator[None]:
+    """Join the current ingest or own one standalone write on an autocommit connection."""
+    if conn.in_transaction:
+        yield
+    else:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            yield
+
+
 class AsyncSQLiteStateStore:
     """
     Высоконадежная асинхронная реализация StateStore поверх SQLite в режиме WAL:
@@ -225,8 +537,16 @@ class AsyncSQLiteStateStore:
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="brain-sqlite-wal")
         self._conn: sqlite3.Connection | None = None
         self._closed = False
+        self._access = asyncio.Lock()
+        self._transaction_owner: asyncio.Task[Any] | None = None
 
     async def _run(self, fn: Callable[[sqlite3.Connection], T]) -> T:
+        if self._transaction_owner is asyncio.current_task():
+            return await self._submit(fn)
+        async with self._access:
+            return await self._submit(fn)
+
+    def _submit(self, fn: Callable[[sqlite3.Connection], T]) -> asyncio.Future[T]:
         if self._closed:
             raise RuntimeError("AsyncSQLiteStateStore is closed")
         loop = asyncio.get_running_loop()
@@ -254,7 +574,92 @@ class AsyncSQLiteStateStore:
                 self._conn = conn
             return fn(self._conn)
 
-        return await loop.run_in_executor(self._executor, _task)
+        return loop.run_in_executor(self._executor, _task)
+
+    @asynccontextmanager
+    async def read_snapshot(self) -> AsyncIterator[None]:
+        """Pin a WAL reader without blocking commits on other connections."""
+        if self._transaction_owner is asyncio.current_task():
+            raise RuntimeError("Nested snapshots are not supported")
+        was_readonly = False
+
+        def begin(conn: sqlite3.Connection) -> None:
+            nonlocal was_readonly
+            was_readonly = bool(conn.execute("PRAGMA query_only").fetchone()[0])
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("BEGIN DEFERRED")
+            # BEGIN alone delays snapshot acquisition until the first read.
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+
+        def finish(conn: sqlite3.Connection) -> None:
+            try:
+                conn.rollback()
+            finally:
+                if not was_readonly:
+                    conn.execute("PRAGMA query_only=OFF")
+
+        async with self._access:
+            self._transaction_owner = asyncio.current_task()
+            try:
+                await self._submit(begin)
+                yield
+            finally:
+                # The serialized executor runs cleanup after any cancelled read.
+                self._transaction_owner = None
+                await asyncio.shield(self._submit(finish))
+
+    @asynccontextmanager
+    async def ingest_transaction(self, scope_id: str, affect: str) -> AsyncIterator[None]:
+        """Serialize the complete unit, not just individual executor submissions."""
+        if self._transaction_owner is asyncio.current_task():
+            raise RuntimeError("Nested ingest is not supported")
+        async with self._access:
+            self._transaction_owner = asyncio.current_task()
+            try:
+                await self._submit(lambda conn: conn.execute("BEGIN IMMEDIATE"))
+                yield
+                await self._submit(lambda conn: conn.commit())
+            except BaseException:
+                # Enqueue before releasing _access even if BEGIN/COMMIT is still in
+                # the worker. Rollback after a completed commit is a harmless no-op.
+                await asyncio.shield(self._submit(lambda conn: conn.rollback()))
+                raise
+            finally:
+                self._transaction_owner = None
+
+    async def try_claim_appraisal(
+        self, session_sha256: str, event_id: str, input_sha256: str, owner: str
+    ) -> str:
+        """A short-lived deduplication lease for model calls, never a receipt."""
+        def _op(conn: sqlite3.Connection) -> str:
+            with _write(conn):
+                row = conn.execute(
+                    "SELECT input_sha256 FROM emotional_message_events WHERE session_sha256=? AND event_id=?",
+                    (session_sha256, event_id),
+                ).fetchone()
+                if row is not None:
+                    if row["input_sha256"] != input_sha256:
+                        raise ValueError(f"Idempotency conflict for event_id={event_id}: different input_sha256")
+                    return "duplicate"
+                now = time.time()
+                conn.execute("DELETE FROM brain_appraisal_claims WHERE expires_at <= ?", (now,))
+                cur = conn.execute(
+                    "INSERT INTO brain_appraisal_claims(session_sha256, event_id, owner, expires_at) "
+                    "VALUES (?, ?, ?, ?) ON CONFLICT(session_sha256, event_id) DO NOTHING",
+                    (session_sha256, event_id, owner, now + 300),
+                )
+                return "claimed" if cur.rowcount else "busy"
+
+        return await self._run(_op)
+
+    async def release_appraisal(self, session_sha256: str, event_id: str, owner: str) -> None:
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                "DELETE FROM brain_appraisal_claims WHERE session_sha256=? AND event_id=? AND owner=?",
+                (session_sha256, event_id, owner),
+            )
+
+        await self._run(_op)
 
     async def initialize(self) -> None:
         def _init_schema(conn: sqlite3.Connection) -> None:
@@ -296,6 +701,14 @@ class AsyncSQLiteStateStore:
                         PRIMARY KEY (session_sha256, event_id)
                     )
                     """
+                )
+
+                conn.execute(
+                    """CREATE TABLE IF NOT EXISTS brain_appraisal_claims (
+                        session_sha256 TEXT NOT NULL, event_id TEXT NOT NULL,
+                        owner TEXT NOT NULL, expires_at REAL NOT NULL,
+                        PRIMARY KEY (session_sha256, event_id)
+                    )"""
                 )
 
                 # 3. Эффекты экспериментов
@@ -354,6 +767,9 @@ class AsyncSQLiteStateStore:
                     )
                     """
                 )
+
+                for ddl in _contact_ddl():
+                    conn.execute(ddl)
 
                 # 5b. Якоря физического мира и таймзоны собеседника (v0.5.0)
                 conn.execute(
@@ -489,6 +905,8 @@ class AsyncSQLiteStateStore:
                     )
                     """
                 )
+                for ddl in _MEMORY_DDL:
+                    conn.execute(ddl)
 
                 # 6. Shadow Decision Telemetry (совместима со схемой shadow_telemetry.py)
                 conn.execute(
@@ -566,8 +984,7 @@ class AsyncSQLiteStateStore:
         now_iso = str(payload.get("updated_at") or datetime.now(UTC).isoformat())
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 if event_tuple is not None:
                     session_sha, event_id, input_sha, applied_at = event_tuple
                     existing = conn.execute(
@@ -578,7 +995,6 @@ class AsyncSQLiteStateStore:
                         (session_sha, event_id),
                     ).fetchone()
                     if existing is not None:
-                        conn.execute("ROLLBACK;")
                         if existing["input_sha256"] != input_sha:
                             raise ValueError(f"Idempotency conflict for event_id={event_id}: different input_sha256")
                         return False
@@ -601,12 +1017,7 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, serialized, now_iso),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -614,8 +1025,7 @@ class AsyncSQLiteStateStore:
         session_sha, event_id, input_sha, applied_at = event_tuple
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 existing = conn.execute(
                     """
                     SELECT input_sha256 FROM emotional_message_events
@@ -624,7 +1034,6 @@ class AsyncSQLiteStateStore:
                     (session_sha, event_id),
                 ).fetchone()
                 if existing is not None:
-                    conn.execute("ROLLBACK;")
                     if existing["input_sha256"] != input_sha:
                         raise ValueError(
                             f"Idempotency conflict for event_id={event_id}: different input_sha256"
@@ -637,19 +1046,13 @@ class AsyncSQLiteStateStore:
                     """,
                     (session_sha, event_id, input_sha, applied_at),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
     async def release_event(self, session_sha256: str, event_id: str) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 cur = conn.execute(
                     """
                     DELETE FROM emotional_message_events
@@ -658,12 +1061,7 @@ class AsyncSQLiteStateStore:
                     (session_sha256, event_id),
                 )
                 deleted = cur.rowcount > 0
-                conn.execute("COMMIT;")
                 return deleted
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -675,8 +1073,7 @@ class AsyncSQLiteStateStore:
         applied_at: str,
     ) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 cur = conn.execute(
                     """
                     INSERT OR IGNORE INTO experiment_effects(scope_id, experiment_id, outcome, applied_at)
@@ -684,12 +1081,7 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, experiment_id, outcome, applied_at),
                 )
-                conn.execute("COMMIT;")
                 return cur.rowcount == 1
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -715,8 +1107,7 @@ class AsyncSQLiteStateStore:
         mode_event: tuple[str, str, str, str, str] | None = None,
     ) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 if mode_event is not None:
                     s_sha, ev_id, p_sha, deltas_json, app_at = mode_event
                     existing = conn.execute(
@@ -727,7 +1118,6 @@ class AsyncSQLiteStateStore:
                         (s_sha, ev_id),
                     ).fetchone()
                     if existing is not None:
-                        conn.execute("ROLLBACK;")
                         if existing["payload_sha256"] != p_sha:
                             raise ValueError(f"Mode event hash mismatch for event_id={ev_id}")
                         return False
@@ -764,14 +1154,34 @@ class AsyncSQLiteStateStore:
                             str(m["updated_at"]),
                         ),
                     )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
+
+    async def get_proactive_contact(
+        self, scope_id: str, *, reservation_id: str | None = None,
+        delivery_id: str | None = None, delivered_only: bool = False,
+    ) -> ProactiveContact | None:
+        sql, args = _contact_lookup(scope_id, reservation_id, delivery_id, delivered_only)
+
+        def _op(conn: sqlite3.Connection) -> ProactiveContact | None:
+            return _decode_contact(conn.execute(sql, args).fetchone(), _parse_iso_utc)
+
+        return await self._run(_op)
+
+    async def save_proactive_contact(self, record: ProactiveContact) -> None:
+        def _op(conn: sqlite3.Connection) -> None:
+            with _write(conn):
+                conn.execute(
+                    _CONTACT_UPSERT.format("?, ?, ?, ?, ?, ?, ?, ?"),
+                    (
+                        record.scope_id, record.reservation_id, record.affect_scope, record.status,
+                        record.reserved_at.isoformat(), record.delivery_id,
+                        record.delivered_at.isoformat() if record.delivered_at else None, record.outcome,
+                    ),
+                )
+
+        await self._run(_op)
 
     async def get_proactive_schedule(self, scope_id: str) -> ProactiveScheduleRecord:
         def _op(conn: sqlite3.Connection) -> ProactiveScheduleRecord:
@@ -810,8 +1220,7 @@ class AsyncSQLiteStateStore:
         recent_json = json.dumps(list(record.recent_intentions[-10:]), ensure_ascii=False)
 
         def _op(conn: sqlite3.Connection) -> None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 conn.execute(
                     """
                     INSERT INTO proactive_runtime_state(
@@ -837,11 +1246,6 @@ class AsyncSQLiteStateStore:
                         now_iso,
                     ),
                 )
-                conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         await self._run(_op)
 
@@ -863,8 +1267,7 @@ class AsyncSQLiteStateStore:
         now_iso = datetime.now(UTC).isoformat()
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 row = conn.execute(
                     """
                     SELECT last_proactive_at, next_opportunity_at, proactive_count_24h
@@ -877,7 +1280,6 @@ class AsyncSQLiteStateStore:
                     and row["next_opportunity_at"]
                     and row["next_opportunity_at"] > claimed_iso
                 ):
-                    conn.execute("ROLLBACK;")
                     return False
                 new_count = 1
                 if (
@@ -902,25 +1304,18 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, claimed_iso, next_iso, new_count, recent_json, now_iso),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
     async def insert_shadow_telemetry_once(self, row: Mapping[str, Any]) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 existing = conn.execute(
                     "SELECT payload_sha256 FROM shadow_decision_telemetry WHERE observation_id = ?",
                     (row["observation_id"],),
                 ).fetchone()
                 if existing is not None:
-                    conn.execute("ROLLBACK;")
                     return False
 
                 conn.execute(
@@ -960,12 +1355,7 @@ class AsyncSQLiteStateStore:
                         row["shifted_modes_json"],
                     ),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -1028,8 +1418,7 @@ class AsyncSQLiteStateStore:
         cues_json = json.dumps(list(anchor.environment_cues[-5:]), ensure_ascii=False)
 
         def _op(conn: sqlite3.Connection) -> None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 conn.execute(
                     """
                     INSERT INTO brain_world_anchors(
@@ -1050,11 +1439,6 @@ class AsyncSQLiteStateStore:
                         now_iso,
                     ),
                 )
-                conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         await self._run(_op)
 
@@ -1089,11 +1473,11 @@ class AsyncSQLiteStateStore:
         return await self._run(_op)
 
     @staticmethod
-    def _dialogue_revision(conn: sqlite3.Connection, scope_id: str) -> int:
+    def _dialogue_data(conn: sqlite3.Connection, scope_id: str) -> dict[str, Any]:
         row = conn.execute(
             "SELECT state_json FROM brain_dialogue_states WHERE scope_id = ?", (scope_id,)
         ).fetchone()
-        return int(json.loads(row["state_json"]).get("revision", 0)) if row else 0
+        return dict(json.loads(row["state_json"])) if row else {}
 
     async def save_dialogue_state(self, scope_id: str, state: Mapping[str, Any]) -> None:
         await self._write_dialogue_state(scope_id, state, expected_revision=None)
@@ -1112,10 +1496,13 @@ class AsyncSQLiteStateStore:
         now_iso = datetime.now(UTC).isoformat()
 
         def _op(conn: sqlite3.Connection) -> bool:
-            with conn:
-                conn.execute("BEGIN IMMEDIATE;")
-                if expected_revision is not None and self._dialogue_revision(conn, scope_id) != expected_revision:
-                    return False
+            with _write(conn):
+                if expected_revision is not None:
+                    current = self._dialogue_data(conn, scope_id)
+                    if int(current.get("revision", 0)) != expected_revision:
+                        return False
+                    if _inherits_signals(state) and "_memory_signals" not in current:
+                        return False
                 conn.execute(
                     """
                     INSERT INTO brain_dialogue_states(scope_id, state_json, updated_at)
@@ -1145,8 +1532,7 @@ class AsyncSQLiteStateStore:
         now_iso = datetime.now(UTC).isoformat()
 
         def _op(conn: sqlite3.Connection) -> None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 conn.execute(
                     """
                     INSERT INTO brain_governor_states(agent_id, state_json, updated_at)
@@ -1157,18 +1543,12 @@ class AsyncSQLiteStateStore:
                     """,
                     (agent_id, payload, now_iso),
                 )
-                conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         await self._run(_op)
 
     async def expire_overdue_intentions(self, scope_id: str, now_iso: str) -> int:
         def _op(conn: sqlite3.Connection) -> int:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 cur = conn.execute(
                     """
                     UPDATE brain_durable_intentions
@@ -1177,12 +1557,7 @@ class AsyncSQLiteStateStore:
                     """,
                     (now_iso, scope_id, now_iso),
                 )
-                conn.execute("COMMIT;")
                 return cur.rowcount
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -1190,8 +1565,7 @@ class AsyncSQLiteStateStore:
         plan_str = json.dumps(intention.plan, ensure_ascii=False) if intention.plan is not None else None
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 active = conn.execute(
                     """
                     SELECT 1 FROM brain_durable_intentions
@@ -1201,7 +1575,6 @@ class AsyncSQLiteStateStore:
                     (intention.scope_id,),
                 ).fetchone()
                 if active is not None:
-                    conn.execute("ROLLBACK;")
                     return False
 
                 cur = conn.execute(
@@ -1225,25 +1598,18 @@ class AsyncSQLiteStateStore:
                         plan_str,
                     ),
                 )
-                conn.execute("COMMIT;")
                 return cur.rowcount == 1
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
     async def claim_planned_intention(self, scope_id: str, now_iso: str, run_due_iso: str) -> DurableIntention | None:
         def _op(conn: sqlite3.Connection) -> DurableIntention | None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 running = conn.execute(
                     "SELECT 1 FROM brain_durable_intentions WHERE scope_id = ? AND status = 'running' LIMIT 1",
                     (scope_id,),
                 ).fetchone()
                 if running is not None:
-                    conn.execute("ROLLBACK;")
                     return None
 
                 cand = conn.execute(
@@ -1255,7 +1621,6 @@ class AsyncSQLiteStateStore:
                     (scope_id,),
                 ).fetchone()
                 if cand is None:
-                    conn.execute("ROLLBACK;")
                     return None
 
                 conn.execute(
@@ -1270,12 +1635,7 @@ class AsyncSQLiteStateStore:
                     "SELECT * FROM brain_durable_intentions WHERE intention_id = ?",
                     (cand["intention_id"],),
                 ).fetchone()
-                conn.execute("COMMIT;")
                 return self._decode_intention_row(updated_row) if updated_row else None
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -1293,8 +1653,7 @@ class AsyncSQLiteStateStore:
         res_str = json.dumps(dict(result), ensure_ascii=False) if result is not None else None
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 sql = (
                     "UPDATE brain_durable_intentions "
                     "SET status = ?, result_json = ?, reason = ?, updated_at = ? "
@@ -1308,12 +1667,7 @@ class AsyncSQLiteStateStore:
                 if only_active:
                     sql += " AND status IN ('planning', 'planned', 'running')"
                 cur = conn.execute(sql, params)
-                conn.execute("COMMIT;")
                 return cur.rowcount == 1
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -1336,8 +1690,7 @@ class AsyncSQLiteStateStore:
         ts = artifact.updated_at.astimezone(UTC).isoformat()
 
         def _op(conn: sqlite3.Connection) -> None:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 conn.execute(
                     """
                     INSERT INTO brain_creative_artifacts(
@@ -1359,11 +1712,6 @@ class AsyncSQLiteStateStore:
                         ts,
                     ),
                 )
-                conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         await self._run(_op)
 
@@ -1417,8 +1765,7 @@ class AsyncSQLiteStateStore:
         """
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 row = conn.execute(
                     "SELECT graph_json FROM brain_neural_graphs WHERE scope_id = ?",
                     (scope_id,),
@@ -1426,7 +1773,6 @@ class AsyncSQLiteStateStore:
                 prev = json.loads(row["graph_json"]) if row else {}
                 cur_rev = int(prev.get("rev", 0))
                 if expected_rev >= 0 and cur_rev != expected_rev:
-                    conn.execute("ROLLBACK;")
                     return False
                 payload = dict(graph)
                 if "pulse_seq" not in payload:
@@ -1445,12 +1791,7 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, json.dumps(payload, ensure_ascii=False), now_iso),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
 
@@ -1488,7 +1829,6 @@ class AsyncSQLiteStateStore:
                 (character_id, serialized, now_iso),
             )
             row = conn.execute("SELECT rev FROM brain_characters WHERE character_id = ?", (character_id,)).fetchone()
-            conn.commit()
             return int(row["rev"])
 
         return await self._run(_op)
@@ -1496,7 +1836,6 @@ class AsyncSQLiteStateStore:
     async def delete_character(self, character_id: str) -> bool:
         def _op(conn: sqlite3.Connection) -> bool:
             cur = conn.execute("DELETE FROM brain_characters WHERE character_id = ?", (character_id,))
-            conn.commit()
             return cur.rowcount > 0
 
         return await self._run(_op)
@@ -1521,7 +1860,6 @@ class AsyncSQLiteStateStore:
                 """,
                 (scope_id, character_id, now_iso),
             )
-            conn.commit()
 
         await self._run(_op)
 
@@ -1551,14 +1889,12 @@ class AsyncSQLiteStateStore:
         now_iso = datetime.now(UTC).isoformat()
 
         def _op(conn: sqlite3.Connection) -> bool:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
+            with _write(conn):
                 row = conn.execute(
                     "SELECT rev FROM brain_learning_states WHERE scope_id = ?", (scope_id,)
                 ).fetchone()
                 cur_rev = int(row["rev"]) if row is not None else 0
                 if cur_rev != int(expected_rev):
-                    conn.execute("ROLLBACK;")
                     return False
                 conn.execute(
                     """
@@ -1571,14 +1907,32 @@ class AsyncSQLiteStateStore:
                     """,
                     (scope_id, serialized, cur_rev + 1, now_iso),
                 )
-                conn.execute("COMMIT;")
                 return True
-            except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK;")
-                raise
 
         return await self._run(_op)
+
+    async def get_scene_timezone(self, scope_id: str) -> str | None:
+        """Read the current scene's clock without decoding the episode archive in Python."""
+        def _op(conn: sqlite3.Connection) -> str | None:
+            row = conn.execute(
+                """
+                SELECT json_extract(state_json, '$.scene.agent_timezone')
+                FROM brain_expectation_states
+                WHERE scope_id = ? AND json_type(state_json, '$.scene.agent_timezone') = 'text'
+                """,
+                (scope_id,),
+            ).fetchone()
+            return str(row[0]) if row else None
+
+        try:
+            return await self._run(_op)
+        except sqlite3.OperationalError as exc:
+            # SQLite may be built without JSON support. Don't mask storage or data errors.
+            if str(exc) not in ("no such function: json_extract", "no such function: json_type"):
+                raise
+            scene = (await self.get_expectation_state(scope_id) or {}).get("scene")
+            value = scene.get("agent_timezone") if isinstance(scene, dict) else None
+            return value if isinstance(value, str) else None
 
     async def get_expectation_state(self, scope_id: str) -> dict[str, Any] | None:
         def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
@@ -1591,6 +1945,25 @@ class AsyncSQLiteStateStore:
 
         return await self._run(_op)
 
+    async def get_memory_entry(self, scope_id: str, source_id: str) -> dict[str, Any] | None:
+        def _op(conn: sqlite3.Connection) -> dict[str, Any] | None:
+            rows = conn.execute(_MEMORY_ENTRY_SQL.format("?", "?"), (scope_id, source_id)).fetchall()
+            return _decode_memory_entry(rows)
+
+        return await self._run(_op)
+
+    async def find_memory_entries(
+        self, scope_id: str, cues: Sequence[str], *, limit: int, source_ids: Sequence[str] = (),
+    ) -> list[dict[str, Any]]:
+        if not (source_ids or cues) or limit < 1:
+            return []
+        query = _memory_search(scope_id, cues, limit, source_ids)
+
+        def _op(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+            return _decode_memory_search(conn.execute(*query).fetchall())
+
+        return await self._run(_op)
+
     async def commit_expectation_state(
         self,
         scope_id: str,
@@ -1598,17 +1971,41 @@ class AsyncSQLiteStateStore:
         *,
         expected_rev: int,
         expected_dialogue_revision: int | None = None,
+        memory_write: Mapping[str, Any] | None = None,
+        memory_notes: Sequence[Mapping[str, Any]] = (),
+        memory_cues: Sequence[str] = (),
+        clear_sources: bool = False,
     ) -> bool:
+        if clear_sources and (memory_write is not None or memory_notes or memory_cues):
+            raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues)
 
         def _op(conn: sqlite3.Connection) -> bool:
-            with conn:
-                if expected_dialogue_revision is not None:
-                    conn.execute("BEGIN IMMEDIATE;")
-                    if self._dialogue_revision(conn, scope_id) != expected_dialogue_revision:
-                        return False
-                return _commit(conn)
+            with _write(conn):
+                dialogue = self._dialogue_data(conn, scope_id) if expected_dialogue_revision is not None or clear_sources else {}
+                if expected_dialogue_revision is not None and int(dialogue.get("revision", 0)) != expected_dialogue_revision:
+                    return False
+                if not _commit(conn):
+                    return False
+                if clear_sources:
+                    conn.execute("DELETE FROM brain_memory_sources WHERE scope_id = ?", (scope_id,))
+                    if "_memory_signals" in dialogue:
+                        del dialogue["_memory_signals"]
+                        conn.execute(
+                            "UPDATE brain_dialogue_states SET state_json = ? WHERE scope_id = ?",
+                            (json.dumps(dialogue, ensure_ascii=False, allow_nan=False), scope_id),
+                        )
+                elif batches:
+                    try:
+                        for sql, batch in batches.items():
+                            conn.executemany(sql, batch)
+                    except sqlite3.IntegrityError:
+                        from .expectations import ExpectationConflict
+
+                        raise ExpectationConflict("memory record conflicts with the source history") from None
+                return True
 
         def _commit(conn: sqlite3.Connection) -> bool:
             now_iso = datetime.now(UTC).isoformat()
@@ -1665,6 +2062,42 @@ class AsyncSQLiteStateStore:
                 """,
                 (scope_id, payload, now_iso),
             )
-            conn.commit()
 
         await self._run(_op)
+
+    async def erase_scope(
+        self, scope_id: str, *, affect_scopes: Iterable[str] = (), shared: bool = False,
+    ) -> ScopeErasure:
+        """Delete every row of exactly this scope, except state that serves other people."""
+        known = set(affect_scopes)
+
+        def _op(conn: sqlite3.Connection) -> ScopeErasure:
+            with _write(conn):
+                affects = known | {row[0] for row in conn.execute(
+                    "SELECT DISTINCT affect_scope FROM brain_proactive_contacts WHERE scope_id = ?", (scope_id,)
+                )}
+                keep = shared or conn.execute(
+                    "SELECT 1 FROM brain_proactive_contacts WHERE affect_scope = ? AND scope_id <> ? LIMIT 1",
+                    (scope_id, scope_id),
+                ).fetchone() is not None
+                deleted = {
+                    t.name: conn.execute(f"DELETE FROM {t.name} WHERE {t.column} = ?", (t.key(scope_id),)).rowcount
+                    for t in SCOPE_TABLES if not (keep and t.shared)
+                }
+                # initialize() copies this pre-tenant row into 'default' on every start.
+                if scope_id == "default" and not keep and conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='emotional_state'"
+                ).fetchone():
+                    deleted["emotional_state"] = conn.execute("DELETE FROM emotional_state WHERE id = 1").rowcount
+                retained = {}
+                for affect in sorted((affects - {scope_id}) | ({scope_id} if keep else set())):
+                    counts = {
+                        t.name: int(conn.execute(
+                            f"SELECT COUNT(*) FROM {t.name} WHERE {t.column} = ?", (t.key(affect),)
+                        ).fetchone()[0])
+                        for t in SCOPE_TABLES if t.shared
+                    }
+                    retained[affect] = {name: count for name, count in counts.items() if count}
+                return ScopeErasure(deleted, retained)
+
+        return await self._run(_op)

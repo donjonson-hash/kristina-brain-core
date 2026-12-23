@@ -873,6 +873,20 @@ class TenantRegistryStore:
             for r in rows
         ]
 
+    def forget_scope(self, internal_scope_id: str) -> int:
+        """Drop the registry entry of an erased scope. Its client id can itself identify a person."""
+        self.ensure_schema()
+        with self._lock:
+            conn = self._connect()
+            try:
+                removed = conn.execute(
+                    "DELETE FROM brain_tenant_scopes WHERE internal_scope_id = ?", (internal_scope_id,)
+                ).rowcount
+                conn.commit()
+                return removed
+            finally:
+                self._close_if_ephemeral(conn)
+
     def revoke_tenant_keys(
         self,
         tenant_id: str,
@@ -1006,6 +1020,7 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("GET", "/v1/neuro/live/", False),
     ("GET", "/v1/state/", False),
     ("POST", "/v1/heartbeat/", True),
+    ("POST", "/v1/preview/", False),
     ("POST", "/v1/sleep/", True),
     ("GET", "/v1/learning/", False),
     # Expectations use the same tenant-local relationship scope as ingest.
@@ -1013,8 +1028,14 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/expectations/resolve/", True),
     ("GET", "/v1/expectations/", False),
     ("DELETE", "/v1/expectations/", True),
+    # Not counted as a write: a spent quota must never block a person's erasure request,
+    # and recording the scope here would register the id we are about to remove.
+    ("DELETE", "/v1/scope/", False),
     ("GET", "/v1/scene/", False),
     ("POST", "/v1/scene/", True),
+    ("POST", "/v1/memory/source/", True),
+    ("POST", "/v1/memory/interpret/", True),
+    ("POST", "/v1/memory/lookup/", False),
     ("POST", "/v1/memory/recall/", False),
     ("POST", "/v1/memory/dream/", True),
     ("POST", "/v1/memory/intention/", True),
@@ -1033,6 +1054,8 @@ _PATH_SCOPE_ROUTES: tuple[tuple[str, str, bool], ...] = (
     ("POST", "/v1/reply/", True),
     ("POST", "/v1/experience/", True),
     ("POST", "/v1/proactive/claim/", True),
+    ("POST", "/v1/proactive/confirm/", True),
+    ("POST", "/v1/proactive/cancel/", True),
     ("GET", "/v1/intentions/", False),
     ("POST", "/v1/intentions/claim/", True),
     ("POST", "/v1/intentions/complete/", True),
@@ -1686,6 +1709,15 @@ class MultiTenantGateMiddleware:
                             if st_t == 200 and hyd_t:
                                 decoded = hyd_t
                     cleaned = strip_tenant_prefix_obj(decoded, ctx.tenant_id)
+                    # The caller's transport ID is opaque. Even a matching prefix
+                    # must survive a round trip so that a retry uses the same key.
+                    if path.startswith("/v1/proactive/confirm/") and isinstance(decoded, dict) and "delivery_id" in decoded:
+                        cleaned["delivery_id"] = decoded["delivery_id"]
+                    # Variant labels are user data. Stripping their prefixes could
+                    # collapse two distinct names in a comparison.
+                    if path.startswith("/v1/preview/") and isinstance(decoded, dict) and decoded.get("preview") is True:
+                        for original, public in zip(decoded["variants"], cleaned["variants"], strict=True):
+                            public["name"] = original["name"]
                     # Client-defined keys in evidence, scene memory and goals can also be named "slow_modes".
                     if not path.startswith(("/v1/expectations/", "/v1/goals/", "/v1/scene/", "/v1/memory/")):
                         cleaned = enrich_b2b_telemetry_obj(cleaned)

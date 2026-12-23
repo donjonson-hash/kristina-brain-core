@@ -9,13 +9,14 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 
+from .clock import ClockProvider, SystemClock
 from .episodes import tags
 from .expectations import ExpectationConflict, ExpectationMemory, _anchor, _validate_ids
-from .goals import _integer
+from .goals import _integer, close_promises
+from .provenance import projection
 from .scene import Row, evidence_index, requirements
 
 _MAX_PENDING = 32
-_HISTORY = 64
 
 
 def _utc(value: datetime) -> datetime:
@@ -52,12 +53,14 @@ def ready_prospects(state: Row, *, now: datetime, tick: int | None) -> Iterator[
             "zone": "prospective", "source": "intention", "channel": "reply",
             "intention_id": item["intention_id"], "event_id": item["reply_id"],
             "revision": item["revision"], "topic": item["topic"], "cues": list(item["cues"]),
+            **({"source_id": item["source_id"]} if "source_id" in item else {}),
         }
 
 
 class ProspectiveMemory:
-    def __init__(self, memory: ExpectationMemory) -> None:
+    def __init__(self, memory: ExpectationMemory, clock: ClockProvider | None = None) -> None:
         self.memory = memory
+        self.clock = clock or SystemClock()
 
     async def remember(
         self,
@@ -106,10 +109,11 @@ class ProspectiveMemory:
                     raise ExpectationConflict("a dream cannot establish an intention")
             if len(pending) >= _MAX_PENDING:
                 raise ExpectationConflict("intention capacity reached for this scope")
-            state["prospects"] = {"pending": [*pending, {**request, "revision": revision}], "history": history}
+            link = projection(state, "reply", reply_id, revision, "statement")
+            state["prospects"] = {"pending": [*pending, {**request, **link, "revision": revision}], "history": history}
             return True
 
-        saved = await self.memory.transact(scope_id, apply)
+        saved = await self.memory.transact(scope_id, apply, plan_at=self.clock.now_utc())
         return {"applied": saved["applied"]}
 
     async def resolve(self, scope_id: str, *, intention_id: str, event_id: str, outcome: str) -> Row:
@@ -140,10 +144,12 @@ class ProspectiveMemory:
             ):
                 raise ExpectationConflict("the current observation must confirm the target in the live scene")
             resolved = {**item, "outcome": outcome, "outcome_event_id": event_id, "outcome_revision": inbound}
-            state["prospects"] = {
-                "pending": [row for row in pending if row["intention_id"] != intention_id],
-                "history": [*history, resolved][-_HISTORY:],
-            }
+            evidence = state.get("source_heads", {}).get("observation", {})
+            if evidence.get("event_id") == event_id and evidence["revision"] == inbound:
+                if evidence["kind"] not in {"observed", "confirmed", "reported"}:
+                    raise ExpectationConflict("a speculative source cannot resolve an intention")
+                resolved["outcome_source_id"] = evidence["source_id"]
+            close_promises(state, [resolved])
             return True
 
         saved = await self.memory.transact(scope_id, apply)

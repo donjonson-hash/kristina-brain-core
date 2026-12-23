@@ -4,6 +4,8 @@ A shop has one dose on its shelf. In the last two visits, the guest asked for a 
 
 The application chooses the metrics, units, preferences, deadlines and legal actions for a scene. The core chooses one objective within that space. There is no role list in the planner. It has no access to dialogue text, a model, a message sender or the game loop. The host enforces permissions and owns any side effects.
 
+In a journaled relationship, [register an observed or confirmed source](outcome-evidence.md) before each goal transition, including execution receipts and effects. Resolve any `review_required` flag on historical counts before planning.
+
 ## Describe a scene
 
 Use a persistent scope per character and relationship. Ingest observed events and use [expectations](../README.md#learning-from-delayed-outcomes-1140) to record outcomes before planning. For demand, count requests even if the shop ran out. Use new event IDs for each visit. The signal at position `i` in `keys` means that level `i + 1` was needed.
@@ -33,6 +35,20 @@ Supply all the opportunities on every check. Omitting the active metric, changin
 - The active goal records its origin, metric, target, deadline, first step, score and supporting outcome event IDs, including contrary observations. The probability uses cumulative counts. Evidence IDs come from the last 64 closed expectations. Pending, unknown and withdrawn predictions provide no positive support.
 
 An action may include [scene requirements](scene-memory.md#check-before-acting) on core 1.16.0+. Each required fact is checked on both proposal and claim. A change to the conditions for the first step requires a new approval.
+
+### Promises
+
+An action may declare the promises it would break. Use the IDs saved with `remember_intention`:
+
+```python
+go = {"name": "go_back", "cost": 1.0, "limit": 1, "breaks": [{"intention_id": "vow", "cost": 0.5}]}
+```
+
+While that intention is pending, its price is added to the action. An unknown or resolved one costs nothing. The action needs `limit` 0 or 1. Choosing it, or claiming it, does not break the promise. `record_goal_step(executed=True)` does: the intention moves to history with `outcome="broken"` and `broken_by`, whatever the effect turns out to be. Routine history is dropped before broken promises. A promise made after the plan requires a fresh claim.
+
+A decision lists the options that lost in `alternatives` with their scores. To keep words in line with the decision, pass `declared_action` to `record_assistant_reply` (Python only). A reply declared as another action is refused with `contradicts_decision`. The core trusts the declaration and does not interpret the text.
+
+Run `python examples/ferry.py` for a complete scene with restarts. The scene author still supplies the values and prices.
 
 ## Run and reconcile a step
 

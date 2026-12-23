@@ -17,6 +17,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import socket
 from collections.abc import AsyncIterator, Awaitable
@@ -28,21 +29,29 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from ._version import __version__
-from .appraisal import ALLOWED_INTEREST_ACTIONS, Appraisal
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
-from .engine import BrainEngine
+from .engine import BrainEngine, IngestRetryError
 from .expectations import ExpectationConflict
 from .forecast_service import ForecastError, ForecastService, ForecastStore
+from .ingest import IngestEvent, Intensity
 from .intentions import TERMINAL_INTENTION_STATUSES
-from .live_observatory import mount_neuro_observatory
+from .live_observatory import forget_scope_homeostasis, mount_neuro_observatory
 from .llm_provider import FailoverLLMProvider, LLMProvider, OllamaChatProvider
 from .postgres_store import create_state_store
+from .preview import PreviewRequest
 from .profile import DEFAULT_PROFILE, PersonaProfile
+from .provenance import MemoryInterpretation, MemorySource, ObservationKind
 from .state_store import StateStore
+
+logger = logging.getLogger(__name__)
+
+# PUT /v1/profile changes are kept as a character sheet under this id. The empty tenant
+# name cannot exist, and the gateway answers 403 to every tenant id that starts with "t$".
+ENGINE_PROFILE_ID = "t$$engine_profile"
 
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -92,7 +101,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <input id="apiKey" type="password" placeholder="API Key (if enabled)" style="width:170px">
     <input id="scopeId" type="text" value="demo:sandbox" placeholder="scope_id" style="width:180px">
     <button onclick="refreshAll()">Refresh Telemetry</button>
-    <button class="secondary" onclick="triggerHeartbeat()">Run Heartbeat Tick</button>
+    <button class="secondary" onclick="triggerHeartbeat()">Run Live Heartbeat</button>
     <span class="badge" id="versionBadge">v1.1.0</span>
   </div>
 </header>
@@ -118,7 +127,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
 <section class="grid-2">
   <div class="card">
-    <h2>Live Event Simulator</h2>
+    <h2>Live Events</h2>
     <div class="form-row">
       <input id="simText" type="text" value="Пишу из Унаватуны со Шри-Ланки, 50 метров до океана!">
       <select id="simReaction">
@@ -129,7 +138,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         <option value="frustration">frustration</option>
         <option value="neutral">neutral</option>
       </select>
-      <button onclick="sendSimEvent()">Ingest Event</button>
+      <button onclick="sendSimEvent()">Record Live Event</button>
     </div>
     <pre id="simOutput">Ready.</pre>
   </div>
@@ -139,7 +148,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
       <label style="font-size:13px;color:var(--muted)">Threshold <input id="profThresh" type="number" step="0.02" min="0.1" max="0.99" value="0.62" style="width:80px"></label>
       <label style="font-size:13px;color:var(--muted)">Cooldown (s) <input id="profCool" type="number" step="300" min="0" value="7200" style="width:95px"></label>
       <label style="font-size:13px;color:var(--muted)"><input id="profSlow" type="checkbox" checked> Enable 12 Slow Modes</label>
-      <button class="secondary" onclick="saveProfile()">Apply Policy</button>
+      <button onclick="previewPolicy()">Preview Threshold &amp; Modes</button>
+      <button class="secondary" onclick="saveProfile()">Apply Live Policy</button>
+    </div>
+    <div id="previewOutput" aria-live="polite" style="font-size:13px;color:var(--muted)">
+      Preview compares both policies on one snapshot. Cooldown changes require applying the policy.
     </div>
     <pre id="profileOutput">Loading profile...</pre>
   </div>
@@ -229,6 +242,37 @@ async function triggerHeartbeat() {
   document.getElementById("simOutput").textContent = JSON.stringify(await res.json(), null, 2);
   await refreshAll();
 }
+async function previewPolicy() {
+  const scope = encodeURIComponent(document.getElementById("scopeId").value.trim() || "default");
+  const output = document.getElementById("previewOutput");
+  const draft = {
+    name: "Draft",
+    proactive_threshold: document.getElementById("profThresh").valueAsNumber,
+    enable_slow_modes_in_decisions: document.getElementById("profSlow").checked
+  };
+  if (!Number.isFinite(draft.proactive_threshold)) {
+    output.textContent = "Enter a threshold for the draft.";
+    return;
+  }
+  output.textContent = "Comparing decisions…";
+  try {
+    const res = await fetch(`/v1/preview/${scope}`, {
+      method: "POST", headers: headers(), body: JSON.stringify({variants: [{name: "Current"}, draft]})
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      output.textContent = "Preview failed · " + JSON.stringify(data.detail);
+      return;
+    }
+    output.textContent = "";
+    output.appendChild(el("div", "", `Preview · ${data.scope_id} · ${data.as_of}`));
+    for (const {name, effective_decision: d} of data.variants) {
+      output.appendChild(el("div", "", `${name} · ${d.action} · ${d.reason}`));
+    }
+  } catch {
+    output.textContent = "Preview unavailable.";
+  }
+}
 async function saveProfile() {
   const body = {
     proactive_threshold: parseFloat(document.getElementById("profThresh").value),
@@ -260,6 +304,8 @@ class ProfilePatchRequest(BaseModel):
     learning_max_outreach_shift: float | None = Field(default=None, ge=0.0, le=0.5)
     neural_gates_in_decisions: bool | None = None
     memory_neurons: StrictBool | None = None
+    memory_routing: StrictBool | None = None
+    scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
     creative_gate_share_boost: float | None = Field(default=None, ge=0.0, le=0.5)
@@ -275,51 +321,12 @@ class MemoryStimulus(BaseModel):
     memory_tick: MemoryTick | None = None
 
 
-class IngestRequest(MemoryStimulus):
-    """Тело POST /v1/ingest: типизировано ради 422 вместо 500."""
+class IngestRequest(MemoryStimulus, IngestEvent):
+    """POST /v1/ingest. The HTTP intensity default applies only to explicit reactions."""
 
-    scope_id: str
-    event_id: str
-    user_input: str
-    # Явная реакция на событие; без неё событие нейтрально (облако не оценивает текст).
-    reaction: str | None = None
-    intensity: float = Field(default=0.6, ge=0.0, le=1.0)
-    detected_location: str | None = None
-    detected_timezone: str | None = None
-    environment_cue: str | None = None
-    # ADR-0003: binds the scope to a character (sheet set via PUT /v1/characters/{id}).
+    intensity: Intensity = 0.6
     character_id: str | None = Field(default=None, max_length=160)
-    # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
-    # Полная оценка от клиента со своей LLM (диалоговые продукты). Только вместе с reaction:
-    # interest_action="open" с intensity >= 0.6 планирует намерение по topic.
-    source_quote: str | None = Field(default=None, max_length=300)
-    topic: str | None = Field(default=None, max_length=120)
-    reflection: str | None = Field(default=None, max_length=300)
-    interest_action: str | None = None
-
-    @field_validator("interest_action")
-    @classmethod
-    def _known_interest_action(cls, value: str | None) -> str | None:
-        if value is not None and value not in ALLOWED_INTEREST_ACTIONS:
-            raise ValueError(f"interest_action must be one of {sorted(ALLOWED_INTEREST_ACTIONS)}, got {value!r}")
-        return value
-
-    @model_validator(mode="after")
-    def _appraisal_needs_reaction(self) -> IngestRequest:
-        extra = (self.source_quote, self.topic, self.reflection, self.interest_action)
-        if self.reaction is None and any(v is not None for v in extra):
-            raise ValueError("source_quote, topic, reflection and interest_action require reaction")
-        return self
-
-    @field_validator("reaction")
-    @classmethod
-    def _known_reaction(cls, value: str | None) -> str | None:
-        # Неизвестная реакция раньше молча превращалась в neutral: клиент думал,
-        # что NPC разозлился, а настроение не менялось.
-        if value is not None and value not in REACTION_DELTAS:
-            raise ValueError(f"reaction must be one of {sorted(REACTION_DELTAS)}, got {value!r}")
-        return value
 
 
 class ReplyRequest(BaseModel):
@@ -327,6 +334,7 @@ class ReplyRequest(BaseModel):
 
     reply_id: str = Field(min_length=1, max_length=200)
     reply_text: str = Field(min_length=1, max_length=8000)
+    memory_cues: list[str] | None = Field(default=None, max_length=16)
     is_proactive: bool = False
     pause_hours: float | None = Field(default=None, gt=0.0, le=168.0)
 
@@ -383,7 +391,8 @@ class MemoryRequest(BaseModel):
 class ObserveSceneRequest(MemoryRequest):
     event_id: str
     episode_id: str | None = None
-    source: Literal["observed", "confirmed", "reported", "hypothesis", "dream"]
+    agent_timezone: str | None = Field(default=None, max_length=96)
+    source: ObservationKind
     facts: list[SceneFact] = Field(min_length=1, max_length=16)
 
 
@@ -402,6 +411,12 @@ class RecallMemoryRequest(MemoryRequest):
     tick: MemoryTick | None = None
     probe: list[MemoryTriple] | None = Field(default=None, min_length=1, max_length=8)
     limit: int = Field(default=7, ge=1, le=16)
+
+
+class LookupMemorySourceRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    source_id: str
 
 
 class RecordDreamRequest(MemoryRequest):
@@ -471,6 +486,16 @@ class ProactiveClaimRequest(BaseModel):
     intention: str = Field(default="event", min_length=1, max_length=32)
 
 
+class ProactiveReservationRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    reservation_id: str = Field(min_length=1, max_length=256)
+
+
+class ProactiveConfirmationRequest(ProactiveReservationRequest):
+    delivery_id: str = Field(min_length=1, max_length=256)
+
+
 class IntentionClaimRequest(BaseModel):
     """Тело POST /v1/intentions/claim/{scope_id}."""
 
@@ -510,7 +535,9 @@ class HeartbeatRequest(MemoryStimulus):
     """Тело POST /v1/heartbeat/{scope_id}. webhook_url здесь намеренно
     отсутствует: цель вебхука — только серверный конфиг/env (SSRF-гейт)."""
 
-    commit_proactive_send: bool = False
+    commit_proactive_send: StrictBool = Field(
+        default=False, description="Run a live tick. True permits a reservation and configured webhook. Use /v1/preview for experiments."
+    )
     character_id: str | None = Field(default=None, max_length=160)
     # Игровой час [0, 24) для персонажей с clock="game"; остальные его игнорируют.
     game_hour: float | None = None
@@ -581,10 +608,22 @@ def create_control_plane_app(
         "engine": BrainEngine(resolved_store, llm=llm, profile=profile, clock=clock),
     }
 
+    profile_update_lock = asyncio.Lock()
+
+    async def _stored_profile_changes(eng: BrainEngine) -> dict[str, Any]:
+        record = await eng.store.get_character(ENGINE_PROFILE_ID)
+        return dict(record["sheet"]) if record else {}
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         eng: BrainEngine = state_holder["engine"]
         await eng.start()
+        changes = await _stored_profile_changes(eng)
+        if changes:
+            try:
+                eng.apply_profile(replace(eng.profile, **changes))
+            except (KeyError, TypeError, ValueError):
+                logger.exception("Stored engine profile is invalid; using the configured one")
         try:
             yield
         finally:
@@ -665,6 +704,8 @@ def create_control_plane_app(
             "learning_max_outreach_shift": p.learning_max_outreach_shift,
             "neural_gates_in_decisions": p.neural_gates_in_decisions,
             "memory_neurons": p.memory_neurons,
+            "memory_routing": p.memory_routing,
+            "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
             "creative_gate_share_boost": p.creative_gate_share_boost,
@@ -677,21 +718,30 @@ def create_control_plane_app(
 
     @app.put("/v1/profile", dependencies=[Depends(verify_api_key)])
     async def update_profile(patch: ProfilePatchRequest) -> dict[str, Any]:
+        """Меняет профиль движка сразу в этом процессе и сохраняет изменённые поля.
+
+        После рестарта они накладываются поверх BRAIN_CORE_PROFILE_JSON; другие уже
+        запущенные процессы подхватят их при своём рестарте. Вернуться к файлу:
+        ``DELETE /v1/characters/t$$engine_profile`` под мастер-ключом и рестарт.
+        """
         eng: BrainEngine = state_holder["engine"]
-        p = eng.profile
-        try:
-            # Preserve every other profile field, including the character's game clock.
-            updated = replace(
-                p, timezone=patch.timezone or p.timezone,
-                **patch.model_dump(exclude={"timezone"}, exclude_none=True),
-            )
-        except (KeyError, ValueError) as exc:
-            # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
-            # night_hours и пр. -> 422, не 500
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        # Живой BrainEngine не пересоздаётся: пересоздание теряло стартовавший
-        # движок (lifespan стартует и гасит не его) и сбрасывало компоненты.
-        eng.apply_profile(updated)
+        async with profile_update_lock:
+            changes = await _stored_profile_changes(eng)
+            blank = set() if patch.timezone else {"timezone"}  # an empty timezone keeps the current one
+            changes.update(patch.model_dump(exclude=blank, exclude_none=True))
+            try:
+                # Preserve every other profile field, including the character's game clock.
+                updated = replace(eng.profile, **changes)
+            except (KeyError, TypeError, ValueError) as exc:
+                # Невалидная таймзона (ZoneInfoNotFoundError — наследник KeyError),
+                # night_hours и пр. -> 422, не 500
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            # Сначала запись: при сбое хранилища клиент не увидит «принято» до рестарта.
+            if changes:
+                await eng.store.put_character(ENGINE_PROFILE_ID, changes)
+            # Живой BrainEngine не пересоздаётся: пересоздание теряло стартовавший
+            # движок (lifespan стартует и гасит не его) и сбрасывало компоненты.
+            eng.apply_profile(updated)
         return await get_profile()
 
     @app.post("/v1/ingest", dependencies=[Depends(verify_api_key)])
@@ -703,32 +753,19 @@ def create_control_plane_app(
             raise HTTPException(status_code=422, detail="scope_id, event_id, and user_input are required")
 
         eng: BrainEngine = state_holder["engine"]
-        explicit = (
-            Appraisal(
-                reaction=body.reaction,
-                intensity=body.intensity,
-                source_quote=(body.source_quote or "").strip() or user_input[:100],
-                interest_action=body.interest_action or "keep",
-                topic=(body.topic or "").strip() or "api_event",
-                reflection=(body.reflection or "").strip(),
-                detected_location=body.detected_location,
-                detected_timezone=body.detected_timezone,
-                environment_cue=body.environment_cue,
-            )
-            if body.reaction is not None
-            else None
-        )
         try:
             return await eng.ingest_message(
                 scope_id=scope_id,
                 event_id=event_id,
                 user_input=user_input,
-                explicit_appraisal=explicit,
+                explicit_appraisal=body.explicit_appraisal(user_input=user_input, default_topic="api_event"),
                 character_id=(body.character_id or "").strip() or None,
                 game_hour=body.game_hour,
                 memory_cues=body.memory_cues,
                 memory_tick=body.memory_tick,
             )
+        except IngestRetryError as exc:
+            raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -761,6 +798,15 @@ def create_control_plane_app(
             **await eng.fatigue_state(scope_id),
         }
 
+    @app.post("/v1/preview/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def preview_endpoint(scope_id: str, body: PreviewRequest) -> dict[str, Any]:
+        """Сравнить варианты на одном снимке без рабочего такта, бронирования и вебхука."""
+        eng: BrainEngine = state_holder["engine"]
+        try:
+            return await eng.preview_proactive(scope_id, **body.model_dump(exclude_unset=True))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post("/v1/heartbeat/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def heartbeat_endpoint(scope_id: str, body: HeartbeatRequest) -> dict[str, Any]:
         eng: BrainEngine = state_holder["engine"]
@@ -777,11 +823,21 @@ def create_control_plane_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         webhook_dispatched = False
-        if wh_url and not scope_id.startswith("t$") and tick["effective_decision"]["action"] == "message":
+        reservation = tick.get("reservation_id")
+        if (
+            body.commit_proactive_send
+            and wh_url and not scope_id.startswith("t$")
+            and isinstance(reservation, str) and reservation.strip()
+            and tick["effective_decision"]["action"] == "message"
+        ):
+            # A webhook timeout leaves delivery unknown. Keep the reservation
+            # available for reconciliation even when the route returns 502.
+            error_headers = {"X-Brain-Reservation-Id": reservation}
             if not await asyncio.to_thread(webhook_target_is_public, wh_url):
                 raise HTTPException(
                     status_code=502,
                     detail="Webhook target blocked by SSRF policy",
+                    headers=error_headers,
                 )
             # Working memory belongs to the authenticated observer, not the webhook.
             payload = {key: value for key, value in tick.items() if key != "memory"}
@@ -798,6 +854,7 @@ def create_control_plane_app(
                 raise HTTPException(
                     status_code=502,
                     detail=f"Webhook dispatch failed ({exc.__class__.__name__})",
+                    headers=error_headers,
                 ) from exc
             webhook_dispatched = 200 <= resp.status_code < 300
 
@@ -860,9 +917,22 @@ def create_control_plane_app(
 
     @app.delete("/v1/expectations/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def clear_expectations(scope_id: str) -> dict[str, Any]:
-        """Забывает ожидания, результаты, цели, сцены, эпизоды, сны и замыслы одной пары."""
+        """Забывает ожидания, результаты, цели, сцены, эпизоды, сны, замыслы, источники и интерпретации одной пары."""
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.clear_expectations(scope_id=scope_id))
+
+    @app.delete("/v1/scope/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def erase_scope(scope_id: str) -> dict[str, Any]:
+        """Удаляет все данные одного человека по его запросу. Повтор безопасен: ``erased`` станет ``false``.
+
+        Ответ 200 означает, что стёрты и состояние ядра, и запись в реестре. При любой ошибке
+        запрос нужно повторить. Прогнозы игроков удаляет ``/v1/forecast/forget``.
+        """
+        eng: BrainEngine = state_holder["engine"]
+        result = await _expectation_call(eng.erase_scope(scope_id))
+        forget_scope_homeostasis(scope_id)
+        registered = await asyncio.to_thread(app.state.tenant_registry.forget_scope, scope_id)
+        return {**result, "erased": result["erased"] or registered > 0, "registry_entries": registered}
 
     @app.get("/v1/scene/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def scene_memory(scope_id: str) -> dict[str, Any]:
@@ -876,8 +946,27 @@ def create_control_plane_app(
         eng: BrainEngine = state_holder["engine"]
         return await _expectation_call(eng.observe_scene(
             scope_id=scope_id, event_id=body.event_id, source=body.source, episode_id=body.episode_id,
+            agent_timezone=body.agent_timezone,
             facts=[fact.model_dump(exclude_unset=True) for fact in body.facts], cues=body.cues,
         ))
+
+    @app.post("/v1/memory/source/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def record_memory_source(scope_id: str, body: MemorySource) -> dict[str, Any]:
+        """Связывает источник воспоминания с событием диалога в этой паре."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.record_memory_source(scope_id, source=body))
+
+    @app.post("/v1/memory/interpret/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def interpret_memory(scope_id: str, body: MemoryInterpretation) -> dict[str, Any]:
+        """Добавляет версию интерпретации, сохраняя исходное событие."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.interpret_memory(scope_id, interpretation=body))
+
+    @app.post("/v1/memory/lookup/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def lookup_memory_source(scope_id: str, body: LookupMemorySourceRequest) -> dict[str, Any]:
+        """Возвращает источник, связанные интерпретации и намерения без изменения состояния."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.memory_source(scope_id, source_id=body.source_id))
 
     @app.post("/v1/memory/recall/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def recall_memory(scope_id: str, body: RecallMemoryRequest) -> dict[str, Any]:
@@ -1089,13 +1178,13 @@ def create_control_plane_app(
     async def reply_endpoint(scope_id: str, body: ReplyRequest) -> dict[str, Any]:
         """Фиксирует ход агента; повтор уже заданного вопроса не принимается (accepted=False)."""
         eng: BrainEngine = state_holder["engine"]
-        return await eng.record_assistant_reply(
-            scope_id=scope_id,
+        return await _expectation_call(eng.record_assistant_reply(
+            scope_id=scope_id, memory_cues=body.memory_cues,
             reply_id=body.reply_id.strip(),
             reply_text=body.reply_text,
             is_proactive=body.is_proactive,
             pause_hours=body.pause_hours,
-        )
+        ))
 
     @app.post("/v1/proactive/claim/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def proactive_claim_endpoint(
@@ -1104,6 +1193,20 @@ def create_control_plane_app(
         """Занимает слот первого сообщения без проверки импульса (ожидание ответа, лимит, кулдаун — да)."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.claim_proactive_slot(scope_id, intention=body.intention)
+
+    @app.post("/v1/proactive/confirm/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def proactive_confirm_endpoint(scope_id: str, body: ProactiveConfirmationRequest) -> dict[str, Any]:
+        """Подтвердить доставку по квитанции транспорта. Повтор требует тех же идентификаторов."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.confirm_proactive_delivery(
+            scope_id, reservation_id=body.reservation_id, delivery_id=body.delivery_id,
+        ))
+
+    @app.post("/v1/proactive/cancel/{scope_id:path}", dependencies=[Depends(verify_api_key)])
+    async def proactive_cancel_endpoint(scope_id: str, body: ProactiveReservationRequest) -> dict[str, Any]:
+        """Закрыть резерв после отказа от отправки или подтверждённого сбоя доставки."""
+        eng: BrainEngine = state_holder["engine"]
+        return await _expectation_call(eng.cancel_proactive_slot(scope_id, reservation_id=body.reservation_id))
 
     @app.post("/v1/experience/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def experience_endpoint(scope_id: str, body: ExperienceRequest) -> dict[str, Any]:

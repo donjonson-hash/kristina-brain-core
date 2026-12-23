@@ -15,6 +15,9 @@ from kristina_brain.control_plane import create_control_plane_app, sign_webhook_
 
 OP = {"X-API-Key": "master-key"}
 SCOPE = "npc:guest/world:one/player:7"
+SOURCE = f"/v1/memory/source/{SCOPE}"
+INTERPRET = f"/v1/memory/interpret/{SCOPE}"
+LOOKUP = f"/v1/memory/lookup/{SCOPE}"
 RECALL = f"/v1/memory/recall/{SCOPE}"
 DREAM = f"/v1/memory/dream/{SCOPE}"
 INTENTION = f"/v1/memory/intention/{SCOPE}"
@@ -27,6 +30,15 @@ OBSERVED = {"subject": "visit-1", "relation": "place", "value": "cafe"}
 IMAGINED = {"subject": "visit-2", "relation": "place", "value": "lounge"}
 SLEEP = {"reply_id": "wake", "facts": [IMAGINED], "cues": ["cup"]}
 REPLY = {"reply_id": "wake", "reply_text": "Private dream text.", "is_proactive": True}
+SOURCE_ID = {"source_id": "src1"}
+REPORT = {
+    **SOURCE_ID, "event_id": "e1", "channel": "observation", "observer_id": "guide",
+    "author_id": "guest", "kind": "reported", "occurred_at": "2026-01-01T00:00:00Z",
+}
+INTEREST = {
+    **SOURCE_ID, "source_revision": 1, "interpretation_id": "i1",
+    "zone": "emotional", "meaning_id": "interest", "expected_version": 0,
+}
 
 
 @pytest.fixture
@@ -48,10 +60,107 @@ def _tenant(c: TestClient, name: str) -> dict[str, str]:
 
 def test_memory_access_requires_auth_and_does_not_let_tenants_supply_another_namespace(client: TestClient) -> None:
     tenant = _tenant(client, "alpha")
-    for path, body in [(RECALL, {}), (DREAM, SLEEP), (INTENTION, {**PLAN, "not_before_tick": 5}), (RESOLVE, COMPLETED)]:
+    for path, body in [
+        (RECALL, {}), (DREAM, SLEEP), (INTENTION, {**PLAN, "not_before_tick": 5}), (RESOLVE, COMPLETED),
+        (SOURCE, REPORT), (INTERPRET, INTEREST), (LOOKUP, SOURCE_ID),
+    ]:
         assert client.post(path, json=body).status_code == 401
         spoofed = path.replace(SCOPE, f"t$beta${SCOPE}")
         assert client.post(spoofed, headers=tenant, json=body).status_code == 403
+
+
+def test_source_lookup_is_read_only_and_keeps_identical_ids_tenant_local(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    for tenant, author in ((a, "guest"), (b, "other")):
+        event = {"scope_id": SCOPE, "event_id": "e1", "user_input": "Private dialogue text."}
+        assert client.post("/v1/ingest", headers=tenant, json=event).status_code == 200
+        before = client.get("/v1/tenant/usage", headers=tenant).json()
+        saved = client.post(SOURCE, headers=tenant, json={**REPORT, "author_id": author})
+        assert saved.status_code == 200 and saved.json()["applied"], saved.text
+        source = saved.json()["source"]
+        assert source["author_id"] == author and source["kind"] == "reported"
+        note = client.post(INTERPRET, headers=tenant, json={**INTEREST, "source_revision": source["revision"]})
+        assert note.status_code == 200 and note.json()["applied"], note.text
+        assert note.json()["interpretation"]["version"] == 1
+        found = client.post(LOOKUP, headers=tenant, json=SOURCE_ID)
+        assert found.status_code == 200 and found.json()["source"] == source, found.text
+        assert found.json()["interpretations"] == [note.json()["interpretation"]]
+        assert found.json()["intentions"] == []
+        for response in (saved, note, found):
+            assert "Private" not in response.text and "t$" not in response.text
+        after = client.get("/v1/tenant/usage", headers=tenant).json()
+        assert after["write_ticks_today"] == before["write_ticks_today"] + 2
+        assert after["read_requests_today"] == before["read_requests_today"] + 1
+
+    assert client.post(LOOKUP, headers=a, json=SOURCE_ID).json()["source"]["author_id"] == "guest"
+    other_scope = client.post(LOOKUP + "-other", headers=a, json=SOURCE_ID).json()
+    assert other_scope["source"] is None and other_scope["interpretations"] == other_scope["intentions"] == []
+    assert client.delete(f"/v1/expectations/{SCOPE}", headers=a).json()["applied"]
+    empty = client.post(LOOKUP, headers=a, json=SOURCE_ID).json()
+    assert empty["source"] is None and empty["interpretations"] == empty["intentions"] == []
+    assert client.post(SOURCE, headers=a, json=REPORT).status_code == 409
+    assert client.post(LOOKUP, headers=b, json=SOURCE_ID).json()["source"]["author_id"] == "other"
+
+
+def test_routing_reuses_ingest_signals_only_for_the_enabled_tenant(client: TestClient) -> None:
+    a, b = _tenant(client, "alpha"), _tenant(client, "beta")
+    enabled = client.put("/v1/characters/__default__", headers=a, json={"memory_routing": True})
+    assert enabled.status_code == 200, enabled.text
+    event = {
+        "scope_id": SCOPE, "event_id": "e1", "user_input": "Private letter.",
+        "memory_cues": ["paper"], "reaction": "warmth", "intensity": 0.9,
+    }
+    for tenant, author in ((a, "guest"), (b, "other")):
+        ingested = client.post("/v1/ingest", headers=tenant, json=event)
+        assert ingested.status_code == 200 and ingested.json()["event_applied"], ingested.text
+        assert "_memory_signals" not in ingested.text
+        saved = client.post(SOURCE, headers=tenant, json={**REPORT, "author_id": author})
+        assert saved.status_code == 200 and saved.json()["applied"], saved.text
+
+    lookup = client.post(LOOKUP, headers=a, json=SOURCE_ID).json()
+    zones = {note["zone"] for note in lookup["interpretations"]}
+    assert {"emotional", "associative"} <= zones
+    query = {"cues": ["paper"]}
+    recalled = client.post(RECALL, headers=a, json=query)
+    assert recalled.status_code == 200, recalled.text
+    assert "Private" not in recalled.text and "t$" not in recalled.text
+    (row,) = recalled.json()["working"]
+    assert row["source_id"] == "src1" and set(row["zones"]) == zones
+    assert row["origin"]["author_id"] == "guest" and row["origin"]["kind"] == "reported"
+
+    # The profile enables attention without a second switch or manual interpretations.
+    again = client.post("/v1/ingest", headers=a, json={**event, "event_id": "e2", "user_input": "Paper?"})
+    assert "_memory_signals" not in again.text
+    assert [item["source_id"] for item in again.json()["memory"]["working"]] == ["src1"]
+    assert client.post(RECALL, headers=b, json=query).json()["working"] == []
+    assert client.delete(f"/v1/expectations/{SCOPE}", headers=a).json()["applied"]
+    assert client.post(RECALL, headers=a, json=query).json()["working"] == []
+    other = client.post(LOOKUP, headers=b, json=SOURCE_ID).json()
+    assert other["source"]["author_id"] == "other" and other["interpretations"] == []
+
+
+def test_source_contract_rejects_stale_or_malformed_annotations(client: TestClient) -> None:
+    assert client.post(SOURCE, headers=OP, json=REPORT).status_code == 409
+    for path, malformed in [
+        (SOURCE, {**REPORT, "text": "unstructured text"}),
+        (SOURCE, {**REPORT, "occurred_at": "2026-01-01T00:00:00"}),
+        (INTERPRET, {**INTEREST, "expected_version": False}),
+        (INTERPRET, {**INTEREST, "source_revision": "1"}),
+        (LOOKUP, {**SOURCE_ID, "scope_id": "other"}),
+        (LOOKUP, {"source_id": 1}),
+    ]:
+        assert client.post(path, headers=OP, json=malformed).status_code == 422
+
+    assert client.post(f"/v1/reply/{SCOPE}", headers=OP, json=REPLY).json()["accepted"]
+    statement = {**REPORT, "event_id": "wake", "channel": "reply", "author_id": "guide", "kind": "statement"}
+    assert client.post(SOURCE, headers=OP, json=statement).status_code == 422
+    saved = client.post(SOURCE, headers=OP, json={**statement, "delivery_id": "receipt1"})
+    assert saved.status_code == 200 and saved.json()["applied"], saved.text
+    stale = {**INTEREST, "source_revision": saved.json()["source"]["revision"] + 1}
+    assert client.post(INTERPRET, headers=OP, json=stale).status_code == 409
+    found = client.post(LOOKUP, headers=OP, json=SOURCE_ID)
+    assert found.json()["source"]["delivery_id"] == "receipt1" and not found.json()["interpretations"]
+    assert "Private" not in found.text
 
 
 def test_recall_checks_evidence_separately_from_dreams_without_charging_writes(client: TestClient) -> None:
@@ -189,9 +298,17 @@ def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_web
         webhook_url="https://example.com/hook", webhook_secret="test-secret",
     )
     with TestClient(app) as client:
+        assert client.get("/v1/profile", headers=OP).json()["memory_routing"] is False
+        assert client.put("/v1/profile", headers=OP, json={"memory_routing": "false"}).status_code == 422
+        enabled = client.put("/v1/profile", headers=OP, json={"memory_routing": True}).json()
+        assert enabled["memory_routing"] and not enabled["memory_neurons"]
         profile = client.put("/v1/profile", headers=OP, json={"memory_neurons": True}).json()
         assert profile["memory_neurons"] and profile["clock"] == "game" and profile["game_day_minutes"] == 30
-        result = {"effective_decision": {"action": "message"}, "memory": {"working": [{"topic": "private"}]}}
+        assert client.get("/v1/profile", headers=OP).json()["memory_routing"] is True
+        result = {
+            "effective_decision": {"action": "message"}, "reservation_id": "reserved",
+            "memory": {"working": [{"topic": "private"}]},
+        }
         with (
             patch.object(BrainEngine, "heartbeat_tick", AsyncMock(return_value=result)),
             patch("kristina_brain.control_plane.webhook_target_is_public", return_value=True),
@@ -199,7 +316,7 @@ def test_enabling_memory_preserves_game_time_and_keeps_working_memory_out_of_web
         ):
             post = AsyncMock(return_value=httpx.Response(200))
             connection.return_value.__aenter__.return_value.post = post
-            response = client.post(HEARTBEAT, headers=OP, json={}).json()
+            response = client.post(HEARTBEAT, headers=OP, json={"commit_proactive_send": True}).json()
         assert response["webhook_dispatched"] and response["memory"]["working"][0]["topic"] == "private"
         body = post.await_args.kwargs["content"]
         assert "memory" not in json.loads(body) and b"private" not in body
