@@ -210,8 +210,8 @@ class BrainEngine:
         self.homeostasis = PersistentHomeostasisManager(store, clock=self.clock)
         self.sleep_worker.homeostasis = self.homeostasis
         self._warned_legacy_appraiser = False
-        self._profile_cache: dict[tuple[str, str], PersonaProfile] = {}
-        self._character_cache: dict[str, PersonaProfile] = {}
+        # character id -> (parent profile, stored sheet, effective profile)
+        self._character_cache: dict[str, tuple[PersonaProfile, dict[str, Any], PersonaProfile]] = {}
         self.subagent_bus = SubAgentBus(self.homeostasis, llm=llm)
 
     def apply_profile(self, profile: PersonaProfile) -> None:
@@ -254,43 +254,39 @@ class BrainEngine:
         return dataclasses.replace(profile, timezone=zone, locale_city_label=zone)
 
     async def _base_profile_for(self, scope_id: str, affect_scope: str | None) -> PersonaProfile:
-        key = (scope_id, affect_scope or "")
-        cached = self._profile_cache.get(key)
-        if cached is not None:
-            return cached
         character_id = await self.store.get_scope_character(scope_id)
         if character_id is None and affect_scope and affect_scope != scope_id:
             character_id = await self.store.get_scope_character(affect_scope)
         if character_id is not None:
-            profile = await self._character_profile(character_id)
-        else:
-            profile = await self._character_profile(tenant_default_id(scope_id))
-        self._remember(self._profile_cache, key, profile)
-        return profile
+            return await self._character_profile(character_id)
+        return await self._character_profile(tenant_default_id(scope_id))
 
     async def _character_profile(self, character_id: str) -> PersonaProfile:
-        """Эффективный профиль персонажа (его лист поверх родителя); без листа — родитель."""
-        cached = self._character_cache.get(character_id)
-        if cached is not None:
-            return cached
+        """Эффективный профиль персонажа (его лист поверх родителя); без листа — родитель.
+
+        Another worker can edit, delete or rebind a character, so the stored sheet is read
+        every time and only the composed profile is cached. Compare the sheet, not ``rev``:
+        a deleted and recreated character starts from revision 1 again.
+        """
         parent = (
             self.profile
             if is_default_id(character_id)
             else await self._character_profile(tenant_default_id(character_id))
         )
         record = await self.store.get_character(character_id)
-        profile = parent if record is None else compose_profile(parent, record["sheet"], character_id=character_id)
-        self._remember(self._character_cache, character_id, profile)
+        if record is None:
+            return parent
+        sheet = record["sheet"]
+        cached = self._character_cache.get(character_id)
+        if cached is not None and cached[0] is parent and cached[1] == sheet:
+            return cached[2]
+        profile = compose_profile(parent, sheet, character_id=character_id)
+        if len(self._character_cache) >= 4096:
+            self._character_cache.pop(next(iter(self._character_cache)))
+        self._character_cache[character_id] = (parent, sheet, profile)
         return profile
 
-    @staticmethod
-    def _remember(cache: dict[Any, PersonaProfile], key: Any, profile: PersonaProfile) -> None:
-        if len(cache) >= 4096:
-            cache.pop(next(iter(cache)))
-        cache[key] = profile
-
     def _forget_characters(self) -> None:
-        self._profile_cache.clear()
         self._character_cache.clear()
 
     async def set_character(self, character_id: str, sheet: Mapping[str, Any]) -> dict[str, Any]:
