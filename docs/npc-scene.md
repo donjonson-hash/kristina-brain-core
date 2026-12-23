@@ -21,6 +21,7 @@ produce the same transcript on every machine. It runs in under a second and is c
 | Classifying an input event into an appraisal (`PERCEPTION`) | Learned outcome counts and their probabilities |
 | Stable IDs for places, encounters, travellers and cues | Which goal is worth one step, and whether to wait |
 | Executing a claimed command and reporting the receipt | Whether a character reaches out or stays silent, and why |
+| The transport for a line, and the delivery receipt for its reservation | Budgeting one outreach attempt per reservation |
 | The clock: a game hour per tick, an absolute tick per read | Which memories come to mind on an input or a heartbeat |
 
 The core never writes to the world, never sends a message and never reads the game's prose.
@@ -64,8 +65,15 @@ passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick`
   a zero: the host must actually see the result.
 - `pursue(npc)` — plan, claim one step, run it in the world, acknowledge, then look again with
   `effect_command_id`. It stops while a goal is `observing`: only a fresh inspection closes it.
-- `beat(npc)` — one heartbeat per game hour; `speak` turns a `message` decision into a line and
-  confirms delivery with `record_assistant_reply`.
+- `beat(npc)` — one heartbeat per game hour. `speak` turns a `message` decision into a line, then
+  closes the heartbeat's `reservation_id` with `confirm_proactive_delivery` once the line is on
+  screen, or `cancel_proactive_slot` when the line is suppressed. A rendered line is this game's
+  transport; recording the dialogue turn alone never confirms delivery.
+
+The scene uses unregistered dialogue turns and classifies evidence through `observe_scene`
+sources. For the provenance journal — an immutable original per event, several interpretations
+and a separately verified outcome — see [memory sources](memory-sources.md) and the single-choice
+scene in `examples/ferry.py`.
 
 In a real loop, call `ingest_message` on player-visible input events rather than per frame, and
 `heartbeat_tick` on a cadence the game controls (one game hour here). Shared mood across several

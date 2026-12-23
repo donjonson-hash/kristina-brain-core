@@ -400,10 +400,15 @@ class Scene:
         )
 
     async def speak(self, npc: Npc, beat: dict[str, Any]) -> str | None:
-        """The core decided to reach out; the game chooses the words and confirms delivery."""
+        """The core reserved an attempt; the game writes the line and reports the receipt.
+
+        A rendered line is this game's transport. The reservation is only closed once the
+        line is actually on screen, and a suppressed line cancels it instead.
+        """
         decision = beat["effective_decision"]
         if decision["action"] != "message":
             return None
+        reservation = beat.get("reservation_id")
         line = npc.lines.get(decision["intention"] or "talk", npc.lines["talk"])
         reply = await self.brain.record_assistant_reply(
             scope_id=npc.scope,
@@ -412,8 +417,19 @@ class Scene:
             is_proactive=True,
         )
         if not reply["accepted"]:
+            if reservation:
+                await self.brain.cancel_proactive_slot(npc.scope, reservation_id=reservation)
+                say(f"      ({npc.name} starts to speak and stops: {reply['reason']}; attempt cancelled)")
             return None
         say(f"      {line}")
+        if reservation:
+            receipt = await self.brain.confirm_proactive_delivery(
+                npc.scope,
+                reservation_id=reservation,
+                delivery_id=f"line:{npc.npc_id}:{self.world.tick}",
+                affect_scope=npc.soul,
+            )
+            assert receipt["applied"] or receipt.get("duplicate"), receipt
         return line
 
     def advance(self, hours: int = 1) -> None:
@@ -601,15 +617,19 @@ async def act_dawn(scene: Scene, dawn_tick: int) -> None:
     await scene.speak(onyx, beat)
 
     calls: dict[str, dict[str, Any]] = {}
+    spoken: dict[str, str | None] = {}
     for npc in (mirel, bran):
         beat = await scene.beat(npc)
         decision = beat["effective_decision"]
-        calls[npc.npc_id] = decision
+        calls[npc.npc_id] = {**decision, "reservation": beat.get("reservation_id")}
         say(f"      {npc.name:<6} decision={decision['action']}/{decision['reason']} score={decision['score']:.2f}")
-        await scene.speak(npc, beat)
+        spoken[npc.npc_id] = await scene.speak(npc, beat)
     # Same world, same hour, same silence so far: only the history of the relationship differs.
     assert calls["mirel"]["action"] == "message", calls["mirel"]
     assert calls["bran"]["action"] == "none" and calls["bran"]["reason"] == "wants_space", calls["bran"]
+    # An attempt was budgeted, the line reached the screen, and the receipt closed the reservation.
+    assert calls["mirel"]["reservation"] and spoken["mirel"], calls["mirel"]
+    assert calls["bran"]["reservation"] is None and spoken["bran"] is None, calls["bran"]
 
     told = await scene.observe(
         onyx, "ask", "The traveller comes down and asks about the crossing", source="confirmed",
