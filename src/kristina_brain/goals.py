@@ -29,6 +29,9 @@ _MAX_METRICS = 8
 _MAX_METHODS = 8
 _MAX_TICK = 2**53 - 1
 _HISTORY = 32
+_MAX_BREAKS = 8
+_MAX_RESOLVED = 64
+_CHOSEN = ("proposed", "revised", "planned", "claimed")
 
 
 def _integer(value: Any, name: str, maximum: int = _MAX_TICK) -> int:
@@ -48,6 +51,37 @@ def _digest(*parts: object) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+def pending_promises(memory: Row) -> set[str]:
+    return {row["intention_id"] for row in memory.get("prospects", {}).get("pending", [])}
+
+
+def close_promises(memory: Row, resolved: list[Row]) -> None:
+    """Move intentions to the bounded history. A broken one is the last to be forgotten."""
+    records = memory.get("prospects", {})
+    closed = {row["intention_id"] for row in resolved}
+    history = [*records.get("history", []), *resolved]
+    while len(history) > _MAX_RESOLVED:
+        history.pop(next((i for i, row in enumerate(history) if row["outcome"] != "broken"), 0))
+    memory["prospects"] = {
+        "pending": [row for row in records.get("pending", []) if row["intention_id"] not in closed],
+        "history": history,
+    }
+
+
+def _breaks(items: Any) -> tuple[tuple[str, float], ...]:
+    if not isinstance(items, list) or not 1 <= len(items) <= _MAX_BREAKS:
+        raise ValueError("breaks must list 1 to 8 promises")
+    costs: dict[str, float] = {}
+    for item in items:
+        if not isinstance(item, dict) or set(item) != {"intention_id", "cost"}:
+            raise ValueError("expected intention_id and cost only for each broken promise")
+        _validate_ids(intention_id=item["intention_id"])
+        if item["intention_id"] in costs:
+            raise ValueError("duplicate promise")
+        costs[item["intention_id"]] = _value(item["cost"], "cost")
+    return tuple(sorted(costs.items()))
+
+
 @dataclass(frozen=True)
 class _Opportunity:
     metric: str
@@ -57,18 +91,30 @@ class _Opportunity:
     deadline: int
     methods: tuple[tuple[float, str, int], ...]
     requires: dict[str, tuple[Triple, ...]]
+    breaks: dict[str, tuple[tuple[str, float], ...]]
 
     def signature(self) -> Row:
         data = asdict(self)
         if not self.requires:
             del data["requires"]  # Retain the 1.15 digest for in-flight retries.
+        if not self.breaks:
+            del data["breaks"]
         return data
 
-    def eligible(self, verified: dict[Triple, str]) -> _Opportunity:
-        if not self.requires:
+    def eligible(self, verified: dict[Triple, str], promised: set[str]) -> _Opportunity:
+        """Drop unavailable methods and add the price of the promises that still stand."""
+        if not self.requires and not self.breaks:
             return self
-        methods = tuple(m for m in self.methods if all(f in verified for f in self.requires.get(m[1], ())))
-        return replace(self, methods=methods)
+        breaks = {
+            name: standing for name, items in self.breaks.items()
+            if (standing := tuple(item for item in items if item[0] in promised))
+        }
+        methods = tuple(sorted(
+            (cost + sum(price for _, price in breaks.get(name, ())), name, limit)
+            for cost, name, limit in self.methods
+            if all(fact in verified for fact in self.requires.get(name, ()))
+        ))
+        return replace(self, methods=methods, breaks=breaks)
 
 
 def _world(items: list[Row]) -> dict[str, _Opportunity]:
@@ -92,16 +138,22 @@ def _world(items: list[Row]) -> dict[str, _Opportunity]:
             raise ValueError("actions must be a list of at most 8 methods")
         methods: list[tuple[float, str, int]] = []
         conditions: dict[str, tuple[Triple, ...]] = {}
+        broken: dict[str, tuple[tuple[str, float], ...]] = {}
         for action in actions:
-            if not isinstance(action, dict) or set(action) - {"requires"} != {"name", "cost", "limit"}:
-                raise ValueError("expected name, cost, limit and optional requires for each action")
+            if not isinstance(action, dict) or set(action) - {"requires", "breaks"} != {"name", "cost", "limit"}:
+                raise ValueError("expected name, cost, limit and optional requires or breaks for each action")
             name = action["name"]
             _validate_ids(name=name)
             if any(name == other for _, other, _ in methods):
                 raise ValueError("duplicate method for this metric")
             if "requires" in action:
                 conditions[name] = requirements(action["requires"])
-            methods.append((_value(action["cost"], "cost"), name, _integer(action["limit"], "limit")))
+            limit = _integer(action["limit"], "limit")
+            if "breaks" in action:
+                broken[name] = _breaks(action["breaks"])
+                if limit > 1:  # A promise is broken once, so its price cannot repeat per unit.
+                    raise ValueError("an action that breaks a promise must have limit 0 or 1")
+            methods.append((_value(action["cost"], "cost"), name, limit))
         world[metric] = _Opportunity(
             metric,
             _integer(item["level"], "level", len(keys)),
@@ -110,6 +162,7 @@ def _world(items: list[Row]) -> dict[str, _Opportunity]:
             _integer(item["deadline"], "deadline"),
             tuple(sorted(methods)),
             conditions,
+            broken,
         )
     return world
 
@@ -153,14 +206,24 @@ def _candidate(item: _Opportunity, tick: int, memory: Row) -> Row | None:
         verified = evidence_index(memory)
         goal["requires"] = [{"subject": s, "relation": r, "value": v} for s, r, v in required]
         goal["scene_evidence"] = sorted({verified[fact] for fact in required})
+    if broken := item.breaks.get(steps[0]):
+        goal["breaks"] = [name for name, _ in broken]
     return goal
 
 
 def _choose(world: dict[str, _Opportunity], tick: int, memory: Row, active: Row | None) -> Row | None:
-    choices = (option for item in world.values() if (option := _candidate(item, tick, memory)))
+    choices = [option for item in world.values() if (option := _candidate(item, tick, memory))]
     # Retain an equally useful current goal. Input order and JSON key order do not matter.
     current = active["metric"] if active else None
-    return min(choices, key=lambda g: (-g["score"], g["metric"] != current, g["metric"]), default=None)
+    choices.sort(key=lambda g: (-g["score"], g["metric"] != current, g["metric"]))
+    if not choices:
+        return None
+    chosen, *others = choices
+    if others:  # What was given up is part of the decision.
+        chosen["alternatives"] = [
+            {key: g[key] for key in ("metric", "first_step", "score", "breaks") if key in g} for g in others
+        ]
+    return chosen
 
 
 def _decide(
@@ -182,7 +245,8 @@ def _decide(
     # Resolve conditions inside the transaction, including every retry after a
     # concurrent correction. Neither a lead nor the previous plan is proof.
     verified = evidence_index(memory)
-    eligible = {key: item.eligible(verified) for key, item in world.items()}
+    promised = pending_promises(memory)
+    eligible = {key: item.eligible(verified, promised) for key, item in world.items()}
     if active:
         phase = active["phase"]
         if phase == "claimed":
@@ -216,10 +280,10 @@ def _decide(
             return {**active, "phase": "paused", "first_step": None, "command": None}, "paused", reason
         return None, "cancelled", "no_supported_gain"
 
-    # A different recipient, or dropping a prerequisite, needs a new claim even
+    # A different recipient, another broken promise, or dropping a prerequisite, needs a new claim even
     # if the numeric objective is unchanged. Changing tools alone is still safe.
     same = active is not None and all(
-        active.get(k) == choice.get(k) for k in ("metric", "target", "deadline", "keys", "requires")
+        active.get(k) == choice.get(k) for k in ("metric", "target", "deadline", "keys", "requires", "breaks")
     )
     if not same or active is None:
         # A change of objective must get a fresh approval from the simulation.
@@ -239,10 +303,30 @@ def _decide(
     }
     if "scene_evidence" in choice:
         choice["command"]["scene_evidence"] = choice["scene_evidence"]
+    if "breaks" in choice:
+        choice["command"]["breaks"] = choice["breaks"]
     return choice, "claimed", "method_available"
 
 
-_Transition = Callable[[Row, Row | None, str], tuple[Row | None, str, str]]
+def _break_promises(memory: Row, goal: Row, event_id: str, revision: int) -> None:
+    """Doing it breaks the promise, whatever comes of it. Choosing or saying it does not."""
+    command = goal["command"]
+    broken = [
+        {
+            **row, "outcome": "broken", "outcome_event_id": event_id, "outcome_revision": revision,
+            "broken_by": {
+                "command_id": command["command_id"], "action": command["action"],
+                "goal_id": goal["goal_id"], "metric": goal["metric"],
+            },
+        }
+        for row in memory.get("prospects", {}).get("pending", [])
+        if row["intention_id"] in command.get("breaks", ())
+    ]
+    if broken:
+        close_promises(memory, broken)
+
+
+_Transition = Callable[[Row, Row | None, str, int], tuple[Row | None, str, str]]
 
 
 class ExperienceGoals:
@@ -290,7 +374,7 @@ class ExperienceGoals:
                     raise ExpectationConflict("the simulation clock cannot go backwards")
             previous = journal.get("active")
             token = _digest(scope_id, memory.get("rev", 0), revision, event_id, signature)[:32]
-            active, status, reason = transition(memory, previous, token)
+            active, status, reason = transition(memory, previous, token, revision)
             if status == "waiting" and not journal and not memory["beliefs"]:
                 # A retry racing clear must not recreate an erased observation in a new journal.
                 return False
@@ -315,6 +399,10 @@ class ExperienceGoals:
             }
             if "scene_evidence" in goal:
                 entry["scene_evidence"] = goal["scene_evidence"]
+            if "breaks" in goal and status in (*_CHOSEN, "executed"):
+                entry["breaks"] = goal["breaks"]
+            if "alternatives" in goal and status in _CHOSEN:
+                entry["alternatives"] = goal["alternatives"]
             if previous and status == "revised":
                 entry["replaces"] = previous["goal_id"]
             if effect_command_id is not None:
@@ -364,7 +452,7 @@ class ExperienceGoals:
             event_id,
             tick,
             signature,
-            lambda memory, active, token: _decide(
+            lambda memory, active, token, revision: _decide(
                 memory, active, world, tick, event_id, claim, effect_command_id, token
             ),
             effect_command_id=effect_command_id,
@@ -386,11 +474,12 @@ class ExperienceGoals:
         if not isinstance(executed, bool):
             raise ValueError("executed must be a boolean")
 
-        def acknowledge(memory: Row, active: Row | None, token: str) -> tuple[Row, str, str]:
+        def acknowledge(memory: Row, active: Row | None, token: str, revision: int) -> tuple[Row, str, str]:
             if not active or active["phase"] != "claimed" or active["command"]["command_id"] != command_id:
                 raise ExpectationConflict("no outstanding command with this id")
             step = {**active["command"], "receipt_event_id": event_id, "executed": executed}
             if executed:
+                _break_promises(memory, active, event_id, revision)
                 return {**active, "command": step, "phase": "observing"}, "executed", "awaiting_observation"
             return {**active, "command": step, "phase": "paused", "first_step": None}, "failed", "step_declined"
 

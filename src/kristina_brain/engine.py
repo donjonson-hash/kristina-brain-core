@@ -1798,10 +1798,15 @@ class BrainEngine:
         is_proactive: bool = False,
         pause_hours: float | None = None,
         memory_cues: list[str] | None = None,
+        declared_action: str | None = None,
     ) -> dict[str, Any]:
         """
         Проверяет кандидат ответа/проактивного пинга на повтор уже заданного вопроса
         и фиксирует ход агента в эпизодическом состоянии диалога.
+
+        ``declared_action`` — поступок, о котором говорит реплика, по мнению приложения.
+        Если он расходится с записанным выбором ``goals()``, реплика отклоняется. Сам текст
+        ядро не понимает: без ``declared_action`` проверки нет.
         """
         utc_now = self.clock.now_utc()
         state = await self.store.get_dialogue_state(scope_id) or empty_dialogue_state()
@@ -1812,6 +1817,17 @@ class BrainEngine:
                 "reason": "repeated_question",
                 "pending_question": state.get("pending_question"),
             }
+        decision: dict[str, Any] = {}
+        if declared_action is not None:
+            goal = (await self._goals.read(scope_id))["active"] or {}
+            decided = goal.get("first_step")
+            if decided != declared_action:
+                return {
+                    "accepted": False,
+                    "reason": "contradicts_decision" if decided else "no_decision",
+                    "decided_action": decided,
+                }
+            decision = {"goal_id": goal["goal_id"]}
         labels = tags(memory_cues)
         routing = (await self.profile_for(scope_id)).memory_routing
         updated = apply_assistant_turn(
@@ -1832,6 +1848,7 @@ class BrainEngine:
             "reason": "recorded",
             "pending_question": updated.get("pending_question"),
             "proactive_since_user": updated.get("proactive_since_user", 0),
+            **decision,
         }
 
     @_uses_scope("scope_id")
