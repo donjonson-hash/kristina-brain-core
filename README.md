@@ -146,6 +146,20 @@ Link a conversation event to the original kept by the host. A single delivered p
 
 Enable `memory_routing=True` to classify newly registered sources across nine zones and bring related memories back on input or heartbeat. [See the routing rules and host integration](docs/autonomous-memory.md). Run `python examples/autonomous_memory.py` to retrieve the first words of each speaker after sleep and a restart.
 
+## A playable NPC scene
+
+`examples/npc_scene.py` is a complete scene on the core alone: three NPCs, one world, one game
+clock, no LLM. The scripted night checks perception, learned outcomes, a goal that changes the
+world, a hand-over gated on a confirmed identity, quiet hours by the game's clock, an intention
+that wakes at dawn and a restart.
+
+```bash
+python examples/npc_scene.py          # scripted night; every claim is checked with assert
+python examples/npc_scene.py --play   # drive the same scene by hand
+```
+
+[What the game owns and what the core decides](docs/npc-scene.md).
+
 ## MCP server configuration
 
 ```yaml
