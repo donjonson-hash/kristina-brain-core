@@ -118,7 +118,7 @@ The host describes the current situation, costs and allowed actions. The core us
 
 Use `consider_goals` for simulation without execution. A separate `claim_goal` rechecks the scene and can issue one command. The host applies it, reports execution with `record_goal_step` and observes the result on a later tick. No message, LLM request or game action is dispatched by the core.
 
-[Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure.
+[Read the contract and replay instructions](docs/experience-goals.md). Run `python examples/goal_roles.py` to compare nine pairs of histories for Kristina, Bran and Onyx, including restarts and a control after erasure. Run `python examples/ferry.py` to see a past rescue and a promise compete for one choice.
 
 ## Scene memory for NPCs (1.16.0+)
 
