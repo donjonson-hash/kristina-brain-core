@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 from ._version import __version__
 from .clock import ClockProvider
 from .emotions import REACTION_DELTAS
-from .engine import BrainEngine
+from .engine import BrainEngine, IngestRetryError
 from .expectations import ExpectationConflict
 from .forecast_service import ForecastError, ForecastService, ForecastStore
 from .ingest import IngestEvent, Intensity
@@ -764,6 +764,8 @@ def create_control_plane_app(
                 memory_cues=body.memory_cues,
                 memory_tick=body.memory_tick,
             )
+        except IngestRetryError as exc:
+            raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "5"}) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

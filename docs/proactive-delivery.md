@@ -65,6 +65,9 @@ Recording a dialogue turn via `record_assistant_reply` cannot confirm transport.
 - The latest confirmed delivery wins attribution. An open reservation cannot
   replace it. The clock starts when the core accepts the receipt, including
   delayed reports. Earlier inputs are never retrospectively rewarded.
+  If an input arrived between the reservation and its receipt, later silence is
+  not recorded as `ignored`: that input may have been the answer. Confirm right
+  after the transport succeeds to let such an answer earn credit.
   When the window expires, the next heartbeat or late input can record
   `ignored`. Coincident timestamps are ordered by transaction and contact
   identity. A delivery confirmed with learning disabled remains ineligible.

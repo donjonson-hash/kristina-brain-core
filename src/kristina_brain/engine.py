@@ -12,6 +12,7 @@ import dataclasses
 import inspect
 import logging
 import math
+import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
@@ -94,12 +95,24 @@ logger = logging.getLogger(__name__)
 URGENT_GATE = "gate_urgent_escalation"
 CREATIVE_GATE = "gate_creative_imagination"
 
+# How long a retry waits for another worker's appraisal. Shorter than a client's own
+# timeout, because the lease of a killed worker outlives any request.
+APPRAISAL_WAIT_SECONDS = 5.0
+
+
+class IngestRetryError(RuntimeError):
+    """Nothing was applied. Send the same event_id again later."""
+
 
 def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) -> bool:
     """Гейт активен, если срабатывал в пределах окна (окно 0 = выключено)."""
     if last_fired is None or window <= timedelta(0):
         return False
     return timedelta(0) <= now - last_fired < window
+
+
+def _latest(known: datetime | None, at: datetime) -> datetime:
+    return at if known is None else max(known, at)
 
 
 def _contact_gap(schedule: ProactiveScheduleRecord, at: datetime) -> float:
@@ -538,11 +551,14 @@ class BrainEngine:
         """Only coordinate external calls. The permanent receipt lives in the ingest transaction."""
         owner = uuid4().hex
         delay = 0.01
+        deadline = time.monotonic() + APPRAISAL_WAIT_SECONDS
         try:
             while True:
                 status = await store.try_claim_appraisal(ev.session_sha256, ev.event_id, ev.input_sha256, owner)
                 if status != "busy":
                     break
+                if time.monotonic() >= deadline:
+                    raise IngestRetryError("This event is being appraised by another worker; retry it later")
                 await asyncio.sleep(delay)
                 delay = min(0.25, delay * 2)
             if status not in ("duplicate", "claimed"):
@@ -653,7 +669,7 @@ class BrainEngine:
 
             profile = await self._ingest_profile(scope_id, affect_scope, character_id)
             if atomic is not None and needs_model and profile != candidate:
-                raise RuntimeError("Character profile changed during appraisal; retry the event")
+                raise IngestRetryError("Character profile changed during appraisal; retry the event")
             await self._ensure_binding(affect, character_id)
             if game_hour is not None and profile.clock == "game":
                 await self.emotions.set_game_hour(affect, game_hour, profile=profile)
@@ -734,12 +750,16 @@ class BrainEngine:
                 await self._touch_affect_contact(affect, utc_now)
 
             if fast_state.get("event_applied", False):
+                # utc_now precedes the model call: a quicker event or a claim may be newer.
                 await self.store.upsert_proactive_schedule(
                     ProactiveScheduleRecord(
                         scope_id=scope_id,
-                        last_user_activity=utc_now,
+                        last_user_activity=_latest(schedule.last_user_activity, utc_now),
                         last_proactive_at=schedule.last_proactive_at,
-                        next_opportunity_at=utc_now + timedelta(seconds=profile.proactive_cooldown_seconds),
+                        next_opportunity_at=_latest(
+                            schedule.next_opportunity_at,
+                            utc_now + timedelta(seconds=profile.proactive_cooldown_seconds),
+                        ),
                         proactive_count_24h=schedule.proactive_count_24h,
                         recent_intentions=schedule.recent_intentions,
                     )
@@ -1396,7 +1416,7 @@ class BrainEngine:
     async def _touch_affect_contact(self, affect: str, at: datetime) -> None:
         rec = await self.store.get_proactive_schedule(affect)
         await self.store.upsert_proactive_schedule(
-            dataclasses.replace(rec, scope_id=affect, last_user_activity=at)
+            dataclasses.replace(rec, scope_id=affect, last_user_activity=_latest(rec.last_user_activity, at))
         )
 
     # --- Замкнутая петля самообучения (learning.py) -------------------------------
@@ -1432,6 +1452,11 @@ class BrainEngine:
         elapsed = at - delivered_at
         window = profile.learning_reply_window_hours
         if elapsed >= timedelta(hours=window):
+            if schedule.last_user_activity and schedule.last_user_activity > contact.reserved_at:
+                # The person wrote between the send and its receipt. That may have been the
+                # answer, so calling this contact ignored would teach a false experience.
+                await self.store.save_proactive_contact(dataclasses.replace(contact, outcome="disabled"))
+                return None
             outcome, reward = "ignored", IGNORED_REWARD
         elif reply is not None:
             outcome, reward = "replied", reply_reward(*reply, elapsed.total_seconds() / 3600, window)

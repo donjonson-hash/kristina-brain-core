@@ -245,3 +245,19 @@ async def test_legacy_claim_then_report_and_delayed_shared_receipt(database):
         assert (await brain.store.get_proactive_contact(other)).affect_scope == soul
         brain.clock.advance(minutes=1)
         assert (await reply(brain, other))["learning_outcome"]["outcome"] == "replied"
+
+
+async def test_reply_that_overtakes_the_receipt_is_not_scored_as_ignored(database):
+    pair = uuid4().hex
+    async with session(database) as brain:
+        slot = await brain.claim_proactive_slot(pair)
+        # The person answers while the host is still reporting the delivery.
+        brain.clock.advance(seconds=10)
+        await reply(brain, pair)
+        brain.clock.advance(seconds=5)
+        await brain.confirm_proactive_delivery(
+            pair, reservation_id=slot["reservation_id"], delivery_id="transport-late",
+        )
+        brain.clock.advance(hours=12)
+        assert (await brain.heartbeat_tick(pair))["learning"]["outcome"] is None
+        assert (await brain.get_learning_status(pair))["recent_outcomes"] == []
