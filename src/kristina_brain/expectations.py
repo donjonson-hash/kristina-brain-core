@@ -34,6 +34,55 @@ def _anchor(dialogue: Mapping[str, Any], event_id: str) -> int:
     return int(dialogue["revision"])
 
 
+def _inbound(dialogue: Mapping[str, Any]) -> int:
+    # 1.15 snapshots have only a shared revision. apply_assistant_turn preserves
+    # its old value before advancing that counter on the first subsequent reply.
+    return int(dialogue.get("last_user_revision", dialogue.get("revision", 0)))
+
+
+def requires_sources(state: Mapping[str, Any]) -> bool:
+    return bool(state.get("source_heads") or state.get("require_observation_source"))
+
+
+def needs_evidence_review(state: Mapping[str, Any]) -> bool:
+    # Old cumulative counts may include simulations older than the 64-row history.
+    # Never "repair" them by subtracting just the suspicious rows still in view.
+    return bool(
+        (requires_sources(state) or state.get("scene"))
+        and state.get("beliefs") and not state.get("checked_outcomes")
+    )
+
+
+def _bind_observation(
+    state: dict[str, Any], dialogue: Mapping[str, Any], event_id: str, *, allow_report: bool = False,
+) -> dict[str, Any]:
+    """Bind the exact inbound turn inside each CAS attempt, before publishing effects."""
+    _anchor(dialogue, event_id)
+    inbound = _inbound(dialogue)
+    if inbound <= state.get("scene_cleared_at", 0):
+        raise ExpectationConflict("memory was cleared, ingest a new observation")
+    head = state.get("source_heads", {}).get("observation", {})
+    scene = state.get("scene", {})
+    # With routing enabled, even the first incoming turn is staged for a source.
+    # A caller racing its registration must not take the legacy path.
+    if requires_sources(state) or dialogue.get("_memory_signals", {}).get("observation"):
+        if head.get("event_id") != event_id or head.get("revision") != inbound:
+            raise ExpectationConflict("register the current observation source before using it as evidence")
+        origin = {"kind": head["kind"], "source_id": head["source_id"]}
+    elif scene.get("event_id") == event_id:
+        origin = {"kind": scene.get("origin")}
+    else:
+        # The pre-journal API is a host attestation. Never use this fallback
+        # for a missing turn in a journaled relationship, even after reset.
+        state["untyped_revision"] = inbound
+        return {"kind": "host"}
+
+    kind = origin["kind"]
+    if kind not in ("confirmed", "observed") and not (allow_report and kind == "reported"):
+        raise ExpectationConflict("this source cannot establish the requested observation")
+    return origin
+
+
 def _snapshot(raw: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "pending": list(raw.get("pending", [])),
@@ -51,7 +100,11 @@ class ExpectationMemory:
     async def read(self, scope_id: str) -> dict[str, Any]:
         if not isinstance(scope_id, str) or not scope_id.strip():
             raise ValueError("scope_id must be non-empty")
-        return _snapshot(await self.store.get_expectation_state(scope_id) or {})
+        state = await self.store.get_expectation_state(scope_id) or {}
+        result = _snapshot(state)
+        if needs_evidence_review(state):
+            result["review_required"] = True
+        return result
 
     async def transact(
         self,
@@ -70,10 +123,12 @@ class ExpectationMemory:
             dialogue = await self.store.get_dialogue_state(scope_id) or {}
             if not mutate(state, dialogue):
                 return {**state, "applied": False}
-            # Keep only a numeric watermark. Even a later assistant reply cannot make
-            # the previous input eligible to restore an erased scene.
+            # No event, source or observer IDs survive a reset. Keep the boundary
+            # and the source requirement so erasure cannot downgrade validation.
             revision = int(dialogue.get("revision", 0))
             payload = {"scene_cleared_at": revision} if clear else state
+            if clear and requires_sources(raw):
+                payload["require_observation_source"] = True
             options: dict[str, Any] = {}
             if clear and (raw.get("source_heads") or dialogue.get("_memory_signals")):
                 options["clear_sources"] = True
@@ -112,7 +167,7 @@ class ExpectationMemory:
             nonlocal affected
             # Recompute on each CAS retry. As in 1.16 a reply alone is not a new
             # observation. Fence off late annotations even when nothing was erased.
-            inbound = dialogue.get("last_user_revision", dialogue.get("revision", 0))
+            inbound = _inbound(dialogue)
             cleared = state.get("scene_cleared_at", 0)
             affected = any(
                 state.get(k) for k in (
@@ -157,7 +212,9 @@ class ExpectationMemory:
                     ):
                         return False
                     raise ExpectationConflict("expectation_id already used for another prediction")
-            revision = _anchor(dialogue, source_event_id)
+            origin = _bind_observation(state, dialogue, source_event_id, allow_report=True)
+            if needs_evidence_review(state):
+                raise ExpectationConflict("review pre-upgrade evidence before reusing these beliefs")
             if delivered_reply_id is not None and delivered_reply_id != dialogue.get("last_reply_id"):
                 raise ExpectationConflict("reply must be the latest accepted turn after this observation")
             keys = {p["key"] for p in pending}
@@ -171,7 +228,8 @@ class ExpectationMemory:
                     "expectation_id": expectation_id,
                     "key": key,
                     "source_event_id": source_event_id,
-                    "source_revision": revision,
+                    "source_revision": _inbound(dialogue),
+                    "source_origin": origin,
                     "delivered_reply_id": delivered_reply_id,
                     "prediction": belief.get("probability", 0.5) if prediction is None else float(prediction),
                 }
@@ -202,17 +260,27 @@ class ExpectationMemory:
             item = next((p for p in state["pending"] if p["expectation_id"] == expectation_id), None)
             if item is None:
                 raise ExpectationConflict("no pending expectation with this id")
-            revision = _anchor(dialogue, outcome_event_id)
-            if revision <= item["source_revision"] or outcome_event_id == item["source_event_id"]:
+            _anchor(dialogue, outcome_event_id)
+            inbound = _inbound(dialogue)
+            if (
+                item["source_revision"] <= state.get("scene_cleared_at", 0)
+                or inbound <= item["source_revision"]
+                or outcome_event_id == item["source_event_id"]
+            ):
                 raise ExpectationConflict("outcome requires a distinct, later observation")
             if outcome == "unknown":
                 return False
 
+            origin = _bind_observation(state, dialogue, outcome_event_id, allow_report=outcome == "withdrawn")
             key = item["key"]
             error = None
             if outcome != "withdrawn":
                 if any(h["key"] == key and h["outcome_event_id"] == outcome_event_id for h in history):
                     raise ExpectationConflict("observation already used for this key")
+                if needs_evidence_review(state) or (requires_sources(state) and "source_origin" not in item):
+                    raise ExpectationConflict("review pre-upgrade evidence before scoring this expectation")
+                if not state["beliefs"]:
+                    state["checked_outcomes"] = True
                 counts = state["beliefs"].get(key, {})
                 observed = int(outcome == "occurred")
                 positive = counts.get("positive", 0) + observed
@@ -229,7 +297,8 @@ class ExpectationMemory:
                 {
                     **item,
                     "outcome_event_id": outcome_event_id,
-                    "outcome_revision": int(dialogue.get("last_user_revision", revision)),
+                    "outcome_revision": inbound,
+                    "outcome_origin": origin,
                     "outcome": outcome,
                     "prediction_error": error,
                 }

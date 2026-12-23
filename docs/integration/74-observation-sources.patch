@@ -1,0 +1,17 @@
+--- a/tests/test_convictions.py
++++ b/tests/test_convictions.py
+@@ -91,6 +91,14 @@
+     async with session(path) as brain:
+         await brain.ingest_message(scope_id="a", event_id="e1", user_input="Жду поезд.")
++        await brain.record_memory_source("a", source=MemorySource(
++            source_id="train.e1", event_id="e1", observer_id="writer", author_id="guest",
++            channel="observation", kind="reported", occurred_at=NOW,
++        ))
+         await brain.open_expectation("a", expectation_id="expect", key="arrival", source_event_id="e1")
+         await brain.ingest_message(scope_id="a", event_id="e2", user_input="Он пришёл.")
++        await brain.record_memory_source("a", source=MemorySource(
++            source_id="train.e2", event_id="e2", observer_id="writer", author_id="station",
++            channel="observation", kind="confirmed", occurred_at=NOW,
++        ))
+         await brain.resolve_expectation("a", expectation_id="expect", outcome_event_id="e2", outcome="occurred")
+         prior, goals = await brain.expectations("a"), await brain.goals("a")
