@@ -86,6 +86,22 @@ passes `game_hour` on every ingest and heartbeat, and the absolute `memory_tick`
 - `report(npc)` — inspection only. A heartbeat is a working tick, so `look` uses `preview_proactive`
   plus a direct `recall_memory` and never moves the clock, the schedule or the emotional state.
 
+## What a turn leaves behind
+
+Player-authored text does not reach storage through `ingest_message`. The dialogue state keeps the
+event ID, the revision and the timestamps; the text itself is hashed for idempotency. A reply is
+different: `record_assistant_reply` extracts the question clauses of `reply_text` and stores them in
+`pending_question.text`, up to 2000 characters, which is how the core later refuses to ask the same
+thing twice. This scene's lines are static templates, so nothing a player wrote is persisted.
+
+A game that builds a line out of player-authored content — a character name, a typed nickname, a
+quoted request — puts that content into the relationship's dialogue state, where it survives
+restarts. Keep such text out of lines that ask a question, or treat the dialogue state as holding
+player data and erase it with the rest when that player asks: `erase_scope` covers one person's
+scopes, while `clear_expectations` deliberately keeps receipts.
+
+## Where the scene stops
+
 The scene uses unregistered dialogue turns and classifies evidence through `observe_scene`
 sources. For the provenance journal — an immutable original per event, several interpretations
 and a separately verified outcome — see [memory sources](memory-sources.md) and the single-choice
