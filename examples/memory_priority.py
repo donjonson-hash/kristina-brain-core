@@ -18,10 +18,10 @@ TOPICS = {"evening": "вечернее чтение", "morning": "утренне
 
 async def history(
     path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=(), pause=False,
-    timing=False, registration_hours=0, review_hours=0, arrival_hours=0,
+    timing=False, registration_hours=0, review_hours=0, arrival_hours=0, habit=False, topic_names=None,
 ):
     profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria, memory_pause=pause,
-                      memory_timing=timing)
+                      memory_timing=timing, memory_habit=habit)
     clock = FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
     brain = BrainEngine(AsyncSQLiteStateStore(path), profile=profile, clock=clock)
     rows = []
@@ -29,7 +29,8 @@ async def history(
     try:
         async def observe(topic, verb, rating, registration_delay=0):
             name = f"{topic}.{len(rows)}.{clock.now_utc().strftime('%H%M')}"
-            text = f"Мы {verb} {TOPICS[topic]}."
+            subject = "We have" if verb.isascii() else "Мы"
+            text = f"{subject} {verb} {names[topic]}."
             emotion = "warmth" if rating > 0 else "frustration" if rating < 0 else "neutral"
             await brain.ingest_message(
                 scope_id=SCOPE, event_id=name, user_input=text, memory_cues=["reading"],
@@ -55,7 +56,8 @@ async def history(
             rows.append({"at": clock.now_utc().isoformat(), "wishes": wishes,
                          "priority": tick["memory"].get("priority"), "contact": tick["effective_decision"]})
 
-        topics = list(TOPICS)
+        names = topic_names or TOPICS
+        topics = list(names)
         if reverse:
             topics.reverse()
         for topic, rating in zip(topics, (first, second), strict=True):

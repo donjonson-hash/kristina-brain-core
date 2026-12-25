@@ -82,7 +82,7 @@ def prune_outcomes(payload: Row, records: list[Row]) -> None:
 
 async def calibrated_choice(
     store: StateStore, scope: str, state: Row, payload: Row, records: list[Row], revision: int, now: datetime,
-    *, pause: bool = False, timing: bool = False,
+    *, pause: bool = False, timing: bool = False, habit: bool = False,
 ) -> Row:
     """Plan updates in the caller's payload. No writes outside the quiet transaction."""
     old = _last(state.get("private_desires", []))
@@ -103,7 +103,9 @@ async def calibrated_choice(
         await _complete_wait(store, scope, payload, old, current, now)
     report = None
     if timing:
-        report = await timing_report(store, scope, current, payload.get("private_waits", []), required)
+        report = await timing_report(
+            store, scope, current, payload.get("private_waits", []), required, habit=habit,
+        )
         required = report["required_lead"]
     choice = choose(records, lead_required=required)
     if report is not None:

@@ -27,3 +27,5 @@ The decision still requires a strict lead above the margin. The six-hour scale, 
 Run `python examples/memory_timing.py`. Fourteen scripted histories use fixed UTC clocks and temporary SQLite stores. Both main comparisons have disabled controls. Two further controls keep statement times, review times and scores identical while changing registration time. Additional cases cover later arrival, repeated waits, incomplete feedback, continued uncertainty and an advantage too small to choose. The design tests the rule near its decision boundary. The examples are not a sample of real conversations.
 
 The nine tests in `tests/test_memory_timing.py` include restart, simultaneous calls, delayed input, mixed authors, withdrawal, a concurrent reset and long idle time. The private report stays out of the language model and has no delivery authority.
+
+[Revising a habit of waiting](memory-habit.md) describes the optional next comparison.

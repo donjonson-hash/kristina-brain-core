@@ -314,6 +314,7 @@ class ProfilePatchRequest(BaseModel):
     memory_criteria: StrictBool | None = None
     memory_pause: StrictBool | None = None
     memory_timing: StrictBool | None = None
+    memory_habit: StrictBool | None = None
     scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
@@ -723,6 +724,7 @@ def create_control_plane_app(
             "memory_criteria": p.memory_criteria,
             "memory_pause": p.memory_pause,
             "memory_timing": p.memory_timing,
+            "memory_habit": p.memory_habit,
             "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
