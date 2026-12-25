@@ -349,3 +349,20 @@ class Journal(AsyncSQLiteStateStore):
             return None
         return dict(scene=row[0], object_id=row[1], outcome=row[2], revision=row[3],
                     at=result["at"], valuation=result["valuation"])
+
+    async def anticipation_record(self, scene: str | None = None) -> dict[str, Any] | None:
+        """The presentation owns the immutable forecast. Only its linked outcome owns a review."""
+        clause = "WHERE s.event_id=?" if scene else "WHERE json_array_length(s.objects)=1 ORDER BY s.rowid DESC LIMIT 1"
+        row = await self._run(lambda db: db.execute(
+            """SELECT s.event_id,s.revision,p.result,c.outcome,c.revision,r.result
+               FROM autonomous_object_scenes s JOIN autonomous_events p ON p.id=s.event_id
+               LEFT JOIN autonomous_consequences c ON c.scene=s.event_id
+               LEFT JOIN autonomous_events r ON r.id=c.outcome """ + clause, (scene,) if scene else (),
+        ).fetchone())
+        if not row:
+            return None
+        forecast = json.loads(row[2]).get("anticipation")
+        if not forecast:
+            return None
+        return dict(scene=row[0], revision=row[1], forecast=forecast, outcome=row[3], last=row[4],
+                    review=json.loads(row[5]).get("review") if row[5] else None)
