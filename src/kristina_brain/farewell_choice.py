@@ -114,6 +114,12 @@ def form(fact: Fact, experience: Recovery, frame: Frame, *, version: int,
         _score("write_first", drives["talk"], seen.values()),
         _score("pause", drives["be_alone"], seen.values()),
     )
+    return _choose(fact, experience, version, feelings, scores, tuple(sorted(seen)))
+
+
+def _choose(fact: Fact, experience: Recovery, version: int, feelings: frozenset[Feeling],
+            scores: tuple[Score, ...], evidence_ids: tuple[str, ...]) -> Formation:
+    """Shared thresholds, promise checks and private/public boundary for offline contrasts."""
     top, runner_up = sorted(scores, key=lambda item: item.strength, reverse=True)[:2]
 
     def result(reason: Reason, wish: Aim | None = None, value: float | None = None) -> Formation:
@@ -127,7 +133,7 @@ def form(fact: Fact, experience: Recovery, frame: Frame, *, version: int,
                 selected = Meaning(content=frozenset({"farewell"}), disclosed=frozenset(),
                                    commitments=frozenset() if wish == "farewell" else frozenset({wish}))
         intent = Intent(feelings=feelings, allowed=frozenset(), choice=choice, selected=selected)
-        return Formation(Decision(fact, experience, version, intent), scores, tuple(sorted(seen)), wish, value, reason)
+        return Formation(Decision(fact, experience, version, intent), scores, evidence_ids, wish, value, reason)
 
     if top.strength <= MIN_STRENGTH:
         return result("weak")
