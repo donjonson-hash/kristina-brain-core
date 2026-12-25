@@ -54,15 +54,15 @@ async def turn(engine, clock, name, state):
     return {key: args[key] for key in ("fact", "experience", "frame", "history", "feelings")}
 
 
-async def series(side):
-    """Four past acts and a distinct test pair. Both past decisions are formed without a memory gain."""
+async def series(side, *, count=4):
+    """Past acts and a distinct test pair. Both past decisions are formed without a memory gain."""
     first, second = (scene.BASE, choices.QUIET) if side == "distance" else (choices.QUIET, scene.BASE)
     clock = FixedClock(scene.START)
     engine = BrainEngine(AsyncSQLiteStateStore(":memory:"), clock=clock)
     await engine.start()
     acts = []
     try:
-        for i in range(5):
+        for i in range(count + 1):
             before = await turn(engine, clock, f"{side}-old-{i}", first)
             d = form(**before, version=1).decision
             origin = before["frame"].step.episode
@@ -70,10 +70,10 @@ async def series(side):
             trace = Trace(d, Reading(d.key, report, origin.at, True))
             assert trace.side == side
             clock.advance(hours=24)
-            args = await turn(engine, clock, f"{side}-new-{i}", first if i == 4 else second)
+            args = await turn(engine, clock, f"{side}-new-{i}", first if i == count else second)
             event = args["frame"].step.episode
             fresh = Reading(d.key, Report(TOPIC, event, Pair(0.8, 0.8)), event.at, True)
-            if i == 4:
+            if i == count:
                 return tuple(acts), dict(trace=trace, rows=[fresh], **args, first_version=1, present_gain=0.2)
 
             # Only the locally enacted branch receives a private assessment.

@@ -94,17 +94,21 @@ def _propose(audit: Audit, labels: dict[str, Case]) -> Alternative | None:
     return Alternative(signs[True])
 
 
+def _independent(audit: Audit, labels: dict[str, Case], after: datetime) -> tuple[Group, ...]:
+    # Exclude the entire originating situation, including late continuations.
+    used = {r.origin for r in labels.values()
+            if r.outcome.enacted.trace.decision.fact.source.occurred_at <= after}
+    return tuple(g for g in audit.checks if g.origin not in used and g.signs)
+
+
 def _trials(opening: Revision, audit: Audit, labels: dict[str, Case]) -> tuple[Trial, ...]:
     rule = opening.alternative
     if rule is None:
         return ()
-    # Exclude the entire originating situation, including late continuations.
-    used = {r.origin for r in labels.values()
-            if r.outcome.enacted.trace.decision.fact.source.occurred_at <= opening.tick.at}
     trials = []
-    for group in audit.checks:
+    for group in _independent(audit, labels, opening.tick.at):
         flag = _condition(group, labels)
-        if group.origin not in used and flag is not None and group.signs:
+        if flag is not None:
             trials.append(Trial(group, flag, rule.predict(flag)))
     return tuple(trials)
 
@@ -115,31 +119,38 @@ def _intact(revisions: list[Revision], audit: Audit) -> bool:
     return all(g in audit.checks for rev in revisions for g in rev.audit.checks)
 
 
-def reconsider(forecast: Forecast, rows: Iterable[Case], *, ticks: Iterable[Tick], at: datetime) -> Record:
-    """Replay one hypothesis. Only the first opportunity after new evidence may start a revision."""
-    cut = _utc(at)
-    ledger = tuple(rows)
-    final = assess(forecast, ledger, at=cut)
+def _opportunities(forecast: Forecast, ticks: Iterable[Tick], cut: datetime) -> tuple[Tick, ...]:
     clock: dict[datetime, Tick] = {}
     for tick in ticks:
         if type(tick) is not Tick:
             raise ValueError("expected typed reflection opportunities")
         if forecast.at < tick.at < cut and clock.setdefault(tick.at, tick) != tick:
             raise ValueError("conflicting triggers")
+    return tuple(sorted(clock.values(), key=lambda t: t.at))
 
+
+def _fresh_opposition(audit: Audit, seen: set[str]) -> bool:
+    opposing = {g.origin for g in audit.checks if g.signs == {not audit.forecast.positive}}
+    fresh = opposing - seen
+    seen.update(opposing)
+    return bool(fresh)
+
+
+def reconsider(forecast: Forecast, rows: Iterable[Case], *, ticks: Iterable[Tick], at: datetime) -> Record:
+    """Replay one hypothesis. Only the first opportunity after new evidence may start a revision."""
+    cut = _utc(at)
+    ledger = tuple(rows)
+    final = assess(forecast, ledger, at=cut)
     revisions: list[Revision] = []
     seen_opposition: set[str] = set()
     previous_tests: tuple[Trial, ...] = ()
-    for tick in sorted(clock.values(), key=lambda t: t.at):
+    for tick in _opportunities(forecast, ticks, cut):
         audit = assess(forecast, ledger, at=tick.at)
         if not _intact(revisions, audit):
             return Record(forecast, tuple(revisions), True)
         labels = _visible(ledger, tick.at)
         if not revisions:
-            opposing = {g.origin for g in audit.checks if g.signs == {not forecast.positive}}
-            fresh = opposing - seen_opposition
-            seen_opposition.update(opposing)
-            if fresh and tick.trigger == "free":
+            if _fresh_opposition(audit, seen_opposition) and tick.trigger == "free":
                 revisions.append(Revision(2, 1, tick, "possible_error", audit, _propose(audit, labels), (),
                                           _basis(audit, labels)))
             continue

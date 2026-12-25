@@ -80,3 +80,5 @@ PYTHONPATH=src pytest -q tests/test_motive_reconsideration.py tests/test_motive_
 Используются SQLite в оперативной памяти и локальные подтверждения без сети.
 
 [Код](../src/kristina_brain/motive_reconsideration.py) · [Пример](../examples/motive_reconsideration.py) · [Тесты](../tests/test_motive_reconsideration.py)
+
+Следующий этап — [самостоятельный выбор признака среди нескольких объяснений](motive-discovery.md).

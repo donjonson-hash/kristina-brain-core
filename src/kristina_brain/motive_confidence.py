@@ -25,12 +25,30 @@ class Case:
     origin: str | None
     tagged_at: datetime
     topic_finished: bool | None = None
+    measurements: tuple[tuple[str, int], ...] = field(default=(), repr=False)
+
+    @property
+    def observations(self) -> tuple[tuple[str, int], ...]:
+        topic = () if self.topic_finished is None else (("topic_finished", int(self.topic_finished)),)
+        return topic + self.measurements
 
     def __post_init__(self) -> None:
         if type(self.outcome) is not Outcome:
             raise ValueError("expected an enacted choice with its own assessment")
         if self.topic_finished is not None and type(self.topic_finished) is not bool:
             raise ValueError("expected a pre-choice observation or unknown")
+        if type(self.measurements) is not tuple:
+            raise ValueError("expected immutable pre-choice measurements")
+        names = {"topic_finished"}
+        for pair in self.measurements:
+            if type(pair) is not tuple or len(pair) != 2:
+                raise ValueError("expected a name and a measurement")
+            name, value = pair
+            _key(name)
+            if name in names or type(value) is not int:
+                raise ValueError("expected unique integer measurements")
+            names.add(name)
+        object.__setattr__(self, "measurements", tuple(sorted(self.measurements)))
         for label in (self.context, self.origin):
             if label is not None:
                 _key(label)
@@ -120,8 +138,8 @@ def _cut(
             continue
         key = outcome.enacted.action.event.event_id
         first = by_action.setdefault(key, row)
-        if (first.context, first.origin, first.tagged_at, first.topic_finished) != (
-            row.context, row.origin, row.tagged_at, row.topic_finished
+        if (first.context, first.origin, first.tagged_at, first.observations) != (
+            row.context, row.origin, row.tagged_at, row.observations
         ):
             raise ValueError("cannot relabel a situation after observing its outcome")
         if versions.setdefault((key, outcome.assessment.version), row) != row:
