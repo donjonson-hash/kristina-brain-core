@@ -6,6 +6,7 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import forecast_trust
 from .anticipation import _estimate, _history
 from .opportunity import _inspect
 from .store import Journal
@@ -70,6 +71,7 @@ async def _issue(db: Journal, record: Row, sample: Row, night: datetime, target:
             a, b = evening["decision"], future["decision"]
             view["choice"] = dict(evening=a, predicted=b, plan=a != "consider" and b == "consider")
             pending["ref"] = ref
+    forecast_trust.freeze(record, view)
     return view
 
 
@@ -89,12 +91,12 @@ async def _score(db: Journal, record: Row, sample: Row, now: datetime, sleep: Ro
     if "choice" in view:
         basis = await _basis(db, sample, now)
         choice = view["choice"]
+        choice["cancelled"] = True
         if basis and basis[0] == pending["ref"]:
             assessment = _estimate({}, actual, basis[1], False)
             if assessment["status"] == "predicted":
                 choice.update(actual=assessment["decision"], cancelled=False)
-                return view
-        choice.update(cancelled=True)
+    forecast_trust.review(record, view)
     return view
 
 

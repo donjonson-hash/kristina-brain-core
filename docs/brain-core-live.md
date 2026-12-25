@@ -94,3 +94,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 14](brain-core-sleep-study.md) разделяет влияние тактов, консолидации и изменения когнитивного ресурса. Команда `python3 run.py sleep-study` выполняет две серии по десять ветвей.
 
 [Этап 15](brain-core-outlook.md) сохраняет прогноз до сна и сверяет его с утренним состоянием и оценкой контакта. Команда `python3 run.py outlook` проверяет шесть продолжений одного вечера.
+
+[Этап 16](brain-core-forecast-trust.md) разделяет ошибки прогноза состояния и выбора. Команда `python3 run.py trust` сравнивает два варианта одной истории и проверяет, как ошибки меняют ожидания.
