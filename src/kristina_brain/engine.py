@@ -915,8 +915,9 @@ class BrainEngine:
                 )
             # Only a completed ingest can become evidence. Publish it as the final write.
             signals = sense(user_input, labels, reaction=reaction) if routing else None
-            if profile.memory_reflection and signals is not None and (claim := claim_signal(scope_id, user_input)):
-                signals["claim"] = claim
+            if profile.memory_reflection and signals is not None:
+                if claim := claim_signal(scope_id, user_input, subject=profile.memory_desire):
+                    signals["claim"] = claim
             if (profile.memory_reappraisal and signals is not None and reaction in {"warmth", "frustration"}
                     and type(intensity) in (int, float) and 0 <= intensity <= 1):
                 signals["valence"] = intensity if reaction == "warmth" else -intensity
@@ -1261,13 +1262,23 @@ class BrainEngine:
             field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
             rest = None
             if profile.memory_revisit and not commit_proactive_send and not labels and memory_tick is None:
-                rest = await revisit(self.store, scope_id, utc_now)
+                rest = await revisit(
+                    self.store, scope_id, utc_now, mood=fast_state["state"] if profile.memory_desire else None,
+                )
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
                 coordinated=profile.memory_coordinator, reappraise=profile.memory_reappraisal,
             )
             if profile.memory_revisit:
                 if rest is not None:
+                    if profile.memory_desire:
+                        summary = rest.pop("desire", {
+                            "status": "defer" if rest["status"] == "defer" else "none",
+                            "reason": rest.get("reason", "no_memory"),
+                        })
+                        if rest.pop("desire_revision", memory["revision"]) != memory["revision"]:
+                            summary = {"status": "defer", "reason": "changed_revision"}
+                        memory["desire"] = summary
                     memory["revisit"] = rest
                 memory["reappraisal"] = await focus(self.store, scope_id, memory, dialogue_state, utc_now)
 
