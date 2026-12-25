@@ -52,17 +52,27 @@ async def latest_valuation(db: Journal, now: datetime) -> Row:
     return checked(record, b[1], record["object_id"], record["revision"]) or dict(status="unavailable")
 
 
+async def verified_pair(
+    db: Journal, subject: str, start: str, end: str, first: int, last: int, now: datetime,
+) -> tuple[Row, Row] | None:
+    """Validate both sources and their order before recall or forward projection."""
+    a = await _verified(db, start, first, now)
+    b = await _verified(db, end, last, now)
+    if (not a or not b or first >= last or a[1].get("objects") != [subject]
+            or b[1].get("consequence_of") != start
+            or datetime.fromisoformat(a[0]["source"]["occurred_at"]) > datetime.fromisoformat(b[0]["source"]["occurred_at"])):
+        return None
+    return b
+
+
 async def _candidate(db: Journal, subject: str, since: int, before: int, now: datetime) -> Row | None:
     # Equal window per object. Never let an unrelated object's activity evict its peers.
     history = await db.consequences(subject, since, before, INDEX_LIMIT)
     evidence: list[Row] = []
     measured_history = False
     for start, end, first, last in history:
-        a = await _verified(db, start, first, now)
-        b = await _verified(db, end, last, now)
-        if (not a or not b or first >= last or a[1].get("objects") != [subject]
-                or b[1].get("consequence_of") != start
-                or datetime.fromisoformat(a[0]["source"]["occurred_at"]) > datetime.fromisoformat(b[0]["source"]["occurred_at"])):
+        b = await verified_pair(db, subject, start, end, first, last, now)
+        if not b:
             return None
         if "contact_turns" in b[1]:
             measured_history = True

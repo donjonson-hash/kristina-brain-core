@@ -256,6 +256,55 @@ def _significance(last: dict[str, Any]) -> str:
     )
 
 
+def _number(value: float, *, signed: bool = False) -> str:
+    fmt = "+.8f" if signed and value != 0 else ".8f"
+    return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
+
+
+def _anticipation(last: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Show the original estimate and only its own linked review, omitting episode data."""
+    item = last.get("anticipation")
+    if not item:
+        return ""
+    heading = '<section class="synaptic"><div class="line"><h2>Прогноз ценности</h2>'
+    if item["status"] == "idle":
+        return heading + '</div><p>Прогнозов пока нет.</p></section>'
+    if item["status"] == "unavailable":
+        return heading + '</div><p>Основания прогноза недоступны.</p></section>'
+
+    decision = {
+        "consider": "Рассмотреть контакт",
+        "wait": "Подождать",
+        "decline": "Воздержаться от контакта",
+    }.get(item["decision"], "Решение не определено")
+    summary = (
+        f'{heading}<small>До контакта · {local(item["at"])}</small></div>'
+        f'<aside><b>{decision}</b> · Внутреннее решение без отправки сообщения'
+        f'<p>Объект {escape(item["object_id"])} · Событие {escape(item["event_id"])}'
+        f' · Учтено наблюдений — {int(item["samples"])}</p></aside>'
+    )
+    if item["status"] != "predicted":
+        return summary + '<p>Для прогноза пока недостаточно опыта.</p></section>'
+
+    forecast = (
+        f'<div class="metric"><span>Ожидаемая ценность</span><b>{_number(item["expected"], signed=True)}</b></div>'
+        f'<div class="metric"><span>Диапазон сценариев</span>'
+        f'<b>от {_number(item["low"], signed=True)} до {_number(item["high"], signed=True)}</b></div>'
+    )
+    review = item.get("review")
+    if not review:
+        outcome = '<p>Исход ещё не получен.</p>'
+    elif review["status"] != "compared":
+        outcome = '<p>Нет подтверждённого результата для сравнения.</p>'
+    else:
+        outcome = (
+            f'<aside><small>После контакта · {local(review["at"])}</small>'
+            f'<p>Фактическая ценность <b>{_number(review["actual"], signed=True)}</b></p>'
+            f'<p>Ошибка (факт минус прогноз) <b>{_number(review["error"], signed=True)}</b></p></aside>'
+        )
+    return summary + forecast + outcome + "</section>"
+
+
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     """Render the latest contact measurement without exporting the source observation."""
     item = last.get("valuation")
@@ -267,22 +316,18 @@ def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     if item["status"] != "measured":
         return heading + '</div><p>Измерений пока нет.</p></section>'
 
-    def number(value: float, *, signed: bool = False) -> str:
-        fmt = "+.6f" if signed and value != 0 else ".6f"
-        return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
-
     rows = "".join(
         f'<div class="metric"><span>{label}</span>'
-        f'<b>{number(item["before"][key])} → {number(item["after"][key])}</b></div>'
+        f'<b>{_number(item["before"][key])} → {_number(item["after"][key])}</b></div>'
         for key, label in (("loneliness", "Одиночество"), ("v_cognitive", "Когнитивный ресурс"))
     )
     return (
         f'{heading}<small>Последнее измерение · {local(item["at"])}</small></div>'
-        f'<aside><b>Итог {number(item["value"], signed=True)}</b> · Объект {escape(item["object_id"])}'
+        f'<aside><b>Итог {_number(item["value"], signed=True)}</b> · Объект {escape(item["object_id"])}'
         f' · Событие {escape(item["event_id"])} · Число реплик {int(item["contact_turns"])}</aside>'
         '<p>До и после контакта. Затраты на регистрацию события исключены.</p>'
-        f'{rows}<div class="metric"><span>Вклад снижения одиночества</span><b>{number(item["relief"])}</b></div>'
-        f'<div class="metric"><span>Цена расхода ресурса</span><b>{number(item["cost"])}</b></div></section>'
+        f'{rows}<div class="metric"><span>Вклад снижения одиночества</span><b>{_number(item["relief"])}</b></div>'
+        f'<div class="metric"><span>Цена расхода ресурса</span><b>{_number(item["cost"])}</b></div></section>'
     )
 
 
@@ -392,7 +437,8 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_valuation(last, local)}<div class="grid">
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
+{_anticipation(last, local)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

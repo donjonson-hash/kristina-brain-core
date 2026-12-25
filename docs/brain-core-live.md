@@ -80,3 +80,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 Этап 07 добавляет [выбор по опыту с нейтральными объектами](brain-core-significance.md). Команда `python3 run.py significance` выполняет семь сценариев во временных базах.
 
 [Этап 08](brain-core-valuation.md) оценивает последствия модельного контакта по состоянию ядра. Для четырёх изолированных проб выполните `python3 run.py valuation`.
+
+[Этап 09](brain-core-anticipation.md) сравнивает прогноз ценности контакта с отдельным наблюдением. Шесть сценариев доступны через `python3 run.py anticipation`.
