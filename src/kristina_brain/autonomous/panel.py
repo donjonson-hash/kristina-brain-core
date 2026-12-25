@@ -370,6 +370,47 @@ def _object_search(last: dict[str, Any]) -> str:
             f"{detail}{summary}<p>Поиск только в локальной памяти.</p></section>")
 
 
+def _inspection(last: dict[str, Any]) -> str:
+    """Show committed observations only. Never render the room layout or internal source IDs."""
+    item = last.get("inspection")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Проверка предположения</h2>'
+    status = item.get("status")
+    if status == "idle":
+        return heading + "<p>Осмотр виртуальной комнаты пока не начат.</p></section>"
+    statuses = {
+        "waiting": "Пауза перед осмотром", "planned": "Осмотр запланирован",
+        "miss": "В проверенном месте цели нет", "found": "Предмет обнаружен в виртуальной комнате",
+        "exhausted": "Все доступные места проверены", "redirected": "Внимание переключилось",
+        "stopped": "Поиск остановлен", "cancelled": "Проверка отменена",
+    }
+    visits = item.get("visits", [])
+    unavailable = heading + "<p>Данные осмотра неполны.</p></section>"
+    if not isinstance(status, str) or status not in statuses or not isinstance(visits, list):
+        return unavailable
+    subject, plan, focus = (item.get(k) for k in ("subject", "next_place", "focus"))
+    rows = [f"<aside><b>{statuses[status]}</b> · Виртуальное пространство</aside>"]
+    if isinstance(subject, str):
+        rows.append(f"<p>Цель · {escape(subject)}</p>")
+    for visit in visits:
+        if not isinstance(visit, dict):
+            return unavailable
+        place, seen = visit.get("place"), visit.get("seen")
+        if not isinstance(place, str) or not isinstance(seen, list) or not all(isinstance(v, str) for v in seen):
+            return unavailable
+        contents = ", ".join(escape(v) for v in seen) if seen else "пусто"
+        rows.append(f'<div class="metric"><b>{escape(place)}</b><span>{contents}</span></div>')
+    if status in ("waiting", "planned", "miss") and isinstance(plan, str):
+        rows.append(f"<p>Следующий осмотр · {escape(plan)}</p>")
+    if status == "redirected" and isinstance(focus, str):
+        rows.append(f"<p>Новый фокус · {escape(focus)}</p>")
+    spent = item.get("spent")
+    if spent is not None and type(spent) in (int, float) and 0 <= spent <= 1:
+        rows.append(f"<small>Расход за все осмотры · {_number(spent)} · без затрат на поиск в памяти</small>")
+    return heading + "".join(rows) + "</section>"
+
+
 def _number(value: float, *, signed: bool = False) -> str:
     fmt = "+.8f" if signed and value != 0 else ".8f"
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
@@ -1107,7 +1148,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from ..homeostasis import NeurotransmitterPool, OpKind
+from ..homeostasis import NeurotransmitterPool, OpKind, ScopeHomeostasisState
 from ..neuro import NeuromodulatorField
 from ..revisit import FOCUS_LIFETIME, REST
 from .mock import Observation
@@ -79,11 +79,47 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
         if latest and since < first and (record["status"] == "cancelled" or head == "mock." + record["signal"]):
             return _view(record)
         return dict(status="idle", changed=False, spent=0.0, debited=0.0)
+    result = await assess(db, record, memory, fast, now, opportunity, sleeping=sleeping, context=(latest, state, head))
+    if result.get("status") == "waiting":
+        return _view(dict(record, **result))
+    if "status" in result:
+        return await _save(db, record, result["status"], result["reason"])
+    subject, gain, basis = result["subject"], result["gain"], result["basis"]
+    quote = await price(core, fast, now, LOOKUP_COST)
+    if quote is None:
+        return await _save(db, record, "abstain", "insufficient_reserve", subject=subject, gain=gain)
+    budget, before, after, cost = quote
+    fields = dict(subject=subject, gain=gain, cost=cost, basis=basis)
+    if gain <= cost:
+        return await _save(db, record, "abstain", "too_costly", **fields)
+    if record["status"] != "planned":
+        return await _save(db, record, "planned", "preference", planned_at=now.isoformat(), **fields)
+    hint = await _lookup(db, subject, since, record, result["scene_place"], result["scene_at"])
+    await brain.homeostasis.save_state(db.scope, budget)
+    return await _save(db, record, "searched", "remembered_place" if hint else "no_trace",
+                       spent=round(before - after, 8), before=before, after=after, **fields, **hint)
+
+
+async def assess(db: Journal, record: Row, memory: Row, fast: Row, now: datetime,
+                 opportunity: Row, *, sleeping: bool, context: tuple[bool, Row, str | None] | None = None) -> Row:
+    """Shared, read-only validation for the memory lookup and any subsequent room inspection."""
+    uid, first = record["scene"], record["first"]
+    if context is None:
+        latest = await db.latest_scene_is(uid, first)
+        state = await db.get_expectation_state(db.scope) or {}
+        head = (await db.availability_heads([uid])).get(uid)
+    else:
+        latest, state, head = context
+    since = state.get("scene_cleared_at", 0)
+
+    def failure(status: str, reason: str) -> Row:
+        return dict(status=status, reason=reason)
+
     if not latest or head != "mock." + record["signal"]:
-        return await _save(db, record, "cancelled", "scene_changed")
+        return failure("cancelled", "scene_changed")
     at = datetime.fromisoformat(record["at"])
     if now >= at + FOCUS_LIFETIME:
-        return await _save(db, record, "cancelled", "expired")
+        return failure("cancelled", "expired")
     scene = await db.object_scene(uid)
     seen = await _verified(db, uid, first, at)
     signal = await _verified(db, record["signal"], record["revision"], now)
@@ -91,10 +127,10 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
             or seen[1].get("objects") != scene["objects"]
             or signal[1].get("availability") != dict(event_id=uid, available=False)
             or datetime.fromisoformat(signal[0]["source"]["occurred_at"]) != at):
-        return await _save(db, record, "cancelled", "incomplete")
+        return failure("cancelled", "incomplete")
 
     def wait(reason: str) -> Row:
-        return _view(dict(record, status="waiting", reason=reason))
+        return failure("waiting", reason)
 
     if sleeping or fast["is_night"]:
         return wait("night")
@@ -117,35 +153,31 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
     for obj in scene["objects"]:
         candidate = await _candidate(db, obj, since, first, now)
         if not candidate:
-            return await _save(db, record, "cancelled", "incomplete")
+            return failure("cancelled", "incomplete")
         options.append(candidate)
     comparison = await compare(db, options, mood, first, now)
     if not comparison:
-        return await _save(db, record, "abstain", "incomplete")
+        return failure("abstain", "incomplete")
     subject = comparison["decision"][2]
     if not subject:
-        return await _save(db, record, "abstain", "no_preference")
+        return failure("abstain", "no_preference")
     basis = [e["outcome"] for c in options for e in c["evidence"]]
-    if record["status"] == "planned" and (subject != record["subject"] or basis != record["basis"]):
-        return await _save(db, record, "cancelled", "incomplete")
-    gain = comparison["gain"]
+    if record["status"] in ("planned", "searched") and (subject != record["subject"] or basis != record["basis"]):
+        return failure("cancelled", "incomplete")
+    return dict(subject=subject, gain=comparison["gain"], basis=basis, since=since,
+                scene_place=seen[1].get("place"), scene_at=datetime.fromisoformat(seen[0]["source"]["occurred_at"]))
+
+
+async def price(core: AutonomousCore, fast: Row, now: datetime, nominal: float) -> tuple[ScopeHomeostasisState, float, float, float] | None:
+    db, brain = core._db, core._brain
     # This is a private copy. Discard it unless a lookup actually executes.
     budget = await brain.homeostasis.load_state(db.scope)
     modes = await brain.modes.snapshot_readonly(db.scope, at=now)
     nt = budget.nt_override or NeurotransmitterPool.from_mapping(NeuromodulatorField.from_brain_state(fast, modes).to_dict())
     before = budget.energy.v_cognitive
-    allowed, _ = budget.energy.gate_and_consume(OpKind.COGNITIVE_SYNTH, LOOKUP_COST, nt, budget.priors.synaptic_entropy())
+    allowed, _ = budget.energy.gate_and_consume(OpKind.COGNITIVE_SYNTH, nominal, nt, budget.priors.synaptic_entropy())
     if not allowed:
-        return await _save(db, record, "abstain", "insufficient_reserve", subject=subject, gain=gain)
+        return None
     after = budget.energy.v_cognitive
     cost = round((1 - after) ** 2 - (1 - before) ** 2, 8)
-    fields = dict(subject=subject, gain=gain, cost=cost, basis=basis)
-    if gain <= cost:
-        return await _save(db, record, "abstain", "too_costly", **fields)
-    if record["status"] != "planned":
-        return await _save(db, record, "planned", "preference", planned_at=now.isoformat(), **fields)
-    hint = await _lookup(db, subject, since, record, seen[1].get("place"),
-                         datetime.fromisoformat(seen[0]["source"]["occurred_at"]))
-    await brain.homeostasis.save_state(db.scope, budget)
-    return await _save(db, record, "searched", "remembered_place" if hint else "no_trace",
-                       spent=round(before - after, 8), before=before, after=after, **fields, **hint)
+    return budget, before, after, cost

@@ -13,12 +13,13 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, experience, mock, object_search
+from . import affect_value, experience, inspection, mock, object_search
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
 from .opportunity import seek
 from .private_intention import consider_wishes
+from .room import VirtualRoom
 from .significance import latest_valuation
 from .store import Journal
 from .synaptic import SynapticAgents
@@ -49,7 +50,8 @@ Row = dict[str, Any]
 class AutonomousCore:
     """One instance per mock world. No transport capable of external side effects."""
 
-    def __init__(self, path: Path, *, clock: ClockProvider | None = None):
+    def __init__(self, path: Path, *, clock: ClockProvider | None = None, room: VirtualRoom | None = None):
+        self.room = room
         self._db = Journal(path)
         self._agents = SynapticAgents(self._db)
         self._brain = BrainEngine(self._db, profile=PROFILE, clock=clock, llm=None)
@@ -158,7 +160,8 @@ class AutonomousCore:
         decision = await consider_wishes(self._db, memory, fast, now, seq)
         opportunity = await seek(self._db, previous, memory, fast, now)
         search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
-        if search.get("debited"):
+        check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
+        if search.get("debited") or check.get("debited"):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -189,6 +192,7 @@ class AutonomousCore:
             "private_intention": decision,
             "opportunity": opportunity,
             "object_search": search,
+            "inspection": check,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
