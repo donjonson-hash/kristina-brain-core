@@ -200,6 +200,20 @@ def _packets(item: Stimulus) -> tuple[tuple[Packet, ...], dict[str, float]]:
     return tuple(packets), {k: math.fsum(v) for k, v in currents.items()}
 
 
+def _modulate(item: Stimulus, packet: Packet, sensitivity: float) -> Packet:
+    """Change only addressed edges. Keep the old sign and six-pulse headroom."""
+    direction = {
+        ("warmth", "anxiety"): 1,
+        ("wariness", "anxiety"): -1,
+        ("wariness", "withdrawal_147"): -1,
+    }.get((packet.source, packet.target))
+    if direction is None or item.step.episode.parts[packet.part].focus != item.recipient:
+        return packet
+    gain = packet.gain * (1 + direction * 0.25 * sensitivity)
+    peak = _PEAK[packet.target, 1 if gain > 0 else -1]
+    return Packet(packet.part, packet.source, packet.target, packet.mass, math.copysign(min(abs(gain), peak), gain))
+
+
 def _advance(key: str, baseline: float, old: Axis, hours: float, currents: list[float]) -> Axis:
     keep = 2 ** (-hours / SLOW[key].half_life_hours) if key in SLOW else RETENTION**hours
     # A zero-time tick must leave even a sub-ULP distance from the edge intact.
@@ -303,6 +317,29 @@ def replay(
     initial_modes: Vector | None = None,
 ) -> tuple[Frame, ...]:
     """Replay one private ledger from its origin. Repeated keys must be identical."""
+    return _replay(
+        items, scope=scope, observer=observer, recipient=recipient, start=start, initial=initial,
+        baseline=baseline, threshold=threshold, initial_modes=initial_modes,
+    )
+
+
+def _replay(
+    items: Iterable[Stimulus],
+    *,
+    scope: str,
+    observer: str,
+    recipient: str,
+    start: datetime,
+    initial: Vector,
+    baseline: Vector,
+    threshold: float,
+    initial_modes: Vector | None,
+    target_event: str | None = None,
+    sensitivity: float = 0.0,
+) -> tuple[Frame, ...]:
+    """Only the paired experiment supplies a target and a bounded sensitivity."""
+    if not -1 <= sensitivity <= 1:
+        raise ValueError("invalid sensitivity")
     for ref in (scope, observer, recipient):
         _key(ref)
     _unit(threshold)
@@ -342,6 +379,8 @@ def replay(
         at = item.step.episode.at
         hours = (at - last).total_seconds() / 3600
         packets, masses = _packets(item)
+        if item.step.episode.event_id == target_event and sensitivity:
+            packets = tuple(_modulate(item, p, sensitivity) for p in packets)
         receptors = {k: cell.step(hours, masses[k]) for k, cell in receptors.items()}
         incoming: dict[str, list[float]] = {k: [] for k in (*AXES, *HALF_LIFE)}
         for packet in packets:
