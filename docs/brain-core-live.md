@@ -112,3 +112,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 23](brain-core-object-search.md) проверяет выбор цели и расход ресурса после исчезновения предметов. Команда `python3 run.py search-study` выполняет девять серий локального поиска в памяти.
 
 [Этап 24](brain-core-room.md) проверяет предположение в виртуальной комнате. Команда `python3 run.py room-study` воспроизводит восемь сценариев осмотра.
+
+[Этап 25](brain-core-place.md) проверяет, как прошлая находка меняет место следующего поиска. Команда `python3 run.py place-study` воспроизводит семь историй по три поиска.

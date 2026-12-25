@@ -10,6 +10,7 @@ from ..revisit import FOCUS_LIFETIME, REST
 from .mock import Observation
 from .return_choice import compare
 from .significance import _candidate, _verified
+from .spatial import recall
 from .store import Journal
 
 if TYPE_CHECKING:
@@ -47,8 +48,8 @@ async def _save(db: Journal, record: Row, status: str, reason: str, **details: A
     return _view(updated, True)
 
 
-async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str | None, at: datetime) -> Row:
-    hint = await db.prior_place(subject, since, record["first"])
+async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str | None, at: datetime, room: str | None = None) -> Row:
+    hint = await db.prior_place(subject, since, record["first"], place)
     if hint:
         uid, revision = hint
         prior = await _verified(db, uid, revision, at)
@@ -60,7 +61,10 @@ async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str
                 return {}
         if (prior and subject in prior[1].get("objects", []) and prior[1].get("place")
                 and prior[1]["place"] != place):
-            return dict(place=prior[1]["place"], source=uid)
+            original = prior[1]["place"]
+            if room is None:
+                return dict(place=original, source=uid)
+            return await recall(db, subject, room, uid, original, revision, record["first"], place, at)
     return {}
 
 
@@ -94,9 +98,11 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
         return await _save(db, record, "abstain", "too_costly", **fields)
     if record["status"] != "planned":
         return await _save(db, record, "planned", "preference", planned_at=now.isoformat(), **fields)
-    hint = await _lookup(db, subject, since, record, result["scene_place"], result["scene_at"])
+    hint = await _lookup(db, subject, since, record, result["scene_place"], result["scene_at"],
+                         core.room.room_id if core.room else None)
     await brain.homeostasis.save_state(db.scope, budget)
-    return await _save(db, record, "searched", "remembered_place" if hint else "no_trace",
+    reason = "remembered_place" if "place" in hint else "unconfirmed" if hint else "no_trace"
+    return await _save(db, record, "searched", reason,
                        spent=round(before - after, 8), before=before, after=after, **fields, **hint)
 
 

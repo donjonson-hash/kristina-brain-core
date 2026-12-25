@@ -375,14 +375,30 @@ class Journal(AsyncSQLiteStateStore):
             (self.scope, json.dumps(record, allow_nan=False)),
         ))
 
-    async def prior_place(self, subject: str, since: int, before: int) -> tuple[str, int] | None:
+    async def previous_inspections(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any], str | None]]:
+        """Read up to eight earlier episodes, including stage 24 records without an explicit signal ID."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, i.data, COALESCE(json_extract(i.data,'$.signal'), (
+                   SELECT m.event_id FROM brain_memory_sources m
+                   JOIN autonomous_events e ON e.id=m.event_id
+                   WHERE m.scope_id=? AND json_extract(m.record_json,'$.revision')=json_extract(i.data,'$.revision')
+                   AND json_extract(e.request,'$.availability.event_id')=i.scene LIMIT 1))
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene
+               WHERE s.revision>? AND s.revision<? AND json_extract(i.data,'$.room')=?
+               AND json_extract(i.data,'$.subject')=? AND json_array_length(i.data,'$.visits')>0
+               ORDER BY s.revision DESC LIMIT 8""", (self.scope, since, before, room, subject)
+        ).fetchall())
+        return [(uid, revision, json.loads(data), signal) for uid, revision, data, signal in reversed(rows)]
+
+    async def prior_place(self, subject: str, since: int, before: int, exclude: str | None) -> tuple[str, int] | None:
         """Latest earlier place report, never a future observation or the removed scene."""
         row = await self._run(lambda db: db.execute(
             """SELECT s.event_id, s.revision FROM autonomous_object_scenes s
                JOIN autonomous_events e ON e.id=s.event_id
                WHERE s.revision>? AND s.revision<? AND json_type(e.request,'$.place')='text'
+               AND json_extract(e.request,'$.place') IS NOT ?
                AND EXISTS (SELECT 1 FROM json_each(s.objects) WHERE value=?)
-               ORDER BY s.revision DESC LIMIT 1""", (since, before, subject)
+               ORDER BY s.revision DESC LIMIT 1""", (since, before, exclude, subject)
         ).fetchone())
         return (str(row[0]), int(row[1])) if row else None
 
