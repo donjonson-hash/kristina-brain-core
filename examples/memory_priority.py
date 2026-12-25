@@ -18,10 +18,10 @@ TOPICS = {"evening": "вечернее чтение", "morning": "утренне
 
 async def history(
     path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=(), pause=False,
-    timing=False, registration_hours=0, review_hours=0, arrival_hours=0, habit=False, topic_names=None,
+    timing=False, registration_hours=0, review_hours=0, arrival_hours=0, habit=False, topic_names=None, preference=False,
 ):
     profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria, memory_pause=pause,
-                      memory_timing=timing, memory_habit=habit)
+                      memory_timing=timing, memory_habit=habit, memory_preference=preference)
     clock = FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
     brain = BrainEngine(AsyncSQLiteStateStore(path), profile=profile, clock=clock)
     rows = []

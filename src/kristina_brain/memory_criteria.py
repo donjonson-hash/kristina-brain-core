@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from .memory_preference import preference_report
 from .memory_priority import MIN_LEAD, _rank, choose
 from .memory_timing import timing_report
 from .state_store import StateStore
@@ -72,7 +73,7 @@ def _last(records: list[Row]) -> dict[str, Row]:
 def prune_outcomes(payload: Row, records: list[Row]) -> None:
     """A withdrawal also retires its lessons when learning is temporarily off."""
     current = _last(records)
-    for key in ("private_outcomes", "private_waits"):
+    for key in ("private_outcomes", "private_waits", "private_preferences"):
         remaining = [s for s in payload.get(key, []) if _valid(s, current)]
         if remaining:
             payload[key] = remaining
@@ -82,7 +83,7 @@ def prune_outcomes(payload: Row, records: list[Row]) -> None:
 
 async def calibrated_choice(
     store: StateStore, scope: str, state: Row, payload: Row, records: list[Row], revision: int, now: datetime,
-    *, pause: bool = False, timing: bool = False, habit: bool = False,
+    *, pause: bool = False, timing: bool = False, habit: bool = False, preference: bool = False,
 ) -> Row:
     """Plan updates in the caller's payload. No writes outside the quiet transaction."""
     old = _last(state.get("private_desires", []))
@@ -91,10 +92,17 @@ async def calibrated_choice(
     trial = state.get("private_comparison")
     if trial and old != current and state.get("private_priority") == trial["pair"][0]:
         sample = await _paired(store, scope, trial, old, current, now)
-        if (sample and abs(sample["difference"]) > NOISE
-                and current[trial["pair"][0]]["compared_new_sources"] == sample["outcomes"][:1]):
-            history = [*history, sample][-WINDOW:]
-            payload["private_outcomes"] = history
+        if sample and current[trial["pair"][0]]["compared_new_sources"] == sample["outcomes"][:1]:
+            significant = abs(sample["difference"]) > NOISE
+            if significant:
+                # Do not expose the preference marker in the criteria report.
+                clean_trial = {k: v for k, v in trial.items() if k != "unassisted"}
+                history = [*history, {**sample, "choice": clean_trial}][-WINDOW:]
+                payload["private_outcomes"] = history
+            if preference and "unassisted" in trial:
+                # Preserve the opportunity independently of the sign of its feedback.
+                completed = sample if significant else {**sample, "difference": 0.0}
+                payload["private_preferences"] = [*payload.get("private_preferences", []), completed][-WINDOW:]
 
     favorable = sum(s["difference"] > 0 for s in history)
     unfavorable = len(history) - favorable
@@ -107,14 +115,23 @@ async def calibrated_choice(
             store, scope, current, payload.get("private_waits", []), required, habit=habit,
         )
         required = report["required_lead"]
+    value = None
+    if preference:
+        value = await preference_report(store, scope, current, payload.get("private_preferences", []), required)
+        required = value["required_lead"]
     choice = choose(records, lead_required=required)
+    if value is not None:
+        choice["preference"] = value
     if report is not None:
         choice["timing"] = report
     pair = _contest(choice)
     if not pair:
         payload.pop("private_comparison", None)
     elif not trial or old != current or trial["pair"] != pair:
-        payload["private_comparison"] = {"pair": pair, "at": now.isoformat(), "revision": revision}
+        comparison: Row = {"pair": pair, "at": now.isoformat(), "revision": revision}
+        if value is not None and len(choice["scores"]) == 2:
+            comparison["unassisted"] = value["without_preference"]["selected"] == pair[0]
+        payload["private_comparison"] = comparison
     choice["criteria"] = {
         "required_lead": required, "favorable": favorable, "unfavorable": unfavorable,
         "fixed_rule": _rank(choice["scores"]),
