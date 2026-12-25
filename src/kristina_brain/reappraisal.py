@@ -113,8 +113,16 @@ def _forecast(events: list[Row], contact: float, space: float, threshold: float)
 
 def reconsider(
     base: AutonomousDecision, report: ShadowDecisionReport, profile: PersonaProfile, reading: Row,
+    *, at: datetime | None = None,
 ) -> tuple[AutonomousDecision, Row]:
     """Apply one additional choice before reservation. Never turn a hold into a send."""
+    mark = reading.get("revisited")
+    if mark and at and not datetime.fromisoformat(mark["since"]) < at < datetime.fromisoformat(mark["expires_at"]):
+        if reading.get("private_revisit"):
+            reading = {"status": "no_cue", "events": []}
+        else:
+            reading = {k: v for k, v in reading.items() if k != "revisited"}
+        mark = None
     detail: Row = {**reading, "control": base.action, "control_reason": base.reason,
                    "changed": False, "choice": "unchanged"}
     if base.action != "message" or reading["status"] != "ready":
@@ -125,6 +133,12 @@ def reconsider(
     events = reading["events"]
     forecast = _forecast(events, contact, space, threshold)
     detail.update(forecast, contact=contact, space=space, threshold=threshold)
+    if mark:
+        # Same impulse, solitude drive, gates, time and other memories. Vary only the prior version.
+        prior = [{**e, "valence": mark["previous"]} if e["source_id"] == mark["source_id"] else e for e in events]
+        previous = _forecast(prior, contact, space, threshold)
+        detail["prior_version"] = previous
+        detail["choice_changed_by_revision"] = previous["choice"] != forecast["choice"]
     # Fixed packet ablations: never read the store again or run the governor twice.
     detail["without"] = {
         event["source_id"]: _forecast(events[:i] + events[i + 1:], contact, space, threshold)["choice"]
