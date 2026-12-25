@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from .memory_desire import advance
 from .reflection import _latest, plan_review
 from .state_store import StateStore
 
@@ -62,14 +63,15 @@ async def _select(store: StateStore, scope: str, state: Row, now: datetime) -> t
     return {**detail, "eligible": len(options)}, note
 
 
-async def revisit(store: StateStore, scope: str, now: datetime) -> Row:
+async def revisit(store: StateStore, scope: str, now: datetime, *, mood: Row | None = None) -> Row:
     """At most one revision per quiet pass. Recheck the dialogue on every CAS miss."""
     for _ in range(8):
         state = await store.get_expectation_state(scope) or {}
-        if not state.get("revisit_keys"):
+        pending = bool(state.get("revisit_keys"))
+        if not pending and not (mood is not None and state.get("private_desires")):
             return {"status": "idle"}
         dialogue = await store.get_dialogue_state(scope) or {}
-        times = [state["revisit_at"], dialogue.get("last_user_at"), dialogue.get("last_proactive_at")]
+        times = [state.get("revisit_at"), dialogue.get("last_user_at"), dialogue.get("last_proactive_at")]
         if dialogue.get("last_reply_id"):
             stamp = dialogue.get("_memory_signals", {}).get("reply", {}).get("recorded_at")
             if not stamp:
@@ -77,8 +79,22 @@ async def revisit(store: StateStore, scope: str, now: datetime) -> Row:
             times.append(stamp)
         if now - max(datetime.fromisoformat(t) for t in times if t) < REST:
             return {"status": "defer", "reason": "recent_activity"}
-        detail, note = await _select(store, scope, state, now)
-        payload = {k: v for k, v in state.items() if k not in {"revisit_keys", "revisit_at", "revisit_focus"}}
+        if pending:
+            detail, note = await _select(store, scope, state, now)
+            payload = {k: v for k, v in state.items() if k not in {"revisit_keys", "revisit_at", "revisit_focus"}}
+        else:
+            detail, note, payload = {"status": "idle"}, None, dict(state)
+        if mood is not None:
+            records, summary = await advance(store, scope, state, note, mood, now)
+            detail["desire"] = summary
+            if records != state.get("private_desires", []):
+                payload["private_desires"] = records
+            elif not pending:
+                if ((await store.get_expectation_state(scope) or {}).get("rev") != state["rev"]
+                        or (await store.get_dialogue_state(scope) or {}).get("revision") != dialogue["revision"]):
+                    continue
+                detail["desire_revision"] = state["rev"]
+                return detail
         if note:
             payload["reflection_basis_revision"] = note["reflection"]["basis_revision"]
             payload["revisit_focus"] = {
@@ -89,6 +105,8 @@ async def revisit(store: StateStore, scope: str, now: datetime) -> Row:
             scope, payload, expected_rev=state["rev"], expected_dialogue_revision=dialogue["revision"],
             memory_notes=[note] if note else [],
         ):
+            if mood is not None:
+                detail["desire_revision"] = state["rev"] + 1
             return detail
     return {"status": "defer", "reason": "concurrent_change"}
 

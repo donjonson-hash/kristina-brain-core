@@ -309,6 +309,7 @@ class ProfilePatchRequest(BaseModel):
     memory_reappraisal: StrictBool | None = None
     memory_reflection: StrictBool | None = None
     memory_revisit: StrictBool | None = None
+    memory_desire: StrictBool | None = None
     scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
@@ -713,6 +714,7 @@ def create_control_plane_app(
             "memory_reappraisal": p.memory_reappraisal,
             "memory_reflection": p.memory_reflection,
             "memory_revisit": p.memory_revisit,
+            "memory_desire": p.memory_desire,
             "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
