@@ -2154,6 +2154,7 @@ class BrainEngine:
             at=utc_now,
             include_modes=affect == scope_id,
             custom_specs=profile.custom_modes,
+            max_outreach_shift=profile.learning_max_outreach_shift if profile.adaptive_learning else None,
         )
         return {
             "scope_id": rep.scope_id,

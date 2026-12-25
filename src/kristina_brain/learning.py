@@ -19,6 +19,9 @@ module closes the loop, behind ``PersonaProfile.adaptive_learning`` (off by defa
    outreach-path weights scales the talk/share/ask desires by at most
    ``±learning_max_outreach_shift``. Untrained weights give exactly 1.0, so
    decisions are unchanged until the agent has actually learned something.
+5. **Forgetting.** A trained weight stops where the shift reaches its limit and moves
+   down as easily as up. Otherwise it keeps growing unseen, and a person who falls
+   silent changes nothing for weeks (``outreach_weight_step``).
 
 Everything here is deterministic and LLM-free.
 """
@@ -86,6 +89,17 @@ def outreach_multiplier(
     affinity = sum(rel) / len(rel)
     bound = abs(float(max_shift))
     return round(1.0 + _clamp(affinity * AFFINITY_GAIN, -bound, bound), 4)
+
+
+def outreach_weight_step(weight: float, base: float, drive: float, max_shift: float) -> float:
+    """New weight of an outreach synapse after a night with ``drive`` = plasticity * reward * trace * gain.
+
+    The step does not shrink as the weight grows, so forgetting is as fast as learning.
+    The weight stays where ``outreach_multiplier`` can still show the change.
+    """
+    band = abs(float(max_shift)) / AFFINITY_GAIN
+    moved = weight + drive * (1.0 - abs(base))
+    return _clamp(_clamp(moved, base * (1.0 - band), base * (1.0 + band)), -1.0, 1.0)
 
 
 @dataclass

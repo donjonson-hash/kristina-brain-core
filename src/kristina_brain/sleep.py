@@ -15,7 +15,15 @@ from typing import TYPE_CHECKING, Any
 
 from .clock import ClockProvider, SystemClock
 from .homeostasis import PersistentHomeostasisManager
-from .neuro import NeuromodulatorField, SynapseEdge, SynapticGraphEngine, _clamp, _decay_exp
+from .learning import OUTREACH_PATH_SYNAPSES, outreach_weight_step
+from .neuro import (
+    DEFAULT_SYNAPSE_WEIGHTS,
+    NeuromodulatorField,
+    SynapseEdge,
+    SynapticGraphEngine,
+    _clamp,
+    _decay_exp,
+)
 from .profile import ModeSpec
 
 if TYPE_CHECKING:
@@ -72,16 +80,19 @@ class SleepConsolidationWorker:
         at: datetime | None = None,
         include_modes: bool = True,
         custom_specs: Mapping[str, ModeSpec] | None = None,
+        max_outreach_shift: float | None = None,
     ) -> SleepConsolidationReport:
         """Публичная точка входа: сериализует сонную консолидацию по scope_id с импульсами.
 
         ``include_modes=False``: только синапсы и гомеостаз скоупа, без дрейфа характера
         и семени сна (когда моды живут в общей душе, а не в скоупе человека).
+        ``max_outreach_shift``: предел выученного сдвига. С ним связи проактивного пути
+        забывают так же быстро, как учатся; ``None`` оставляет им общее правило.
         """
         async with self.synaptic_engine._lock_for(scope_id):
             return await self._consolidate_unlocked(
                 scope_id, reward_signal=reward_signal, chem=chem, at=at, include_modes=include_modes,
-                custom_specs=custom_specs,
+                custom_specs=custom_specs, max_outreach_shift=max_outreach_shift,
             )
 
     async def _consolidate_unlocked(
@@ -93,6 +104,7 @@ class SleepConsolidationWorker:
         at: datetime | None = None,
         include_modes: bool = True,
         custom_specs: Mapping[str, ModeSpec] | None = None,
+        max_outreach_shift: float | None = None,
     ) -> SleepConsolidationReport:
         now = (at or self.clock.now_utc()).astimezone(UTC)
         bounded_reward = max(-1.0, min(1.0, float(reward_signal)))
@@ -114,8 +126,14 @@ class SleepConsolidationWorker:
                 idle_s = max(0.0, (now - syn.updated_at).total_seconds())
                 trace = _clamp(_decay_exp(syn.eligibility_trace, idle_s, syn.trace_half_life_hours * 3600.0))
                 if syn.plasticity > 0.0 and trace >= 0.01 and abs(bounded_reward) > 1e-6:
-                    raw_dw = syn.plasticity * bounded_reward * trace * (1.0 - abs(syn.weight)) * da_gain
-                    new_w = _clamp(syn.weight + raw_dw, -1.0, 1.0)
+                    if max_outreach_shift is not None and key in OUTREACH_PATH_SYNAPSES:
+                        drive = syn.plasticity * bounded_reward * trace * da_gain
+                        new_w = outreach_weight_step(
+                            syn.weight, DEFAULT_SYNAPSE_WEIGHTS[key], drive, max_outreach_shift
+                        )
+                    else:
+                        raw_dw = syn.plasticity * bounded_reward * trace * (1.0 - abs(syn.weight)) * da_gain
+                        new_w = _clamp(syn.weight + raw_dw, -1.0, 1.0)
                     actual_dw = round(new_w - syn.weight, 5)
                     if abs(actual_dw) > 1e-6:
                         synapse_deltas[key] = actual_dw
