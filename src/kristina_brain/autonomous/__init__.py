@@ -165,6 +165,7 @@ class AutonomousCore:
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
+            "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,
             "private_intention": decision,
             "opportunity": await seek(self._db, previous, memory, fast, now),

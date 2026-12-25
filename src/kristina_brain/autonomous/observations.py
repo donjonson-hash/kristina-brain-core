@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from ..appraisal import Appraisal
 from ..provenance import MemorySource
 from . import mock
+from .significance import subject_of
 
 if TYPE_CHECKING:
     from . import AutonomousCore
@@ -16,6 +17,7 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     brain, scope = core._brain, core._scope
     source_id = "mock." + event.id
     at = brain.clock.now_utc()
+    subject = await subject_of(core._db, event.consequence_of, at) if event.consequence_of else None
     before = (await brain.emotions.get_emotional_state(scope))["state"]
     if event.availability:
         target = await core._db.get_memory_entry(scope, "mock." + event.availability.event_id)
@@ -46,7 +48,16 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     )
     if not recorded["applied"]:
         raise RuntimeError("Lab source already registered")
-    if event.availability:
+    if event.objects or event.consequence_of:
+        entry = await core._db.get_memory_entry(scope, source_id)
+        if not entry:
+            raise RuntimeError("Missing object source")
+        revision = entry["source"]["revision"]
+        if event.objects:
+            await core._db.record_objects(event.id, revision, event.objects)
+        elif event.consequence_of and subject:
+            await core._db.link_consequence(event.consequence_of, subject, event.id, revision)
+    elif event.availability:
         await core._db.index_availability(event.availability.event_id, source_id)
     elif event.expectation:
         await brain.open_expectation(

@@ -11,6 +11,7 @@ from ..experience_recall import experience_candidates
 from ..memory_coordinator import INDEX_LIMIT, choose_private
 from ..revisit import REST
 from ..routing import active_zones, enrich
+from .significance import consider_objects
 from .store import Journal
 
 Row = dict[str, Any]
@@ -73,14 +74,16 @@ class SynapticAgents:
         trace: Row = dict(status="idle", reason="no_match", candidates=0, selected=None,
                           revision=packet["revision"], version=1)
         packet["synaptic"] = trace
-        if fast["is_night"]:
-            trace.update(status="defer", reason="night")
-            return
         # Existing scene, intention, review and decision paths take precedence.
-        if (packet["working"] or packet.get("priority", {}).get("status") == "selected"
+        if (fast["is_night"] or packet["working"] or packet.get("priority", {}).get("status") == "selected"
                 or packet.get("reappraisal", {}).get("status") == "ready"
                 or packet.get("revisit", {}).get("status") == "revise"):
-            trace.update(status="defer", reason="busy")
+            reason = "night" if fast["is_night"] else "busy"
+            trace.update(status="defer", reason=reason)
+            dialogue = await self.db.get_dialogue_state(self.db.scope) or {}
+            if (uid := dialogue.get("last_user_event_id")) and (scene := await self.db.object_scene(uid)):
+                packet["significance"] = (dict(scene["decision"], changed=False) if scene["decision"]
+                                          else dict(status="defer", reason=reason, event_id=uid, changed=False))
             return
         try:
             await self._search(packet, trace, fast["state"], now)
@@ -88,7 +91,10 @@ class SynapticAgents:
             # A failed read has no acknowledgement. Never mask a failed checkpoint.
             trace.update(status="error", reason="search_error", error=type(exc).__name__)
             return
-        if trace["selected"]:
+        decision = packet.get("significance") or {}
+        if decision.get("changed"):
+            await self.db.save_object_decision(trace["last_event"], decision)
+        if trace["selected"] or decision.get("changed"):
             await self.db.mark_considered(trace["dialogue_revision"], trace["last_event"])
 
     async def _search(self, packet: Row, trace: Row, mood: Row, now: datetime) -> None:
@@ -99,9 +105,14 @@ class SynapticAgents:
             return
         rev, last = dialogue["revision"], dialogue["last_user_event_id"]
         trace.update(dialogue_revision=rev, last_event=last)
+        scene = await db.object_scene(last)
+        if scene and scene["decision"]:
+            packet["significance"] = dict(scene["decision"], changed=False)
         if await db.considered(rev, last):
             trace.update(reason="already_considered")
             return
+        if scene:
+            packet["significance"] = dict(status="defer", reason="recent_activity", event_id=last, changed=False)
         times = [dialogue.get(k) for k in ("last_user_at", "last_proactive_at")]
         if now - max(datetime.fromisoformat(t) for t in times if t) < REST:
             trace.update(status="defer", reason="recent_activity")
@@ -112,6 +123,12 @@ class SynapticAgents:
             return
         if state.get("goals", {}).get("active"):
             trace.update(status="defer", reason="busy")
+            if scene:
+                packet["significance"]["reason"] = "busy"
+            return
+
+        if scene:
+            await consider_objects(db, packet, trace, scene, mood, now, state.get("scene_cleared_at", 0))
             return
 
         # A pending source gets a direct lookup even when it is older than the index window.

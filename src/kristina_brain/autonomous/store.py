@@ -67,6 +67,13 @@ class Journal(AsyncSQLiteStateStore):
                 PRIMARY KEY(scope,subject))""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_search(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_scenes(
+                event_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, objects TEXT NOT NULL, decision TEXT)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_consequences(
+                scene TEXT PRIMARY KEY REFERENCES autonomous_object_scenes(event_id),
+                object_id TEXT NOT NULL, outcome TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS autonomous_consequence_history
+                ON autonomous_consequences(object_id, revision DESC)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -282,3 +289,46 @@ class Journal(AsyncSQLiteStateStore):
         await self._run(lambda db: db.execute(
             "INSERT OR REPLACE INTO autonomous_search VALUES(?,?)", (self.scope, data),
         ))
+
+    async def object_scene(self, uid: str) -> dict[str, Any] | None:
+        row = await self._run(lambda db: db.execute(
+            "SELECT revision, objects, decision FROM autonomous_object_scenes WHERE event_id=?", (uid,)
+        ).fetchone())
+        if not row:
+            return None
+        return dict(revision=row[0], objects=json.loads(row[1]), decision=json.loads(row[2]) if row[2] else None)
+
+    async def record_objects(self, uid: str, revision: int, objects: tuple[str, ...]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Object index requires an atomic autonomous turn")
+        await self._run(lambda db: db.execute(
+            "INSERT INTO autonomous_object_scenes VALUES(?,?,?,NULL)", (uid, revision, json.dumps(objects))
+        ))
+
+    async def link_consequence(self, scene: str, subject: str, outcome: str, revision: int) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Outcome requires an atomic autonomous turn")
+        try:
+            await self._run(lambda db: db.execute(
+                "INSERT INTO autonomous_consequences VALUES(?,?,?,?)", (scene, subject, outcome, revision)
+            ))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Each presentation has at most one consequence") from exc
+
+    async def consequences(self, subject: str, since: int, before: int, limit: int) -> list[tuple[str, str, int, int]]:
+        return await self._run(lambda db: db.execute(
+            """SELECT c.scene, c.outcome, s.revision, c.revision FROM autonomous_consequences c
+               JOIN autonomous_object_scenes s ON s.event_id=c.scene
+               WHERE c.object_id=? AND s.revision>? AND c.revision<? ORDER BY c.revision DESC LIMIT ?""",
+            (subject, since, before, limit),
+        ).fetchall())
+
+    async def save_object_decision(self, uid: str, decision: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Decision requires an atomic autonomous turn")
+        count = await self._run(lambda db: db.execute(
+            "UPDATE autonomous_object_scenes SET decision=? WHERE event_id=? AND decision IS NULL",
+            (json.dumps(decision, allow_nan=False), uid),
+        ).rowcount)
+        if count != 1:
+            raise RuntimeError("Object scene already considered")

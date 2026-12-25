@@ -45,6 +45,8 @@ _LABELS = {
     "missing_original": "оригинал недоступен",
     "changed_revision": "данные изменились",
     "search_error": "поиск прерван",
+    "object_abstention": "объект не выбран",
+    "novelty": "общая любознательность",
     "incomplete": "часть данных недоступна",
     "attention": "в фокусе внимания",
     "no_dialogue": "нет диалога",
@@ -73,6 +75,25 @@ _LABELS = {
     "available": "исход ещё не подтверждён",
     "expired": "срок действия возможности истёк",
     "withdrawn": "намерение отозвано",
+}
+
+_SIGNIFICANCE_STATUS = {
+    "idle": "Оценка не требуется",
+    "attend": "Внутреннее внимание",
+    "explore": "Исследование без опыта",
+    "abstain": "Без выбора",
+}
+
+_SIGNIFICANCE_REASON = {
+    "no_objects": "нет объектов для сравнения",
+    "experience": "выбор опирается на прошлый опыт",
+    "novelty": "общая любознательность",
+    "tie": "равные оценки",
+    "no_experience": "нет опыта с этими объектами",
+    "low_readiness": "низкая готовность",
+    "mixed": "противоречивый опыт",
+    "avoid": "преобладает отрицательный опыт",
+    "neutral": "нейтральный опыт",
 }
 
 _OPPORTUNITY_STATUS = {
@@ -209,6 +230,32 @@ def _opportunity(last: dict[str, Any], local: Callable[[str], str]) -> str:
     )
 
 
+def _significance(last: dict[str, Any]) -> str:
+    """Export only the choice, object references and counts, never the observations."""
+    item = last.get("significance")
+    if not item:
+        return ""
+    status = _SIGNIFICANCE_STATUS.get(item["status"]) or _label(item["status"])
+    reason = _SIGNIFICANCE_REASON.get(item["reason"]) or _label(item["reason"])
+    event = f' · Событие {escape(item["event_id"])}' if item.get("event_id") else ""
+    selected = f' · Объект {escape(item["selected"])}' if item.get("selected") else ""
+    rows = []
+    for candidate in item.get("candidates", []):
+        score = f'{float(candidate["score"]):.3f}'.replace(".", ",")
+        rows.append(
+            f'<div class="metric"><b>{escape(candidate["object_id"])}</b>'
+            f'<span>Оценка {score}</span><small>Исходы · положительных {int(candidate["positive"])}'
+            f' · отрицательных {int(candidate["negative"])} · нейтральных {int(candidate["neutral"])}</small></div>'
+        )
+    return (
+        '<section class="synaptic"><div class="line"><h2>Личная значимость</h2>'
+        f'<small>Такт {int(last["seq"])}{event}</small></div>'
+        f'<aside><b>{status}{selected}</b> · {reason}</aside>{"".join(rows)}'
+        '<p>Этапы 04–06 отслеживают исход заданного ожидания. Сами по себе эти проверки '
+        'не доказывают личную значимость объекта.</p></section>'
+    )
+
+
 def _trace(history: list[dict[str, Any]], key: str) -> str:
     """Use a fixed 0..1 scale even when fluctuations are small."""
     n = len(history)
@@ -315,7 +362,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}<div class="grid">
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}
