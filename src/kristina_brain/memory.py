@@ -11,12 +11,13 @@ from typing import Any
 
 from .clock import ClockProvider
 from .episodes import capture, consolidate, motifs, tags
-from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids, needs_evidence_review
+from .expectations import ExpectationConflict, ExpectationMemory, _validate_ids
+from .memory_coordinator import INDEX_LIMIT, collect, describe, integrate
 from .memory_neurons import attend
 from .neuro import NeuromodulatorField
 from .prospective import has_prospect, ready_prospects
 from .provenance import projection
-from .routing import bind_sources, enrich
+from .routing import enrich
 from .scene import Row, Triple, prepare, requirements
 
 
@@ -51,9 +52,8 @@ def _facts(view: Row, *, zone: str, episode_id: str | None = None) -> Iterator[R
     yield from groups.values()
 
 
-def _episodes(state: Row) -> Iterator[Row]:
+def _archive(state: Row) -> Iterator[Row]:
     scene = state.get("scene", {})
-    yield from _facts(scene, zone="scene")
     for episode_id, past in state.get("past", {}).items():
         yield from _facts(past, zone="episode", episode_id=episode_id)
     journal = state.get("episodes", {})
@@ -65,46 +65,10 @@ def _episodes(state: Row) -> Iterator[Row]:
     yield from _facts({"facts": legacy}, zone="association")
 
 
-def _experience(state: Row, *, automatic: bool) -> Iterator[Row]:
-    # Preserve explicit archive access without feeding unaudited counts into
-    # automatic attention or presenting an old plan as a current motivation.
-    review = needs_evidence_review(state)
-    if review and automatic:
-        return
-    marker = {"review_required": True} if review else {}
-    for item in state.get("pending", []):
-        yield {
-            **marker, "zone": "expectation", "source": "prediction", "event_id": item["source_event_id"],
-            "revision": item["source_revision"], "cues": [item["key"]],
-            "expectation_id": item["expectation_id"], "prediction": item["prediction"],
-            **({"source_origin": item["source_origin"]} if "source_origin" in item else {}),
-        }
-    # Keep one learned result per key. Withdrawn predictions never teach the policy.
-    emitted: set[str] = set()
-    for result in reversed(state.get("history", [])):
-        key = result["key"]
-        if result["outcome"] == "withdrawn" or key in emitted:
-            continue
-        emitted.add(key)
-        yield {
-            **marker, "zone": "outcome", "source": "outcome", "event_id": result["outcome_event_id"],
-            "revision": result.get("outcome_revision", result["source_revision"]),
-            "cues": [key], "outcome": result["outcome"],
-            **({"outcome_origin": result["outcome_origin"]} if "outcome_origin" in result else {}),
-            "source_event_id": result["source_event_id"], "belief": state["beliefs"][key],
-        }
-    if review:
-        return
-    goals = state.get("goals", {})
-    active = goals.get("active")
-    if active:
-        last = goals["history"][-1]
-        # Return motivation and evidence, never a previously issued command.
-        yield {
-            "zone": "goal", "source": "initiative", "event_id": last["event_id"], "revision": last["revision"],
-            "cues": [active["metric"], *active["keys"]], "goal_id": active["goal_id"],
-            "metric": active["metric"], "phase": active["phase"], "evidence": active["evidence"],
-        }
+def _episodes(state: Row) -> Iterator[Row]:
+    """Scene and archive view also used by offline research replay."""
+    yield from _facts(state.get("scene", {}), zone="scene")
+    yield from _archive(state)
 
 
 def validate_tick(tick: int | None) -> None:
@@ -121,6 +85,7 @@ class UnifiedMemory:
         self, scope_id: str, *, cues: list[str] | None = None, probe: list[Row] | None = None, limit: int = 7,
         episode_id: str | None = None, tick: int | None = None, automatic: bool = False,
         chem: NeuromodulatorField | None = None, routing: bool = False, inferred: list[str] | None = None,
+        coordinated: bool = False,
     ) -> Row:
         validate_tick(tick)
         if not isinstance(scope_id, str) or not scope_id.strip():
@@ -132,7 +97,7 @@ class UnifiedMemory:
         if episode_id is not None:
             _validate_ids(episode_id=episode_id)
             query.add(episode_id)
-        for _ in range(8):
+        for attempt in range(1, 9):
             state = await self.memory.store.get_expectation_state(scope_id) or {}
             view = state.get("scene", {}) if episode_id is None else state.get("past", {}).get(episode_id, {})
             verdict = _check(view, claims) if claims else None
@@ -144,20 +109,22 @@ class UnifiedMemory:
                     query.update((subject, value))
             now = self.clock.now_utc()
             ready = list(ready_prospects(state, now=now, tick=tick))
-            if automatic and not query and not ready and not state.get("goals", {}).get("active"):
-                # With no source of a first wave, only live context can surface.
-                # Avoid materializing the entire archive on each quiet heartbeat.
-                rows = list(_facts(state.get("scene", {}), zone="scene"))
-            else:
-                rows = [*_episodes(state), *_experience(state, automatic=automatic), *ready]
-            if routing:
-                # The scene can also project a synthetic lead into episodic associations.
-                rows = [row for row in rows if row["source"] != "synthetic"]
-            entries: dict[str, Row] = {}
+            quiet = automatic and not query and not ready and not state.get("goals", {}).get("active")
+            rows = collect(
+                state, _facts(state.get("scene", {}), zone="scene"), _archive(state), ready,
+                automatic=automatic, quiet=quiet, coordinated=coordinated, routing=routing,
+            )
+            matches: list[Row] = []
+            overflow = False
             if routing and query:
-                matches = await self.memory.store.find_memory_entries(scope_id, sorted(query), limit=limit * 2)
-                bind_sources(rows, matches, query)
-                entries = {entry["source"]["source_id"]: entry for entry in matches}
+                matches = await self.memory.store.find_memory_entries(
+                    scope_id, sorted(query), limit=INDEX_LIMIT + 1 if coordinated else limit * 2,
+                )
+                if coordinated and len(matches) > INDEX_LIMIT:
+                    overflow = True
+                    matches = matches[:INDEX_LIMIT]
+            integrate(rows, matches, query, coordinated=coordinated and routing)
+            entries = {entry["source"]["source_id"]: entry for entry in matches}
             working, attention = attend(
                 rows, query=query, evidence=evidence, episode_id=episode_id, verdict=verdict,
                 limit=limit, now=now, automatic=automatic, chem=chem,
@@ -169,7 +136,7 @@ class UnifiedMemory:
                         scope_id, (), source_ids=sorted(missing), limit=len(missing),
                     )
                     entries.update({entry["source"]["source_id"]: entry for entry in extra})
-                if query or missing:
+                if query or missing or coordinated:
                     current = await self.memory.store.get_expectation_state(scope_id) or {}
                     if state.get("rev") != current.get("rev"):
                         continue  # A concurrent reset or revision invalidates this join.
@@ -177,7 +144,13 @@ class UnifiedMemory:
                     item.pop("route_matches", None)
                     if "source_id" in item and item["source_id"] in entries:
                         enrich(item, entries[item["source_id"]])
-            return {"revision": state.get("rev", 0), "probe": verdict, "working": working, "attention": attention}
+            packet: Row = {"revision": state.get("rev", 0), "probe": verdict, "working": working, "attention": attention}
+            if coordinated:
+                packet["coordination"] = describe(
+                    rows, matches, working, attention, overflow=overflow, attempts=attempt, limit=limit,
+                    indexed=routing and bool(query),
+                )
+            return packet
         raise ExpectationConflict("concurrent changes during routed recall")
 
     async def dream(
