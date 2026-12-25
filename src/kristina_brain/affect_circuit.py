@@ -138,6 +138,7 @@ class Frame:
     recalled: tuple[str, ...]
     without_stimulus: Probe
     with_stimulus: Probe
+    threshold: float = 0.62
 
 
 def _gains(name: str) -> dict[str, float]:
@@ -255,7 +256,8 @@ class _Recall:
 
 
 def _probe(
-    axes: Mapping[str, Axis], cells: Mapping[str, Cell], binding: Binding, step: Step, *, stimulated: bool
+    axes: Mapping[str, Axis], cells: Mapping[str, Cell], binding: Binding, step: Step,
+    *, stimulated: bool, remembered_question: bool = False,
 ) -> Probe:
     # Same elapsed time and inherited charge on both paths.
     vec = {k: v.after if stimulated else v.before for k, v in axes.items()}
@@ -271,7 +273,7 @@ def _probe(
     projection = OrganismProjection(
         talk_bias=0.10 * response["affiliation"] - brake,
         share_bias=0.08 * response["exploration"] - brake,
-        ask_bias=0.10 * response["care"] + 0.06 * response["exploration"] - brake,
+        ask_bias=0.10 * response["care"] + 0.06 * response["exploration"] - brake + (0.04 if remembered_question else 0.0),
         be_alone_bias=brake,
         mode_deviations=deviations,
         shifted_modes=(),
@@ -364,6 +366,7 @@ def replay(
                 recalled,
                 _probe(axes, cells, binding, item.step, stimulated=False),
                 _probe(axes, cells, binding, item.step, stimulated=True),
+                threshold,
             )
         )
         last = at
