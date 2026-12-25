@@ -27,11 +27,19 @@ async def note_absence(db: Journal, event: Observation, now: datetime) -> None:
         return
     uid = event.availability.event_id
     scene = await db.object_scene(uid)
+    previous = await db.object_search()
     if (not scene or len(scene["objects"]) < 2 or not await db.latest_scene_is(uid, scene["revision"])
-            or (await db.object_search()).get("scene") == uid):
+            or previous.get("scene") == uid):
         return
     entry = await db.get_memory_entry(db.scope, "mock." + event.id)
     if entry:
+        if previous:
+            original = await db.inspection(previous["scene"])
+            pending = original.get("retry", {})
+            if pending.get("status") in ("pending", "planned", "miss"):
+                pending.update(status="cancelled", reason="scene_changed", at=now.isoformat())
+                pending.pop("next_place", None)
+                await db.save_inspection(previous["scene"], original)
         await db.save_object_search(dict(scene=uid, first=scene["revision"], signal=event.id,
                                          revision=entry["source"]["revision"], at=now.isoformat(),
                                          status="waiting", reason="rest", spent=0.0))
