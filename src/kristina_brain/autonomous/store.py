@@ -79,6 +79,9 @@ class Journal(AsyncSQLiteStateStore):
             db.execute("""CREATE INDEX IF NOT EXISTS autonomous_experience_history ON autonomous_events(
                 json_extract(result,'$.experience.subject'), json_extract(result,'$.experience.turns'))
                 WHERE json_extract(request,'$.type')='lab_observation' AND json_type(result,'$.experience')='object'""")
+            db.execute("""CREATE INDEX IF NOT EXISTS autonomous_response_link
+                ON autonomous_events(json_extract(request,'$.experience_of'))
+                WHERE json_extract(request,'$.experience_of') IS NOT NULL""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -388,6 +391,20 @@ class Journal(AsyncSQLiteStateStore):
             "SELECT result FROM autonomous_events WHERE id=?", (uid,)
         ).fetchone())
         return dict(json.loads(row[0])) if row else {}
+
+    async def linked_response(self, outcome: str) -> dict[str, Any] | None:
+        """Fetch the original response once, never the later copy made at review."""
+        rows = await self._run(lambda db: db.execute(
+            "SELECT id,result FROM autonomous_events WHERE json_extract(request,'$.experience_of')=? LIMIT 2",
+            (outcome,),
+        ).fetchall())
+        if len(rows) != 1:
+            return None
+        uid, result = rows[0]
+        view = json.loads(result).get("experience")
+        if not isinstance(view, dict) or view.get("signal") != uid or view.get("outcome") != outcome:
+            return None
+        return view
 
     async def experience_records(self, group: tuple[str, int] | None = None) -> list[dict[str, Any]]:
         """Latest transition or bounded settled history. A heartbeat is never a new transition."""
