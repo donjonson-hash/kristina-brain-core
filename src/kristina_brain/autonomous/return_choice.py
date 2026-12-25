@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from math import fsum
 from typing import Any
 
 from .experience import _intact
@@ -19,12 +20,23 @@ def _readiness(mood: Row, delta: Row) -> float:
     return project("curiosity") * project("energy") * (1.0 - project("anxiety"))
 
 
+def _bounds(subject: str, gains: list[float]) -> Row:
+    """Exact extrema of the means after omitting any one episode. No memory is removed."""
+    n = len(gains)
+    total = fsum(gains)
+    return dict(object_id=subject, samples=n, mean=round(total / n, 8),
+                positive=sum(g > 0 for g in gains), negative=sum(g < 0 for g in gains),
+                low=round((total - max(gains)) / (n - 1), 8),
+                high=round((total - min(gains)) / (n - 1), 8))
+
+
 async def compare(db: Journal, options: list[Row], mood: Row, revision: int, now: datetime) -> Row | None:
     """Break only a matched impasse. Never treat subsequent exposure as a reward."""
     if len(options) < 2:
         return None
-    count = len(options[0]["evidence"])
-    if count < 2 or any(len(c["evidence"]) != count or c["score"] != options[0]["score"] for c in options):
+    # The old score includes a neutral prior and varies with sample count even at identical cost.
+    counts = {len(c["evidence"]) for c in options}
+    if min(counts) < 2:
         return None
     baseline = _readiness(mood, {})
     bounds = []
@@ -51,11 +63,12 @@ async def compare(db: Journal, options: list[Row], mood: Row, revision: int, now
                 return None
             gain = 0.0 if source["reaction"] == "neutral" else _readiness(mood, signal["delta"]) - baseline
             gains.append(round(gain, 8))
-        bounds.append(dict(object_id=option["object_id"], low=min(gains), high=max(gains)))
+        bounds.append(_bounds(option["object_id"], gains))
 
     assert reference is not None
-    view = dict(baseline=round(baseline, 8), samples=count, turns=reference[0], cost=reference[1], options=bounds)
-    # Require a strictly positive advantage even under the least favourable observed response.
+    view = dict(baseline=round(baseline, 8), samples=next(iter(counts)) if len(counts) == 1 else None,
+                method="leave_one_out", turns=reference[0], cost=reference[1], options=bounds)
+    # Require a strictly positive advantage under every single omission for each object.
     for candidate in bounds:
         if candidate["low"] > max(0.0, *(other["high"] for other in bounds if other is not candidate)):
             return dict(view=view, decision=("attend", "return_gain", candidate["object_id"]), gain=candidate["low"])
