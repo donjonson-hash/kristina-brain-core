@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+from .memory_criteria import calibrated_choice, prune_outcomes
 from .memory_desire import advance
 from .memory_priority import choose
 from .reflection import _latest, plan_review
@@ -66,6 +67,7 @@ async def _select(store: StateStore, scope: str, state: Row, now: datetime) -> t
 
 async def revisit(
     store: StateStore, scope: str, now: datetime, *, mood: Row | None = None, priority: bool = False,
+    criteria: bool = False,
 ) -> Row:
     """At most one revision per quiet pass. Recheck the dialogue on every CAS miss."""
     for _ in range(8):
@@ -92,15 +94,22 @@ async def revisit(
             detail["desire"] = summary
             if records != state.get("private_desires", []):
                 payload["private_desires"] = records
+                prune_outcomes(payload, records)
             if not priority or summary.get("reason") != "clock_before_record":
                 payload.pop("private_priority", None)
+            if not criteria or note or summary["status"] == "defer":
+                if summary.get("reason") != "clock_before_record":
+                    payload.pop("private_comparison", None)
             if priority:
                 if note or summary["status"] == "defer":
                     # A new review takes the whole pass. No stale focus is carried forward.
                     reason = "review_in_progress" if note else summary["reason"]
                     detail["priority"] = {"status": "defer", "reason": reason}
                 else:
-                    choice = choose(records)
+                    if criteria:
+                        choice = await calibrated_choice(store, scope, state, payload, records, dialogue["revision"], now)
+                    else:
+                        choice = choose(records)
                     detail["priority"] = choice
                     if choice["selected"] is not None:
                         payload["private_priority"] = choice["selected"]
