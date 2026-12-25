@@ -110,3 +110,5 @@ PYTHONPATH=src pytest -q tests/test_motive_reexperience.py tests/test_motive_epi
 ```
 
 [Код](../src/kristina_brain/motive_reexperience.py) · [Сценарии](../examples/motive_reexperience.py) · [Тесты](../tests/test_motive_reexperience.py)
+
+Следующий этап — [переоценка личного значения встречи](motive-past-meaning.md).
