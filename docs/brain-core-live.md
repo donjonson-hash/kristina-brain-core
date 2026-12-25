@@ -122,3 +122,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 28](brain-core-content.md) связывает содержание выбранного предмета с откликом и новой оценкой. Команда `python3 run.py content-study` воспроизводит восемь ветвей по две встречи.
 
 [Этап 29](brain-core-semantic.md) различает перефразировку, перемещение и противоречие в прочитанном. Команда `python3 run.py semantic-study` воспроизводит восемь ветвей.
+
+[Этап 30](brain-core-verification.md) проверяет расхождение между прочитанным и наблюдением. Команда `python3 run.py verification-study` воспроизводит десять сценариев.
