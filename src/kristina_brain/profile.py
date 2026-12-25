@@ -119,8 +119,11 @@ class PersonaProfile:
     memory_priority: bool = False
     memory_criteria: bool = False
     memory_pause: bool = False
+    memory_timing: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_timing) is not bool or (self.memory_timing and not self.memory_pause):
+            raise ValueError("memory_timing requires a boolean and enabled memory_pause")
         if type(self.memory_pause) is not bool or (self.memory_pause and not self.memory_criteria):
             raise ValueError("memory_pause requires a boolean and enabled memory_criteria")
         if type(self.memory_criteria) is not bool or (self.memory_criteria and not self.memory_priority):
@@ -253,6 +256,7 @@ class PersonaProfile:
             memory_priority=data.get("memory_priority", False),
             memory_criteria=data.get("memory_criteria", False),
             memory_pause=data.get("memory_pause", False),
+            memory_timing=data.get("memory_timing", False),
             memory_revisit=data.get("memory_revisit", False),
             memory_reflection=data.get("memory_reflection", False),
             memory_reappraisal=data.get("memory_reappraisal", False),

@@ -16,14 +16,18 @@ SCOPE = "writer:reader"
 TOPICS = {"evening": "вечернее чтение", "morning": "утреннее чтение"}
 
 
-async def history(path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=(), pause=False):
-    profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria, memory_pause=pause)
+async def history(
+    path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=(), pause=False,
+    timing=False, registration_hours=0, review_hours=0, arrival_hours=0,
+):
+    profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria, memory_pause=pause,
+                      memory_timing=timing)
     clock = FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
     brain = BrainEngine(AsyncSQLiteStateStore(path), profile=profile, clock=clock)
     rows = []
     await brain.start()
     try:
-        async def observe(topic, verb, rating):
+        async def observe(topic, verb, rating, registration_delay=0):
             name = f"{topic}.{len(rows)}.{clock.now_utc().strftime('%H%M')}"
             text = f"Мы {verb} {TOPICS[topic]}."
             emotion = "warmth" if rating > 0 else "frustration" if rating < 0 else "neutral"
@@ -31,9 +35,11 @@ async def history(path, first, second, *, reverse=False, follow=None, enabled=Tr
                 scope_id=SCOPE, event_id=name, user_input=text, memory_cues=["reading"],
                 explicit_appraisal=Appraisal(emotion, abs(rating) or 0.5, text, "keep", "reading", ""),
             )
+            occurred_at = clock.now_utc()
+            clock.advance(hours=registration_delay)
             await brain.record_memory_source(SCOPE, source=MemorySource(
                 observer_id="writer", author_id="reader", channel="observation", event_id=name,
-                source_id=topic if verb == "отменили" else name, kind="confirmed", occurred_at=clock.now_utc(),
+                source_id=topic if verb == "отменили" else name, kind="confirmed", occurred_at=occurred_at,
             ))
             clock.advance(minutes=5)
 
@@ -59,11 +65,15 @@ async def history(path, first, second, *, reverse=False, follow=None, enabled=Tr
             await rest()
         await rest()
         await rest()
-        for verb, ratings in outcomes:
+        for index, (verb, ratings) in enumerate(outcomes):
             clock.advance(minutes=1)
             for key, value in zip(topics, ratings, strict=True):
                 if value is not None:
-                    await observe(key, verb, value)
+                    delayed = index == 0 and key == topics[1]
+                    clock.advance(hours=arrival_hours if delayed else 0)
+                    await observe(key, verb, value, registration_hours if delayed else 0)
+            if index == 0:
+                clock.advance(hours=review_hours)
             await rest()
         if outcomes:
             await rest()

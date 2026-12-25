@@ -68,7 +68,7 @@ async def _select(store: StateStore, scope: str, state: Row, now: datetime) -> t
 
 async def revisit(
     store: StateStore, scope: str, now: datetime, *, mood: Row | None = None, priority: bool = False,
-    criteria: bool = False, pause: bool = False,
+    criteria: bool = False, pause: bool = False, timing: bool = False,
 ) -> Row:
     """At most one revision per quiet pass. Recheck the dialogue on every CAS miss."""
     for _ in range(8):
@@ -114,7 +114,7 @@ async def revisit(
                 else:
                     if criteria:
                         choice = await calibrated_choice(
-                            store, scope, state, payload, records, dialogue["revision"], now, pause=pause,
+                            store, scope, state, payload, records, dialogue["revision"], now, pause=pause, timing=timing,
                         )
                         if pause:
                             choice["pause"]["silence"] = await follow_silence(store, scope, payload, dialogue, now)
