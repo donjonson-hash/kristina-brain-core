@@ -100,3 +100,5 @@ PYTHONPATH=src pytest -q tests/test_motive_recall_intent.py tests/test_motive_se
 ```
 
 [Модуль](../src/kristina_brain/motive_recall_intent.py) · [Сценарии](../examples/motive_recall_intent.py) · [Тесты](../tests/test_motive_recall_intent.py)
+
+Следующий этап — [выбор конкретной пропущенной встречи](motive-episode-choice.md).
