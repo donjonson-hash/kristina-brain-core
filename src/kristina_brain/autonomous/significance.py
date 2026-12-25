@@ -54,7 +54,7 @@ async def latest_valuation(db: Journal, now: datetime) -> Row:
 
 async def verified_pair(
     db: Journal, subject: str, start: str, end: str, first: int, last: int, now: datetime,
-) -> tuple[Row, Row] | None:
+) -> tuple[Row, Row, datetime] | None:
     """Validate both sources and their order before recall or forward projection."""
     a = await _verified(db, start, first, now)
     b = await _verified(db, end, last, now)
@@ -62,7 +62,7 @@ async def verified_pair(
             or b[1].get("consequence_of") != start
             or datetime.fromisoformat(a[0]["source"]["occurred_at"]) > datetime.fromisoformat(b[0]["source"]["occurred_at"])):
         return None
-    return b
+    return b[0], b[1], datetime.fromisoformat(a[0]["source"]["occurred_at"])
 
 
 async def _candidate(db: Journal, subject: str, since: int, before: int, now: datetime) -> Row | None:

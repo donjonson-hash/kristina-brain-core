@@ -167,7 +167,7 @@ class AutonomousCore:
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
-            "anticipation": await latest_anticipation(self._db, now),
+            "anticipation": await latest_anticipation(self._db, now, night=fast["is_night"]),
             "valuation": await latest_valuation(self._db, now),
             "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,
