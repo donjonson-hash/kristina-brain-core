@@ -6,6 +6,7 @@ from math import fsum
 from typing import Any
 
 from ..memory_coordinator import INDEX_LIMIT
+from . import discovery
 from .attribution import decompose, reference
 from .calibration import correction, errors, period_score
 from .significance import _verified, verified_pair
@@ -97,7 +98,8 @@ async def _calibrate(db: Journal, result: Row, history: list[Row], period: str |
         cal["changed"] = result["decision"] != cal["baseline_decision"]
 
 
-async def _periods(db: Journal, subject: str, current: Row, history: list[Row], night: bool) -> Row:
+async def _periods(db: Journal, subject: str, current: Row, history: list[Row], night: bool,
+                   discover: bool) -> Row:
     """Freeze conditional estimates without reading how long the new encounter will last."""
     branches = {}
     groups: dict[str, list[Row]] = {}
@@ -107,6 +109,8 @@ async def _periods(db: Journal, subject: str, current: Row, history: list[Row], 
         branch = _estimate(dict(object_id=subject), current, group, night)
         if branch["status"] == "predicted":
             await _calibrate(db, branch, group, period)
+            if discover:
+                branch["discovery"] = await discovery.discover(db, subject, period, group)
         branches[period] = {k: v for k, v in branch.items() if k not in ("state", "night", "object_id")}
     return branches
 
@@ -129,27 +133,46 @@ def _selection(f: Row, at: datetime, *, closed: bool, night: bool) -> Row:
     return view
 
 
+def _discovery_view(f: Row, at: datetime, closed: bool, night: bool) -> Row:
+    period = _period((at - datetime.fromisoformat(f["at"])).total_seconds())
+    branch = f["periods"].get(period, {})
+    rule = branch.get("discovery", dict(status="collecting", samples=0, checks=0))
+    view = {k: rule[k] for k in ("status", "samples", "checks", "feature", "threshold") if k in rule}
+    if not closed and rule["status"] == "active":
+        _, offset = discovery.adjustment(rule, f, at)
+        current = dict(night=night, low=round(branch["low"] + offset, 8), high=round(branch["high"] + offset, 8))
+        _decide(current)
+        view.update(expected=round(branch["expected"] + offset, 8), decision=current["decision"], offset=offset)
+    return dict(view, closed=closed)
+
+
 def _score(f: Row, at: datetime, actual: float) -> Row:
     if "periods" not in f:
         return {}
     period = _period((at - datetime.fromisoformat(f["at"])).total_seconds())
-    return dict(period_score=period_score(period, f["periods"].get(period, {}), actual))
+    branch = f["periods"].get(period, {})
+    out = dict(period_score=period_score(period, branch, actual))
+    rule = branch.get("discovery") or {}
+    if rule.get("status") in ("testing", "active"):
+        out["discovery_score"] = discovery.score(rule, f, at, branch["expected"], actual)
+    return out
 
 
 async def anticipate(
     db: Journal, uid: str, subject: str, revision: int, at: datetime, current: Row, night: bool,
-    *, legacy: bool = False, with_reference: bool = True, selective: bool = True,
+    *, legacy: bool = False, with_reference: bool = True, selective: bool = True, discover: bool = True,
 ) -> Row:
     state = await db.get_expectation_state(db.scope) or {}
     since = state.get("scene_cleared_at", 0)
     history = await _history(db, subject, since, revision, at)
-    ref = dict(model=MODEL if selective else PREVIOUS, event_id=uid, object_id=subject, revision=revision, at=at.isoformat())
+    version = discovery.VERSION if discover else (MODEL if selective else PREVIOUS)
+    ref = dict(model=version, event_id=uid, object_id=subject, revision=revision, at=at.isoformat())
     result = _estimate(ref, current, history, night)
     if legacy or history is None or result["status"] != "predicted":
         return result
     await _calibrate(db, result, history)
     if selective:
-        result["periods"] = await _periods(db, subject, current, history, night)
+        result["periods"] = await _periods(db, subject, current, history, night, discover)
     if with_reference:
         result["reference"] = await reference(db, result, history)
     return result
@@ -162,17 +185,17 @@ async def _intact(db: Journal, record: Row, now: datetime) -> bool:
     original = await _verified(db, uid, rev, now)
     if not original or original[1].get("objects") != [f.get("object_id")]:
         return False
-    if f.get("event_id") != uid or f.get("revision") != rev or f.get("model") not in (PREVIOUS, MODEL):
+    if f.get("event_id") != uid or f.get("revision") != rev or f.get("model") not in (PREVIOUS, MODEL, discovery.VERSION):
         return False
     if f.get("at") != datetime.fromisoformat(original[0]["source"]["occurred_at"]).isoformat():
         return False
     if f["status"] != "predicted":
         return "periods" not in f
-    if f["model"] == MODEL and not all(k in f for k in ("calibration", "periods", "reference")):
+    if f["model"] != PREVIOUS and not all(k in f for k in ("calibration", "periods", "reference")):
         return False
     reconstructed = await anticipate(db, uid, f["object_id"], rev, datetime.fromisoformat(f["at"]), f["state"], f["night"],
                                       legacy="calibration" not in f, with_reference="reference" in f,
-                                      selective=f["model"] == MODEL)
+                                      selective=f["model"] != PREVIOUS, discover=f["model"] == discovery.VERSION)
     return reconstructed == f
 
 
@@ -208,6 +231,9 @@ async def latest_anticipation(db: Journal, now: datetime, *, night: bool) -> Row
         view["calibration"] = {k: v for k, v in f["calibration"].items() if k not in ("basis", "tests")}
     if "periods" in f and not record["outcome"]:
         view["selection"] = _selection(f, now, closed=False, night=night)
+        if f["model"] == discovery.VERSION:
+            view["discovery"] = _discovery_view(f, now, False, night)
+            view["current_decision"] = view["discovery"].get("decision", view["selection"]["decision"])
     if record["outcome"] and f["status"] == "predicted":
         view["review"] = dict(status="unavailable")
         uid, last = record["outcome"], record["last"]
@@ -227,10 +253,14 @@ async def latest_anticipation(db: Journal, now: datetime, *, night: bool) -> Row
                     return view
                 if "periods" in f:
                     end = datetime.fromisoformat(item["at"])
+                    scores = _score(f, end, item["value"])
                     if (end != datetime.fromisoformat(seen[0]["source"]["occurred_at"])
                             or end < datetime.fromisoformat(f["at"])
-                            or check.get("period_score") != _score(f, end, item["value"])["period_score"]):
+                            or check.get("period_score") != scores["period_score"]
+                            or check.get("discovery_score") != scores.get("discovery_score")):
                         return view
                     view["selection"] = _selection(f, end, closed=True, night=night)
+                    if f["model"] == discovery.VERSION:
+                        view["discovery"] = _discovery_view(f, end, True, night)
                 view["review"] = check
     return view
