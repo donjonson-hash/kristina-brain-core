@@ -111,3 +111,5 @@ PYTHONPATH=src pytest -q tests/test_motive_past_meaning.py tests/test_motive_ree
 ```
 
 [Код](../src/kristina_brain/motive_past_meaning.py) · [Сценарии](../examples/motive_past_meaning.py) · [Тесты](../tests/test_motive_past_meaning.py)
+
+Следующий этап — [проверка доступности противоречия в момент суждения](motive-hindsight.md).
