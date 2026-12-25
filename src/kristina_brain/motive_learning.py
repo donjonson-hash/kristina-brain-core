@@ -9,10 +9,11 @@ from itertools import groupby
 from math import fsum
 
 from .affect_contour import Frame
+from .ambivalence import Topic
 from .cognitive_autonomy import Binding, Decision, Feeling, Probe
 from .cognitive_input import Fact
 from .farewell_choice import Experience
-from .motive_aftereffect import Reading, Trace, review
+from .motive_aftereffect import Reading, Side, Trace, review
 from .motive_choice import Contrast, compare
 from .personal_value import Perspective, past_value
 from .recovery import Recovery
@@ -117,8 +118,9 @@ class Result:
         return self.timeline[-1].estimate if self.timeline else None
 
 
-def _timeline(trace: Trace, fact: Fact, outcomes: Iterable[Outcome]) -> tuple[Moment, ...]:
-    cut = fact.source.occurred_at
+def _evidence(topic: Topic, side: Side | None, outcomes: Iterable[Outcome], *, cut: datetime,
+              target: tuple[Trace, Fact] | None = None) -> tuple[Evidence, ...]:
+    """One strict historical cut shared by the choice and independent forecast audit."""
     actions: dict[str, Enactment] = {}
     revisions: dict[str, list[Perspective]] = {}
     events: dict[str, Decision] = {}
@@ -128,20 +130,24 @@ def _timeline(trace: Trace, fact: Fact, outcomes: Iterable[Outcome]) -> tuple[Mo
 
     def register(d: Decision) -> None:
         key = d.key
-        if (key.event_id == fact.source.event_id or key.source_id == fact.source.source_id
-                or key.source_revision >= fact.revision
-                or events.setdefault(key.event_id, d) != d or sources.setdefault(key.source_id, d) != d):
+        if target is not None:
+            fact = target[1]
+            if (key.event_id == fact.source.event_id or key.source_id == fact.source.source_id
+                    or key.source_revision >= fact.revision):
+                raise ValueError("current or conflicting historical decision")
+        if events.setdefault(key.event_id, d) != d or sources.setdefault(key.source_id, d) != d:
             raise ValueError("current or conflicting historical decision")
 
-    register(trace.decision)
-    origins.add(trace.before.key.event_id)
+    if target is not None:
+        register(target[0].decision)
+        origins.add(target[0].before.key.event_id)
     receipts: set[str] = set()
     grounds: dict[str, tuple[str, int]] = {}
     for item in outcomes:
         p, row = item.assessment, item.enacted
         if p.known_at >= cut:
             continue
-        if row.trace.before.report.topic != trace.before.report.topic:
+        if row.trace.before.report.topic != topic:
             raise ValueError("different personal context or topic")
         ref = row.action.event.event_id
         if ref not in actions:
@@ -160,19 +166,26 @@ def _timeline(trace: Trace, fact: Fact, outcomes: Iterable[Outcome]) -> tuple[Mo
         if actions[ref] != row or grounds.setdefault(p.basis, (ref, p.version)) != (ref, p.version):
             raise ValueError("conflicting activity or reused grounds")
         revisions[ref].append(p)
-    reserved = set(events) | set(sources) | receipts | {fact.source.event_id, fact.source.source_id}
+    reserved = set(events) | set(sources) | receipts
+    if target is not None:
+        reserved.update((target[1].source.event_id, target[1].source.source_id))
     if set(actions) & reserved or set(grounds) & (reserved | set(actions)):
         raise ValueError("a consequence needs an independent basis")
 
     evidence = []
     for ref, enacted in actions.items():
         latest, value = past_value(enacted.action, revisions[ref], at=cut)
-        if latest is not None and enacted.trace.side == trace.side:
+        if latest is not None and enacted.trace.side == side:
             evidence.append(Evidence(ref, enacted.action.event.at, latest.version, latest.basis, latest.known_at, value))
 
+    return tuple(sorted(evidence, key=lambda e: (e.at, e.action_id)))
+
+
+def _timeline(trace: Trace, fact: Fact, outcomes: Iterable[Outcome]) -> tuple[Moment, ...]:
+    ordered = _evidence(trace.before.report.topic, trace.side, outcomes,
+                        cut=fact.source.occurred_at, target=(trace, fact))
     positive = negative = 0.0
     timeline = []
-    ordered = sorted(evidence, key=lambda e: (e.at, e.action_id))
     for at, simultaneous in groupby(ordered, key=lambda e: e.at):
         batch = tuple(simultaneous)
         plus = fsum(e.value for e in batch if e.value is not None and e.value > 0)

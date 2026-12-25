@@ -99,3 +99,7 @@ PYTHONPATH=src pytest -q tests/test_motive_learning.py tests/test_motive_choice.
 ```
 
 [Модуль](../src/kristina_brain/motive_learning.py) · [Пример](../examples/motive_learning.py) · [Тесты](../tests/test_motive_learning.py)
+
+[Проверка уверенности в выводе](motive-confidence.md) использует те же подтверждённые
+поступки и проверяет прогноз на последующих независимых ситуациях. Индекс уверенности
+хранится отдельно от веса памяти.
