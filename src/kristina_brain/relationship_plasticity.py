@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import groupby
 from typing import Literal
 
-from .affect_circuit import Frame, Probe, Stimulus, Vector, _probe, _replay
+from .affect_circuit import Frame, Probe, Stimulus, Traces, Vector, _probe, _replay
 from .affect_contour import Binding
 from .engine import BrainEngine
 from .reappraisal import Mark, at_time
 from .recall_agents import Catalog, Comparison, Packet, Read, Reference, Request, consider
 
-VERSION = "relationship-plasticity-1"
+VERSION = "relationship-plasticity-2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,16 +46,78 @@ class Evidence:
     version: int
     trust: int
     basis: str | None
+    occurred_at: datetime
+    known_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class Moment:
+    """Concurrent events share the same context. Times are original occurrence times."""
+
+    at: datetime
+    events: tuple[str, ...]
+    positive_mass: float
+    negative_mass: float
+    positive_increment: float
+    negative_increment: float
+    traces: Traces
+
+
+def _bounded(mass: float) -> float:
+    return mass / (2 + mass)
+
+
+def _timeline(ordered: tuple[Evidence, ...]) -> tuple[Moment, ...]:
+    # Sum integer rating points before normalizing. Tie order has no numerical effect.
+    plus = minus = 0
+    positive = negative = 0.0
+    moments = []
+    for at, rows in groupby(ordered, key=lambda e: e.occurred_at):
+        batch = tuple(rows)
+        p = sum(max(0, e.trust - 5) for e in batch)
+        n = sum(max(0, 5 - e.trust) for e in batch)
+        # A contrasting past can increase the impact of NEW evidence only.
+        dp = (p / 5) * (1 + _bounded(minus / 5))
+        dn = (n / 5) * (1 + _bounded(plus / 5))
+        plus += p
+        minus += n
+        positive += dp
+        negative += dn
+        moments.append(
+            Moment(
+                at,
+                tuple(e.event_id for e in batch),
+                p / 5,
+                n / 5,
+                dp,
+                dn,
+                Traces(_bounded(positive), _bounded(negative)),
+            )
+        )
+    return tuple(moments)
 
 
 @dataclass(frozen=True, slots=True)
 class Profile:
     status: Literal["ready", "unrated", "incomplete", "conflict", "stale", "timeout", "error"]
     evidence: tuple[Evidence, ...] = ()
+    timeline: tuple[Moment, ...] = field(init=False)
+
+    def __post_init__(self) -> None:
+        # Identifiers only stabilize the presentation within a simultaneous batch.
+        ordered = tuple(sorted(self.evidence, key=lambda e: (e.occurred_at, e.event_id)))
+        if len({e.event_id for e in ordered}) != len(ordered):
+            raise ValueError("one event cannot be counted twice")
+        object.__setattr__(self, "evidence", ordered)
+        object.__setattr__(self, "timeline", _timeline(ordered))
+
+    @property
+    def traces(self) -> Traces:
+        return self.timeline[-1].traces if self.timeline else Traces()
 
     @property
     def sensitivity(self) -> float:
-        # Two neutral pseudo-observations regularize small histories.
+        """Legacy signed control only, never used to choose the v2 weights."""
         return math.fsum((e.trust - 5) / 5 for e in self.evidence) / (2 + len(self.evidence))
 
 
@@ -65,6 +128,7 @@ class Contrast:
     control: Frame
     adjusted: Frame
     informed: Probe
+    signed_control: Frame
 
 
 async def _estimate(engine: BrainEngine, memory: Comparison, ratings: tuple[Rating, ...]) -> Profile:
@@ -125,6 +189,7 @@ async def _estimate(engine: BrainEngine, memory: Comparison, ratings: tuple[Rati
             continue
         basis_id = view.basis.source_id if view.basis else None
         ids = {sid}
+        known = max(link.registered, view.record.recorded_at)
         if view.basis:
             support = chosen.get(view.basis.source_id)
             if (
@@ -134,11 +199,22 @@ async def _estimate(engine: BrainEngine, memory: Comparison, ratings: tuple[Rati
                 or view.basis.kind not in ("observed", "confirmed")
             ):
                 return Profile("incomplete")
+            known = max(known, support.registered)
             ids.add(view.basis.source_id)
         if ids & (blocked | used):
             return Profile("conflict")
         used.update(ids)
-        evidence.append(Evidence(sid, view.source.event_id, view.version, trust, basis_id))
+        evidence.append(
+            Evidence(
+                sid,
+                view.source.event_id,
+                view.version,
+                trust,
+                basis_id,
+                view.source.occurred_at,
+                known,
+            )
+        )
     return Profile("ready", tuple(evidence)) if evidence else Profile("unrated")
 
 
@@ -171,7 +247,7 @@ async def compare(
     if initial_modes is not None:
         initial_modes = dict(initial_modes)
 
-    def run(sensitivity: float) -> Frame:
+    def run(sensitivity: float | Traces) -> Frame:
         return _replay(
             ledger,
             scope=pair.scope,
@@ -208,7 +284,8 @@ async def compare(
     if profile.status in ("timeout", "stale", "error"):
         # Never carry a ready-question bonus or private fragments past a failed final check.
         memory = Comparison(Packet(q, profile.status), memory.control, memory.control, ())
-    adjusted = run(profile.sensitivity) if profile.sensitivity else control
+    signed_control = run(profile.sensitivity) if profile.sensitivity else control
+    adjusted = run(profile.traces) if profile.traces != Traces() else control
     informed = _probe(
         adjusted.axes,
         adjusted.cells,
@@ -217,4 +294,4 @@ async def compare(
         stimulated=True,
         remembered_question=bool(memory.grounds),
     )
-    return Contrast(profile, memory, control, adjusted, informed)
+    return Contrast(profile, memory, control, adjusted, informed, signed_control)

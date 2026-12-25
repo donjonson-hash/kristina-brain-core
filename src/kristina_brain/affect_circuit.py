@@ -200,16 +200,30 @@ def _packets(item: Stimulus) -> tuple[tuple[Packet, ...], dict[str, float]]:
     return tuple(packets), {k: math.fsum(v) for k, v in currents.items()}
 
 
-def _modulate(item: Stimulus, packet: Packet, sensitivity: float) -> Packet:
-    """Change only addressed edges. Keep the old sign and six-pulse headroom."""
-    direction = {
-        ("warmth", "anxiety"): 1,
-        ("wariness", "anxiety"): -1,
-        ("wariness", "withdrawal_147"): -1,
-    }.get((packet.source, packet.target))
-    if direction is None or item.step.episode.parts[packet.part].focus != item.recipient:
+@dataclass(frozen=True, slots=True)
+class Traces:
+    """Two non-negative pathway strengths. Neither is consent or a risk signal."""
+
+    positive: float = 0.0
+    negative: float = 0.0
+
+    def __post_init__(self) -> None:
+        _unit(self.positive)
+        _unit(self.negative)
+
+
+def _modulate(item: Stimulus, packet: Packet, sensitivity: float | Traces) -> Packet:
+    """A scalar reproduces the signed v1 control only. The two traces never subtract."""
+    edge = packet.source, packet.target
+    if edge == ("warmth", "anxiety"):
+        drive = sensitivity.positive if isinstance(sensitivity, Traces) else sensitivity
+    elif edge in (("wariness", "anxiety"), ("wariness", "withdrawal_147")):
+        drive = sensitivity.negative if isinstance(sensitivity, Traces) else -sensitivity
+    else:
         return packet
-    gain = packet.gain * (1 + direction * 0.25 * sensitivity)
+    if not drive or item.step.episode.parts[packet.part].focus != item.recipient:
+        return packet
+    gain = packet.gain * (1 + 0.25 * drive)
     peak = _PEAK[packet.target, 1 if gain > 0 else -1]
     return Packet(packet.part, packet.source, packet.target, packet.mass, math.copysign(min(abs(gain), peak), gain))
 
@@ -335,10 +349,10 @@ def _replay(
     threshold: float,
     initial_modes: Vector | None,
     target_event: str | None = None,
-    sensitivity: float = 0.0,
+    sensitivity: float | Traces = 0.0,
 ) -> tuple[Frame, ...]:
     """Only the paired experiment supplies a target and a bounded sensitivity."""
-    if not -1 <= sensitivity <= 1:
+    if not isinstance(sensitivity, Traces) and not -1 <= sensitivity <= 1:
         raise ValueError("invalid sensitivity")
     for ref in (scope, observer, recipient):
         _key(ref)

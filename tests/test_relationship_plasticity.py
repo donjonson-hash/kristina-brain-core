@@ -8,7 +8,7 @@ from runpy import run_path
 import pytest
 
 from kristina_brain import MemoryInterpretation
-from kristina_brain.affect_circuit import Risk, _modulate, _packets, replay
+from kristina_brain.affect_circuit import Risk, Traces, _modulate, _packets, replay
 from kristina_brain.affect_contour import Step
 from kristina_brain.affect_shadow import Assessment, Episode
 from kristina_brain.reappraisal import Mark
@@ -25,13 +25,25 @@ async def test_matched_histories_change_currents_and_only_cross_a_nearby_thresho
     table = (await demo["demo"]())["histories"]
     supported, absent, harmed = (table[k] for k in ("support", "no_history", "breach"))
     assert table["repeated_support"]["anxiety"] < supported["anxiety"] < absent["anxiety"] < harmed["anxiety"]
-    assert supported["withdrawal"] < absent["withdrawal"] < harmed["withdrawal"]
+    # The v1 result stays reproducible. In v2 support alone cannot turn down wariness.
+    assert supported["signed_control"]["withdrawal"] < absent["withdrawal"] < harmed["signed_control"]["withdrawal"]
+    assert supported["withdrawal"] == absent["withdrawal"] < harmed["withdrawal"]
     assert supported["scores"]["be_alone"] < absent["scores"]["be_alone"] < harmed["scores"]["be_alone"]
     assert supported["scores"]["share"] > absent["scores"]["share"] > harmed["scores"]["share"]
     assert {row["proposal"] for row in table.values()} == {"none"}
     assert supported["threshold_probe"]["initiative"] == "message"
     assert harmed["threshold_probe"]["initiative"] == "none"
-    assert table["both"]["weights"] == absent["weights"] and len(table["both"]["sources"]) == 2
+    for name in ("both", "reversed", "simultaneous"):
+        mixed = table[name]
+        assert mixed["signed_control"]["weights"] == absent["weights"] and len(mixed["sources"]) == 2
+        assert mixed["weights"] != absent["weights"]
+        assert min(mixed["traces"].values()) > 0
+    assert table["reversed"]["anxiety"] < absent["anxiety"] < table["both"]["anxiety"]
+    assert table["both"]["threshold_probe"]["initiative"] == "none"
+    assert table["reversed"]["threshold_probe"]["initiative"] == "message"
+    assert table["alternating"]["traces"] != table["late_breach"]["traces"]
+    assert table["simultaneous"]["anxiety"] == absent["anxiety"]
+    assert table["simultaneous"]["withdrawal"] > absent["withdrawal"]
 
 
 async def test_rereading_never_becomes_training_and_prior_risk_is_preserved(tmp_path):
@@ -165,7 +177,7 @@ async def test_reappraisal_needs_its_own_basis_and_never_rewrites_the_first_fram
         assert withdrawn.profile.status == "unrated" and withdrawn.control == withdrawn.adjusted
 
 
-@pytest.mark.parametrize("strength", [-1.0, 1.0])
+@pytest.mark.parametrize("strength", [-1.0, 1.0, Traces(1, 1), Traces(1, 0), Traces(0, 1)])
 def test_edge_sign_and_six_pulse_headroom(strength):
     from kristina_brain.affect_circuit import _replay
 
@@ -240,3 +252,90 @@ async def test_incomplete_or_duplicated_versions_do_not_delegate_a_rating(tmp_pa
         wrong = replace(row[2], ref=row[2].ref.model_copy(update={"version": 2}))
         stale = await compare(engine, [signal()], **{**args, "ratings": [wrong]})
         assert stale.profile.status == "stale" and stale.adjusted == stale.control
+
+
+async def test_original_time_beats_identifier_arrival_and_recall_order(tmp_path):
+    async with session(tmp_path / "time.db") as (engine, clock):
+        # s10 sorts before s2, but occurred later. s2 was registered after s10.
+        second = await add(engine, clock, 10, 1)
+        first = await add(engine, clock, 20, 9, occurred_at=NOW - timedelta(days=8))
+        args = await inputs(engine, [second, first])
+        result = await compare(engine, [signal()], **args)
+        reverse = await compare(engine, [signal()], **await inputs(engine, [first, second]))
+        assert result == reverse
+        a, b = result.profile.evidence
+        assert a.occurred_at < b.occurred_at and a.known_at > b.known_at
+        assert result.profile.traces.negative > result.profile.traces.positive > 0
+        rows = [await add(engine, clock, i, score) for i, score in ((2, 9), (11, 1))]
+        renamed = await compare(engine, [signal()], **await inputs(engine, rows))
+        assert renamed.profile.traces == result.profile.traces
+        assert renamed.adjusted.packets == result.adjusted.packets
+
+
+async def test_simultaneous_opposites_share_the_same_prior_context(tmp_path):
+    async with session(tmp_path / "ties.db") as (engine, clock):
+        at = NOW - timedelta(days=8)
+        left = [await add(engine, clock, i, score, occurred_at=at) for i, score in enumerate((9, 1))]
+        right = [await add(engine, clock, i, score, occurred_at=at) for i, score in enumerate((1, 9), 2)]
+        one = await compare(engine, [signal()], **await inputs(engine, left))
+        two = await compare(engine, [signal()], **await inputs(engine, right))
+        assert len(one.profile.timeline) == 1
+        assert one.profile.traces == two.profile.traces == Traces(0.8 / 2.8, 0.8 / 2.8)
+        assert one.adjusted.packets == two.adjusted.packets != one.control.packets
+        a, b = one.adjusted.axes["anxiety"], one.control.axes["anxiety"]
+        assert a.positive == a.negative > b.negative and a.after == b.after
+
+
+async def test_new_weak_support_never_weakens_a_stronger_memory(tmp_path):
+    async with session(tmp_path / "growth.db") as (engine, clock):
+        rows = [await add(engine, clock, i, score) for i, score in enumerate((10, 6, 5, 1, 9, 5))]
+        result = await compare(engine, [signal()], **await inputs(engine, rows))
+        a, b, c, d, e, f = (m.traces for m in result.profile.timeline)
+        assert b.positive > a.positive and b.negative == a.negative == 0
+        assert c == b and e == f
+        assert d.positive == c.positive and d.negative > 0
+        assert e.negative == d.negative and e.positive > d.positive
+        assert result.profile.traces == f
+
+
+async def test_later_reappraisal_rebuilds_sequence_without_moving_the_original(tmp_path):
+    async with session(tmp_path / "reread.db") as (engine, clock):
+        first = await add(engine, clock, 0, 1)
+        second = await add(engine, clock, 1, 1)
+        frozen = await compare(engine, [signal()], **await inputs(engine, [first, second]))
+        basis = await add(engine, clock, 2, 5)
+        clock.set_utc(NOW - timedelta(days=1))
+        note = MemoryInterpretation(
+            source_id="s0",
+            source_revision=first[0].ref.revision,
+            interpretation_id="revised",
+            zone="emotional",
+            meaning_id="revisited",
+            expected_version=1,
+            basis_source_id="s2",
+        )
+        await engine.interpret_memory(PAIR.scope, interpretation=note)
+        review = Rating(first[0].ref, Mark(PAIR.scope, note, clock.now_utc(), Reading(None, Ratings(trust=9)), TOPIC))
+        args = await inputs(engine, [basis, second, first])
+        args["ratings"] = (second[2], review, first[2], review)
+        updated = await compare(engine, [signal()], **args)
+        assert updated.profile.status == "ready"
+        assert [m.events for m in updated.profile.timeline] == [("e0",), ("e1",)]
+        a, b = updated.profile.evidence
+        assert a.basis == "s2" and a.version == 2 and a.known_at > b.known_at
+        assert updated.profile.traces.negative > updated.profile.traces.positive > 0
+        assert frozen.profile.traces.positive == 0 and frozen.profile.evidence[0].version == 1
+        await engine.interpret_memory(
+            PAIR.scope,
+            interpretation=MemoryInterpretation(
+                source_id="s0",
+                source_revision=first[0].ref.revision,
+                interpretation_id="withdraw",
+                zone="emotional",
+                meaning_id=None,
+                expected_version=2,
+            ),
+        )
+        fresh = await inputs(engine, [basis, second, first])
+        withdrawn = await compare(engine, [signal()], **{**fresh, "ratings": args["ratings"]})
+        assert withdrawn.profile.traces == Traces(0, 0.8 / 2.8) and len(withdrawn.profile.timeline) == 1
