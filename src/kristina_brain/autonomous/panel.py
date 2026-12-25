@@ -269,6 +269,9 @@ def _return_choice(last: dict[str, Any]) -> str:
         return ""
     heading = '<section class="synaptic"><h2>Возврат к опыту</h2>'
     view = item.get("return_choice")
+    revision = isinstance(view, dict) and view.get("method") == "leave_one_out"
+    if revision or view is None:
+        heading += "<h3>Пересмотр предпочтения</h3>"
     if view is None:
         return heading + "<p>Сравнение появится, когда одновременно доступны несколько предметов с сопоставимым опытом.</p></section>"
     unavailable = heading + "<p>Данные для сравнения неполны.</p></section>"
@@ -276,7 +279,9 @@ def _return_choice(last: dict[str, Any]) -> str:
         return unavailable
     samples, turns, options = (view.get(k) for k in ("samples", "turns", "options"))
     baseline, cost = view.get("baseline"), view.get("cost")
-    if (type(samples) is not int or samples < 1 or type(turns) is not int or turns < 1
+    if (not revision or samples is not None) and (type(samples) is not int or samples < 1):
+        return unavailable
+    if (type(turns) is not int or turns < 1
             or not isinstance(options, list) or len(options) < 2
             or baseline is None or cost is None or type(baseline) not in (int, float)
             or type(cost) not in (int, float) or not 0 <= baseline <= 1 or not 0 <= cost <= 1):
@@ -293,14 +298,35 @@ def _return_choice(last: dict[str, Any]) -> str:
         bounds = _number(low, signed=True)
         if low != high:
             bounds = f"от {bounds} до {_number(high, signed=True)}"
-        rows.append(f'<div class="metric"><b>{escape(name)}</b><span>{bounds}</span></div>')
+        if revision:
+            n, positive, negative, mean = (option.get(k) for k in ("samples", "positive", "negative", "mean"))
+            if (type(n) is not int or n < 2 or (samples is not None and n != samples)
+                    or type(positive) is not int or type(negative) is not int
+                    or min(positive, negative) < 0 or positive + negative > n
+                    or mean is None or type(mean) not in (int, float) or not low <= mean <= high):
+                return unavailable
+            rows.append(
+                f'<div class="metric"><b>{escape(name)}</b><span>Среднее изменение {_number(mean, signed=True)}</span>'
+                f'<span>Диапазон средних · {bounds}</span></div>'
+                f'<small>Эпизодов — {n} · Повышение — {positive} · Снижение — {negative} · Без изменения — {n - positive - negative}</small>'
+            )
+        else:
+            rows.append(f'<div class="metric"><b>{escape(name)}</b><span>{bounds}</span></div>')
+    summary = f"Пар на предмет — {samples} · "
+    if revision:
+        summary = ""
+        rows.append(
+            "<p>Ядро по очереди исключает из расчёта среднего один эпизод. Все эпизоды остаются в памяти. "
+            "Предмет попадает в фокус, если нижняя граница его диапазона выше нуля и верхних границ всех остальных. "
+            "В других случаях сохраняется пауза.</p>"
+        )
     selected = item.get("selected")
     result = f"В фокусе внимания · {escape(selected)}" if isinstance(selected, str) else "Пауза"
     return (
         f"{heading}<aside><b>{result}</b> · Только внутреннее внимание</aside>"
         f"<p>Прогноз изменения относительно паузы. Исходное значение — {_number(baseline)}. "
         f"Показатель равен произведению любопытства, энергии и (1 − тревога).</p>{''.join(rows)}"
-        f"<small>Пар на предмет — {samples} · Реплик за контакт — {turns} · Стоимость контакта — {_number(cost)}</small></section>"
+        f"<small>{summary}Реплик за контакт — {turns} · Стоимость контакта — {_number(cost)}</small></section>"
     )
 
 
