@@ -64,11 +64,20 @@ async def run(mode: str, db: Path | None) -> None:
         return
     if db is None:
         raise ValueError("Provide --db PATH for a persistent mock world")
-    if mode == "status" and not db.is_file():
+    if mode in ("status", "stop", "monitor") and not db.is_file():
         raise ValueError("Database not found")
     async with AutonomousCore(db) as core:
-        if mode == "status":
-            emit(await core.status())
+        if mode == "stop":
+            await core._db.request_stop()
+            emit({"stop_requested": True})
+            return
+        if mode in ("monitor", "status"):
+            from .live import Scheduler, is_active
+
+            report = await Scheduler(core).view() if mode == "monitor" else await core.status()
+            if sys.platform.startswith("linux"):
+                report["scheduler_active"] = is_active(db)
+            emit(report)
             return
         for number, line in enumerate(sys.stdin, 1):
             if line.strip():
@@ -80,11 +89,22 @@ async def run(mode: str, db: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=f"Brain Core Autonomous {VERSION} (mock only)")
-    parser.add_argument("mode", choices=("demo", "events", "status"))
+    parser.add_argument("mode", choices=("demo", "events", "status", "live", "monitor", "stop"))
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--panel", type=Path, help="HTML dashboard for live mode")
+    parser.add_argument("--interval", type=int, default=60, help="Seconds per heartbeat")
+    parser.add_argument("--timezone", default="Asia/Colombo", help="IANA time zone")
+    parser.add_argument("--ticks", type=int, help="Stop after N live heartbeats (default: continuous)")
     args = parser.parse_args()
+    db = args.db or (Path("runtime/world.db") if args.mode != "demo" else None)
     try:
-        asyncio.run(run(args.mode, args.db))
+        if args.mode == "live" and db is not None:
+            from .live import serve
+
+            panel = args.panel or (db.with_name("panel.html") if args.db is None else db.with_suffix(".html"))
+            asyncio.run(serve(db, panel, args.interval, args.timezone, limit=args.ticks, report=emit))
+        else:
+            asyncio.run(run(args.mode, db))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

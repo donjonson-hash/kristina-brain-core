@@ -34,6 +34,8 @@ class Journal(AsyncSQLiteStateStore):
 
     async def initialize(self) -> None:
         await asyncio.to_thread(_preflight, Path(self.db_path))
+        # Request a WAL sync at every commit in this persistent, low-frequency worker.
+        await self._run(lambda db: db.execute("PRAGMA synchronous=FULL"))
 
         def identify(db: sqlite3.Connection) -> str:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -50,6 +52,10 @@ class Journal(AsyncSQLiteStateStore):
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_sources(
                 id TEXT PRIMARY KEY, event_id TEXT NOT NULL, body TEXT NOT NULL,
                 FOREIGN KEY(event_id) REFERENCES autonomous_events(id) DEFERRABLE INITIALLY DEFERRED)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_runtime(
+                id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, stop INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_ticks(
+                seq INTEGER PRIMARY KEY, data TEXT NOT NULL)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -106,3 +112,41 @@ class Journal(AsyncSQLiteStateStore):
                 "sources": db.execute("SELECT count(*) FROM autonomous_sources").fetchone()[0],
             }
         )
+
+    async def runtime(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute("SELECT data FROM autonomous_runtime WHERE id=1").fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_runtime(self, state: dict[str, Any], *, new_session: bool = False) -> None:
+        data = json.dumps(state, allow_nan=False)
+
+        def save(db: sqlite3.Connection) -> None:
+            db.execute(
+                """INSERT INTO autonomous_runtime(id,data) VALUES(1,?)
+                ON CONFLICT(id) DO UPDATE SET data=excluded.data, stop=CASE WHEN ? THEN 0 ELSE stop END""",
+                (data, new_session),
+            )
+
+        await self._run(save)
+
+    async def stop_requested(self) -> bool:
+        row = await self._run(lambda db: db.execute("SELECT stop FROM autonomous_runtime WHERE id=1").fetchone())
+        return bool(row and row[0])
+
+    async def request_stop(self) -> None:
+        await self._run(lambda db: db.execute("UPDATE autonomous_runtime SET stop=1 WHERE id=1"))
+
+    async def log_tick(self, seq: int, snapshot: dict[str, Any]) -> None:
+        data = json.dumps(snapshot, allow_nan=False)
+
+        def write(db: sqlite3.Connection) -> None:
+            db.execute("INSERT INTO autonomous_ticks VALUES(?,?)", (seq, data))
+            db.execute("DELETE FROM autonomous_ticks WHERE seq<=?", (seq - 2880,))
+
+        await self._run(write)
+
+    async def recent(self, limit: int = 60) -> list[dict[str, Any]]:
+        rows = await self._run(
+            lambda db: db.execute("SELECT data FROM autonomous_ticks ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
+        )
+        return [json.loads(row[0]) for row in reversed(rows)]
