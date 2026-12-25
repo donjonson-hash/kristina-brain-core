@@ -12,7 +12,7 @@ from typing import Any
 
 from . import VERSION, AutonomousCore
 
-EXPERIMENTS = ("significance", "valuation", "anticipation", "calibration", "attribution", "selective", "discovery")
+EXPERIMENTS = ("significance", "valuation", "anticipation", "calibration", "attribution", "selective", "discovery", "sleep-study")
 
 
 def emit(data: dict[str, Any]) -> None:
@@ -61,7 +61,9 @@ async def run(mode: str, db: Path | None) -> None:
     if mode in EXPERIMENTS:
         if db is not None:
             raise ValueError("Experiments run only in fresh temporary worlds")
-        if mode == "discovery":
+        if mode == "sleep-study":
+            from .experiment14 import experiment
+        elif mode == "discovery":
             from .experiment13 import experiment
         elif mode == "selective":
             from .experiment12 import experiment

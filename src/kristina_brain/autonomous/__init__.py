@@ -156,6 +156,13 @@ class AutonomousCore:
         impulse = await advance_interest(self._db, memory, fast, now, seq)
         previous = await self._db.private_intentions()
         decision = await consider_wishes(self._db, memory, fast, now, seq)
+        # Both samples belong to this transaction. The first already includes quiet recovery.
+        consolidation = {}
+        if sleep.get("ran"):
+            consolidation["consolidation"] = dict(
+                epoch=hm["sleep_epoch"], before=beat["homeostasis"]["rails"]["v_cognitive"],
+                after=hm["rails"]["v_cognitive"], outcomes=sleep["outcomes_used"],
+            )
         return {
             "status": "tick",
             "mood": beat["mood"],
@@ -165,6 +172,7 @@ class AutonomousCore:
             "sleep_epoch": hm["sleep_epoch"],
             "rails": hm["rails"],
             "sleep": bool(sleep.get("ran")),
+            **consolidation,
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
             "anticipation": await latest_anticipation(self._db, now, night=fast["is_night"]),

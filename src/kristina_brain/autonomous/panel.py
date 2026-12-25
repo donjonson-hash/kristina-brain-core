@@ -509,6 +509,41 @@ def _discovery(last: dict[str, Any]) -> str:
     return heading + body + '</section>'
 
 
+def _consolidation(state: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Only show same-tick telemetry saved with the last completed sleep."""
+    heading = '<section class="synaptic"><h2>Сон и опыт</h2>'
+    item = state.get("last_consolidation")
+    if item is None:
+        note = ("Для последней консолидации нет замеров до и после."
+                if state["sleeps"] else "Консолидаций пока не было.")
+        return f"{heading}<p>{note}</p></section>"
+
+    unavailable = heading + '<p>Данные последней консолидации неполны.</p></section>'
+    if (
+        not isinstance(item, dict)
+        or not isinstance(item.get("at"), str)
+        or type(item.get("epoch")) is not int or item["epoch"] < 1
+        or type(item.get("outcomes")) is not int or item["outcomes"] < 0
+        or not all(type(item.get(k)) in (float, int) and 0 <= item[k] <= 1 for k in ("before", "after"))
+    ):
+        return unavailable
+    try:
+        if datetime.fromisoformat(item["at"]).tzinfo is None:
+            return unavailable
+        stamp = local(item["at"])
+    except (ValueError, OverflowError):
+        return unavailable
+    before, after = item["before"], item["after"]
+    return (
+        f'{heading}<p>Последняя консолидация · {stamp} · цикл № {item["epoch"]}</p>'
+        f'<div class="metric"><span>Когнитивный ресурс до и после</span>'
+        f'<b>{_number(before)} → {_number(after)}</b></div>'
+        f'<div class="metric"><span>Изменение ресурса</span><b>{_number(after - before, signed=True)}</b></div>'
+        f'<div class="metric"><span>Исходы, учтённые при обучении</span><b>{item["outcomes"]}</b></div>'
+        '<p>Оба замера сделаны на одном такте. По ним нельзя судить о точности прогноза.</p></section>'
+    )
+
+
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     """Render the latest contact measurement without exporting the source observation."""
     item = last.get("valuation")
@@ -620,7 +655,7 @@ def render(state: dict[str, Any]) -> str:
     )
     waiting = state["awaiting"]
     facts = [
-        ("Режим", "Модельный сон" if last["night"] else "Бодрствование"),
+        ("Режим", "Ночной" if last["night"] else "Дневной"),
         ("Настроение", _label(last["mood"])),
         ("Возврат к теме", _label(last["revisit"])),
         ("Приоритет", _label(last["priority"])),
@@ -642,10 +677,11 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}<div class="grid">
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}
+{_consolidation(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}
-<aside>Модельный сон следует ночному расписанию. Ядро обрабатывает накопленный опыт во время консолидации. Она может пройти один раз за много ночных тактов.</aside>
+<aside>Ночной режим определяется расписанием. Ядро может обработать накопленный опыт один раз за много ночных тактов.</aside>
 </section></div><footer>Первый запуск · {local(state["started_at"])} · {escape(zone.key)} · Панель обновляется каждые 10 с</footer>
 </main><script>{_AGE}</script></html>"""
