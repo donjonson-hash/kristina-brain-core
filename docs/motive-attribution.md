@@ -93,3 +93,5 @@ PYTHONPATH=src pytest -q tests/test_motive_attribution.py tests/test_motive_disc
 Локальная SQLite в памяти, синтетические подтверждения доставки, без сети и LLM.
 
 [Реализация](../src/kristina_brain/motive_attribution.py) · [Сценарии](../examples/motive_attribution.py) · [Тесты](../tests/test_motive_attribution.py)
+
+Следующий этап — [личное признание и желание судить об Алексе справедливее](motive-fairness.md).
