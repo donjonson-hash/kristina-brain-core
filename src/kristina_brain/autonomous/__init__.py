@@ -18,6 +18,7 @@ from .impulse import advance_interest
 from .observations import observe
 from .opportunity import seek
 from .private_intention import consider_wishes
+from .significance import latest_valuation
 from .store import Journal
 from .synaptic import SynapticAgents
 
@@ -165,6 +166,7 @@ class AutonomousCore:
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
+            "valuation": await latest_valuation(self._db, now),
             "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,
             "private_intention": decision,

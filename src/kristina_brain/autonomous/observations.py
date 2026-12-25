@@ -8,6 +8,7 @@ from ..appraisal import Appraisal
 from ..provenance import MemorySource
 from . import mock
 from .significance import subject_of
+from .valuation import measure_contact
 
 if TYPE_CHECKING:
     from . import AutonomousCore
@@ -68,6 +69,11 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
             scope, expectation_id=event.resolves, outcome_event_id=event.id, outcome="occurred",
         )
 
+    extra = {}
+    after = turn["fast_state"]["state"]
+    if event.contact_turns is not None and subject:
+        extra["valuation"] = await measure_contact(core, subject, event.id, event.contact_turns, at)
+        after = (await brain.emotions.get_emotional_state(scope))["state"]
     notes = (await brain.memory_source(scope, source_id=source_id))["interpretations"]
     state = await core._db.get_expectation_state(scope) or {}
     return {
@@ -75,7 +81,8 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
         "source_id": source_id,
         "at": at.isoformat(),
         "before": before,
-        "after": turn["fast_state"]["state"],
+        "after": after,
+        **extra,
         "zones": [n["zone"] for n in notes],
         "valences": [n.get("valence") for n in notes if n["zone"] == "emotional"],
         "keys": len(state.get("revisit_keys", [])),

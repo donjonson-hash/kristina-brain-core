@@ -8,6 +8,7 @@ from typing import Any
 from ..memory_coordinator import INDEX_LIMIT
 from ..routing import active_zones, enrich
 from .store import Journal
+from .valuation import checked
 
 Row = dict[str, Any]
 
@@ -36,10 +37,26 @@ async def subject_of(db: Journal, uid: str, now: datetime) -> str:
     raise ValueError("A consequence requires a verified single-object presentation")
 
 
+async def latest_valuation(db: Journal, now: datetime) -> Row:
+    record = await db.contact_record()
+    if not record:
+        return dict(status="idle")
+    scene = await db.object_scene(record["scene"])
+    state = await db.get_expectation_state(db.scope) or {}
+    if not scene or scene["revision"] <= state.get("scene_cleared_at", 0):
+        return dict(status="idle")
+    a = await _verified(db, record["scene"], scene["revision"], now)
+    b = await _verified(db, record["outcome"], record["revision"], now)
+    if not a or not b or a[1].get("objects") != [record["object_id"]] or "contact_turns" not in b[1]:
+        return dict(status="unavailable")
+    return checked(record, b[1], record["object_id"], record["revision"]) or dict(status="unavailable")
+
+
 async def _candidate(db: Journal, subject: str, since: int, before: int, now: datetime) -> Row | None:
     # Equal window per object. Never let an unrelated object's activity evict its peers.
     history = await db.consequences(subject, since, before, INDEX_LIMIT)
     evidence: list[Row] = []
+    measured_history = False
     for start, end, first, last in history:
         a = await _verified(db, start, first, now)
         b = await _verified(db, end, last, now)
@@ -47,6 +64,14 @@ async def _candidate(db: Journal, subject: str, since: int, before: int, now: da
                 or b[1].get("consequence_of") != start
                 or datetime.fromisoformat(a[0]["source"]["occurred_at"]) > datetime.fromisoformat(b[0]["source"]["occurred_at"])):
             return None
+        if "contact_turns" in b[1]:
+            measured_history = True
+            measured = checked(await db.contact_record(end), b[1], subject, last)
+            if not measured:
+                return None
+            if measured["status"] == "measured":
+                evidence.append(dict(scene=start, outcome=end, valence=measured["value"], basis=measured["model"]))
+            continue
         notes = [n for n in b[0]["interpretations"] if n["zone"] == "emotional"]
         value = 0.0
         if notes:
@@ -58,6 +83,11 @@ async def _candidate(db: Journal, subject: str, since: int, before: int, now: da
         elif b[1]["reaction"] != "neutral":
             return None
         evidence.append(dict(scene=start, outcome=end, valence=value))
+    # An externally supplied label cannot reverse a measured history.
+    if measured_history:
+        evidence = [e for e in evidence if "basis" in e]
+        if not evidence:
+            return None
     values = [e["valence"] for e in evidence]
     return dict(object_id=subject, positive=sum(v > 0 for v in values), negative=sum(v < 0 for v in values),
                 neutral=values.count(0), score=round(fsum(values) / (1 + len(values)), 6), evidence=evidence)
