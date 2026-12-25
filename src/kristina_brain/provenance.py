@@ -167,7 +167,7 @@ class MemoryJournal:
             raise ValueError("scope_id must be non-empty")
         return await self.store.get_expectation_state(scope_id) or {}
 
-    async def record(self, scope_id: str, source: MemorySource) -> Row:
+    async def record(self, scope_id: str, source: MemorySource, *, reflect: bool = False) -> Row:
         source = MemorySource.model_validate(source)
         request = source.model_dump(mode="json")
         for _ in range(8):
@@ -180,8 +180,24 @@ class MemoryJournal:
             dialogue = await self.store.get_dialogue_state(scope_id) or {}
             revision = _anchor(state, dialogue, source)
             record = {**request, "schema_version": 1, "revision": revision}
-            notes, cues = route(record, dialogue, self.clock.now_utc())
+            now = self.clock.now_utc()
+            notes, cues = route(record, dialogue, now)
             options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}
+            extra: Row = {}
+            if reflect and source.channel == "observation" and notes:
+                from .reflection import register_claim
+
+                signal = dialogue["_memory_signals"]["observation"].get("claim")
+                if signal:
+                    review, note = await register_claim(
+                        self.store, scope_id, {"source": record, "interpretations": notes}, cues, signal, now,
+                    )
+                    extra["reflection"] = review
+                    if note:
+                        options["memory_review"] = note
+                        state = {**state, "reflection_basis_revision": revision}
+                else:
+                    extra["reflection"] = {"status": "defer", "reason": "no_claim"}
             heads = {
                 **state.get("source_heads", {}), "observer_id": source.observer_id,
                 source.channel: {k: record[k] for k in ("source_id", "event_id", "kind", "revision")},
@@ -190,7 +206,7 @@ class MemoryJournal:
                 scope_id, {**state, "source_heads": heads}, expected_rev=state.get("rev", 0),
                 expected_dialogue_revision=dialogue["revision"], memory_write=record, **options,
             ):
-                return {"applied": True, "source": record}
+                return {"applied": True, "source": record, **extra}
         raise ExpectationConflict("concurrent changes while recording the source")
 
     async def interpret(self, scope_id: str, note: MemoryInterpretation) -> Row:
@@ -203,7 +219,9 @@ class MemoryJournal:
             if not entry or entry["source"]["revision"] != note.source_revision:
                 raise ExpectationConflict("missing or stale source in this relationship")
             history = entry["interpretations"]
-            if note.interpretation_id.startswith("auto.v1.") and any(n.get("router_version") for n in history):
+            if note.interpretation_id.startswith("auto.reflect.") or (
+                note.interpretation_id.startswith("auto.v1.") and any(n.get("router_version") for n in history)
+            ):
                 raise ExpectationConflict("automatic interpretation IDs are reserved")
             for previous in history:
                 if previous["interpretation_id"] == note.interpretation_id:

@@ -79,6 +79,7 @@ from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
 from .reappraisal import reconsider
+from .reflection import claim_signal
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -913,6 +914,8 @@ class BrainEngine:
                 )
             # Only a completed ingest can become evidence. Publish it as the final write.
             signals = sense(user_input, labels, reaction=reaction) if routing else None
+            if profile.memory_reflection and signals is not None and (claim := claim_signal(scope_id, user_input)):
+                signals["claim"] = claim
             if (profile.memory_reappraisal and signals is not None and reaction in {"warmth", "frustration"}
                     and type(intensity) in (int, float) and 0 <= intensity <= 1):
                 signals["valence"] = intensity if reaction == "warmth" else -intensity
@@ -1673,8 +1676,10 @@ class BrainEngine:
         self, scope_id: str, *, expectation_id: str, outcome_event_id: str, outcome: str,
     ) -> dict[str, Any]:
         """Связать наблюдение с открытым ожиданием. Неопределённость оставляет его открытым."""
+        profile = await self.profile_for(scope_id)
         return await self._expectation_memory.resolve(
             scope_id, expectation_id=expectation_id, outcome_event_id=outcome_event_id, outcome=outcome,
+            reflect_at=self.clock.now_utc() if profile.memory_reflection else None,
         )
 
     @_uses_scope("scope_id")
@@ -1755,7 +1760,8 @@ class BrainEngine:
     @_uses_scope("scope_id")
     async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
         """Register an immutable reference to the latest observation or delivered reply."""
-        return await self._journal.record(scope_id, source)
+        profile = await self.profile_for(scope_id)
+        return await self._journal.record(scope_id, source, reflect=profile.memory_reflection)
 
     @_uses_scope("scope_id")
     async def interpret_memory(

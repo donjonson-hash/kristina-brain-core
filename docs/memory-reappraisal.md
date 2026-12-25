@@ -29,3 +29,5 @@ For a surviving message with score c and current solitude drive s, compare A = m
 | Otherwise | Keep the proposal | Usual checks |
 
 Reflect and defer do not enqueue work or promise later delivery. The next tick decides again. The `without` map removes each contributing event in turn with all other inputs fixed. It measures the extra decision step only. Past effects already present in the emotional state remain in both arms. Final authority stays with `effective_decision` and a confirmed reservation. Internal IDs and scores belong outside user-facing text.
+
+For optional event-driven revisions without a host-supplied rating, see [Memory reflection](memory-reflection.md).

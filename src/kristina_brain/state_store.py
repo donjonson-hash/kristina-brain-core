@@ -238,6 +238,7 @@ class StateStore(Protocol):
         memory_write: Mapping[str, Any] | None = None,
         memory_notes: Sequence[Mapping[str, Any]] = (),
         memory_cues: Sequence[str] = (),
+        memory_review: Mapping[str, Any] | None = None,
         clear_sources: bool = False,
     ) -> bool:
         """Атомарно сверяет ревизии и при необходимости дописывает запись памяти или очищает архив пары."""
@@ -478,7 +479,7 @@ def _memory_insert(
 
 def _memory_batches(
     scope_id: str, record: Mapping[str, Any] | None, notes: Sequence[Mapping[str, Any]],
-    cues: Sequence[str], *, postgres: bool = False,
+    cues: Sequence[str], *, review: Mapping[str, Any] | None = None, postgres: bool = False,
 ) -> dict[str, list[tuple[Any, ...]]]:
     """Insert in dependency order, batching identical statements for asyncpg."""
     batches: dict[str, list[tuple[Any, ...]]] = {}
@@ -502,6 +503,15 @@ def _memory_batches(
         markers = "$1, $2, $3, $4" if postgres else "?, ?, ?, ?"
         sql = f"INSERT INTO brain_memory_cues(scope_id, source_id, cue, revision) VALUES ({markers})"
         batches[sql] = [(scope_id, source_id, cue, revision) for cue in sorted(set(cues))]
+    # A correction can append one historical reading in this same transaction.
+    # Its old source must never acquire the new observation's index keys.
+    if review is not None:
+        if (not record or record.get("channel") != "observation" or review.get("zone") != "emotional"
+                or review.get("basis_source_id") != record["source_id"] or review["source_id"] == record["source_id"]
+                or review["source_revision"] >= record["revision"]):
+            raise ValueError("review must cite the incoming source and revise a prior observation")
+        sql, args = _memory_insert(scope_id, review, postgres=postgres)
+        batches.setdefault(sql, []).append(args)
     return batches
 
 
@@ -1974,13 +1984,14 @@ class AsyncSQLiteStateStore:
         memory_write: Mapping[str, Any] | None = None,
         memory_notes: Sequence[Mapping[str, Any]] = (),
         memory_cues: Sequence[str] = (),
+        memory_review: Mapping[str, Any] | None = None,
         clear_sources: bool = False,
     ) -> bool:
-        if clear_sources and (memory_write is not None or memory_notes or memory_cues):
+        if clear_sources and (memory_write is not None or memory_notes or memory_cues or memory_review is not None):
             raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues)
+        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues, review=memory_review)
 
         def _op(conn: sqlite3.Connection) -> bool:
             with _write(conn):
