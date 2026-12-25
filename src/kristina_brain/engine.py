@@ -70,6 +70,7 @@ from .learning import (
 )
 from .llm_provider import LLMProvider
 from .memory import UnifiedMemory, validate_tick
+from .memory_pause import register_decline
 from .modes import AsyncOrganismModes, OrganismProjection
 from .neuro import DEFAULT_SYNAPSE_WEIGHTS, NeuromodulatorField, SynapticGraphEngine
 from .pacing import ResponsePacingEngine
@@ -1264,7 +1265,7 @@ class BrainEngine:
             if profile.memory_revisit and not commit_proactive_send and not labels and memory_tick is None:
                 rest = await revisit(
                     self.store, scope_id, utc_now, mood=fast_state["state"] if profile.memory_desire else None,
-                    priority=profile.memory_priority, criteria=profile.memory_criteria,
+                    priority=profile.memory_priority, criteria=profile.memory_criteria, pause=profile.memory_pause,
                 )
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
@@ -1326,6 +1327,22 @@ class BrainEngine:
                 reservation_id = slot["reservation_id"]
             else:
                 effective = AutonomousDecision(action="none", intention=None, score=0.0, reason=slot["reason"])
+
+        if profile.memory_pause and memory is not None and commit_proactive_send:
+            reading = memory["reappraisal"]
+            status = "no_proposal" if effective.reason in {"impulse_too_weak", "no_desire", "wants_space"} else "blocked"
+            receipt: dict[str, Any] = {"status": status, "reason": effective.reason}
+            if reading["control"] == "message" and reading["changed"]:
+                if reading["choice"] == "decline" and effective.reason == "memory_decline":
+                    receipt = await register_decline(
+                        self.store, scope_id, affect, utc_now, memory, (dialogue_state or {}).get("revision", 0),
+                        self._decision(profile).max_proactive_per_24h,
+                    )
+                else:
+                    receipt = {"status": "undecided", "reason": effective.reason}
+            elif reading["control"] == "message":
+                receipt = {"status": "reserved" if reservation_id else "blocked", "reason": effective.reason}
+            memory["priority"] = {"status": "defer", "reason": "outreach_tick", "pause": {"silence": receipt}}
 
         for_llm = fast_state["for_llm"]
         if dual_clock["prompt_line"]:

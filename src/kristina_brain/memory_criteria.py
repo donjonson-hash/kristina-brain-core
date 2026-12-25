@@ -30,7 +30,7 @@ def _valid(sample: Row, decisions: dict[str, Row]) -> bool:
                for key, support in sample["support"].items())
 
 
-async def _observe(
+async def _paired(
     store: StateStore, scope: str, trial: Row, old: dict[str, Row], new: dict[str, Row], now: datetime,
 ) -> Row | None:
     """Admit exactly one new, independent observation per side in the same interval."""
@@ -49,7 +49,7 @@ async def _observe(
         fresh.append(added[0])
         support[key] = after
     ids = [item["source_id"] for item in fresh]
-    if ids[0] == ids[1] or new[selected]["compared_new_sources"] != ids[:1]:
+    if ids[0] == ids[1]:
         return None
     sources = await store.find_memory_entries(scope, (), source_ids=ids, limit=2)
     since = datetime.fromisoformat(trial["at"])
@@ -60,8 +60,6 @@ async def _observe(
     ):
         return None
     difference = round(fresh[0]["valence"] - fresh[1]["valence"], 8)
-    if abs(difference) <= NOISE:
-        return None
     return {"choice": trial, "observed_at": now.isoformat(), "outcomes": ids,
             "difference": difference, "support": support}
 
@@ -72,18 +70,18 @@ def _last(records: list[Row]) -> dict[str, Row]:
 
 def prune_outcomes(payload: Row, records: list[Row]) -> None:
     """A withdrawal also retires its lessons when learning is temporarily off."""
-    if "private_outcomes" not in payload:
-        return
     current = _last(records)
-    remaining = [s for s in payload["private_outcomes"] if _valid(s, current)]
-    if remaining:
-        payload["private_outcomes"] = remaining
-    else:
-        payload.pop("private_outcomes")
+    for key in ("private_outcomes", "private_waits"):
+        remaining = [s for s in payload.get(key, []) if _valid(s, current)]
+        if remaining:
+            payload[key] = remaining
+        else:
+            payload.pop(key, None)
 
 
 async def calibrated_choice(
     store: StateStore, scope: str, state: Row, payload: Row, records: list[Row], revision: int, now: datetime,
+    *, pause: bool = False,
 ) -> Row:
     """Plan updates in the caller's payload. No writes outside the quiet transaction."""
     old = _last(state.get("private_desires", []))
@@ -91,8 +89,9 @@ async def calibrated_choice(
     history: list[Row] = payload.get("private_outcomes", [])
     trial = state.get("private_comparison")
     if trial and old != current and state.get("private_priority") == trial["pair"][0]:
-        sample = await _observe(store, scope, trial, old, current, now)
-        if sample:
+        sample = await _paired(store, scope, trial, old, current, now)
+        if (sample and abs(sample["difference"]) > NOISE
+                and current[trial["pair"][0]]["compared_new_sources"] == sample["outcomes"][:1]):
             history = [*history, sample][-WINDOW:]
             payload["private_outcomes"] = history
 
@@ -110,4 +109,44 @@ async def calibrated_choice(
         "fixed_rule": _rank(choice["scores"]),
         "last_outcome": {k: v for k, v in history[-1].items() if k != "support"} if history else None,
     }
+    if pause:
+        choice["pause"] = {"attention": await _review_wait(
+            store, scope, payload, old, current, choice, now, revision,
+        )}
     return choice
+
+
+async def _review_wait(
+    store: StateStore, scope: str, payload: Row, old: dict[str, Row], current: dict[str, Row],
+    choice: Row, now: datetime, revision: int,
+) -> Row:
+    """Estimate how often a previously open comparison became clearer. No reward for a lost option."""
+    prior = payload.get("private_wait")
+    history: list[Row] = payload.get("private_waits", [])
+    if prior and old != current:
+        sample = await _paired(store, scope, prior, old, current, now)
+        if sample:
+            # Reuse the original margin. A change of criterion cannot masquerade as new information.
+            scores = {k: current[k]["score"] for k in prior["pair"] if current[k]["choice"] == "intend"}
+            result = _rank(scores, prior["margin"])
+            status = ("narrowed" if len(scores) < 2 else
+                      "clarified" if result["selected"] is not None else "still_open")
+            sample.pop("difference")  # Neither side was selected. There is no signed reward.
+            sample.update(status=status, remaining=sorted(scores), lead=result["lead"], alternative="unknown")
+            history = [*history, sample][-WINDOW:]
+            payload["private_waits"] = history
+
+    eligible = choice["status"] == "unresolved" and len(choice["scores"]) == 2
+    if not eligible:
+        payload.pop("private_wait", None)
+    elif not prior or old != current:
+        payload["private_wait"] = {
+            "pair": sorted(choice["scores"]), "at": now.isoformat(), "revision": revision,
+            "margin": choice["criteria"]["required_lead"], "lead": choice["lead"],
+        }
+    counts = {key: sum(s["status"] == key for s in history) for key in ("clarified", "narrowed", "still_open")}
+    return {
+        "status": "waiting" if eligible else "inactive", "counts": counts,
+        "clarified_fraction": round(counts["clarified"] / len(history), 8) if history else None,
+        "last": {k: v for k, v in history[-1].items() if k != "support"} if history else None,
+    }
