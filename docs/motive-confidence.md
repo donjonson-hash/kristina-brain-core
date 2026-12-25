@@ -94,3 +94,6 @@ PYTHONPATH=src pytest -q tests/test_motive_confidence.py tests/test_motive_learn
 Рабочие чаты, генераторы и сеть не задействуются.
 
 [Модуль](../src/kristina_brain/motive_confidence.py) · [Пример](../examples/motive_confidence.py) · [Тесты](../tests/test_motive_confidence.py)
+
+[Самостоятельный пересмотр](motive-reconsideration.md) проверяет, может ли ядро
+признать возможную ошибку обобщения и независимо испытать более узкий прогноз.

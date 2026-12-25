@@ -24,10 +24,13 @@ class Case:
     context: str | None
     origin: str | None
     tagged_at: datetime
+    topic_finished: bool | None = None
 
     def __post_init__(self) -> None:
         if type(self.outcome) is not Outcome:
             raise ValueError("expected an enacted choice with its own assessment")
+        if self.topic_finished is not None and type(self.topic_finished) is not bool:
+            raise ValueError("expected a pre-choice observation or unknown")
         for label in (self.context, self.origin):
             if label is not None:
                 _key(label)
@@ -117,7 +120,9 @@ def _cut(
             continue
         key = outcome.enacted.action.event.event_id
         first = by_action.setdefault(key, row)
-        if (first.context, first.origin, first.tagged_at) != (row.context, row.origin, row.tagged_at):
+        if (first.context, first.origin, first.tagged_at, first.topic_finished) != (
+            row.context, row.origin, row.tagged_at, row.topic_finished
+        ):
             raise ValueError("cannot relabel a situation after observing its outcome")
         if versions.setdefault((key, outcome.assessment.version), row) != row:
             raise ValueError("conflicting case version")
