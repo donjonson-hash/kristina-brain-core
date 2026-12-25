@@ -17,6 +17,7 @@ from . import AutonomousCore, timing
 from .conditions import before_wake
 from .outlook import advance_outlook
 from .panel import render
+from .room import VirtualRoom
 
 Row = dict[str, Any]
 
@@ -171,6 +172,7 @@ async def serve(
     interval: int,
     zone: str,
     *,
+    room: VirtualRoom | None = None,
     limit: int | None = None,
     report: Callable[[Row], None] | None = None,
 ) -> None:
@@ -188,7 +190,7 @@ async def serve(
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     with owner(path):
-        async with AutonomousCore(path) as core:
+        async with AutonomousCore(path, room=room) as core:
             scheduler = Scheduler(core)
             await scheduler.begin(interval, zone)
             count = 0

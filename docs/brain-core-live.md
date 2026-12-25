@@ -110,3 +110,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 22](brain-core-preference-revision.md) проверяет смену предпочтения при разном числе встреч и сохранение исходного разочарования. Команда `python3 run.py revision-study` воспроизводит четыре истории и 70 решений о внутреннем внимании.
 
 [Этап 23](brain-core-object-search.md) проверяет выбор цели и расход ресурса после исчезновения предметов. Команда `python3 run.py search-study` выполняет девять серий локального поиска в памяти.
+
+[Этап 24](brain-core-room.md) проверяет предположение в виртуальной комнате. Команда `python3 run.py room-study` воспроизводит восемь сценариев осмотра.

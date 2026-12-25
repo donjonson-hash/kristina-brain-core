@@ -67,6 +67,8 @@ class Journal(AsyncSQLiteStateStore):
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_availability(
                 scope TEXT NOT NULL, subject TEXT NOT NULL, source_id TEXT NOT NULL,
                 PRIMARY KEY(scope,subject))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_inspections(
+                scene TEXT PRIMARY KEY REFERENCES autonomous_object_scenes(event_id), data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_search(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_search(
@@ -343,6 +345,20 @@ class Journal(AsyncSQLiteStateStore):
         data = json.dumps(records, allow_nan=False)
         await self._run(lambda db: db.execute(
             "INSERT OR REPLACE INTO autonomous_search VALUES(?,?)", (self.scope, data),
+        ))
+
+    async def inspection(self, scene: str) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_inspections WHERE scene=?", (scene,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_inspection(self, scene: str, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Inspections require an atomic turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_inspections VALUES(?,?)",
+            (scene, json.dumps(record, allow_nan=False)),
         ))
 
     async def object_search(self) -> dict[str, Any]:
