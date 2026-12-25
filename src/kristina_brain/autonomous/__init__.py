@@ -14,6 +14,7 @@ from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
 from . import mock
+from .impulse import advance_interest
 from .observations import observe
 from .store import Journal
 from .synaptic import SynapticAgents
@@ -135,7 +136,7 @@ class AutonomousCore:
         )
         return eid
 
-    async def _heartbeat(self) -> Row:
+    async def _heartbeat(self, *, seq: int | None = None) -> Row:
         beat = await self._brain.heartbeat_tick(
             self._scope, commit_proactive_send=False, quiet_attention=self._agents.attend,
         )
@@ -158,6 +159,7 @@ class AutonomousCore:
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
+            "impulse": await advance_interest(self._db, memory, fast, self._brain.clock.now_utc(), seq),
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }

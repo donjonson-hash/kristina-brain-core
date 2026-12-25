@@ -70,3 +70,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 ## Quiet memory retrieval
 
 [Stage 03 · Synaptic agents](brain-core-synaptic.md) adds local observation input and a private working-memory choice to the offline scheduler.
+
+[Stage 04 · Private interest in an unresolved outcome](brain-core-impulse.md) records the response to a verified recall and keeps it separate from actions.

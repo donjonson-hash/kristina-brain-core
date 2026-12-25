@@ -48,6 +48,17 @@ _LABELS = {
     "incomplete": "часть данных недоступна",
     "attention": "в фокусе внимания",
     "no_dialogue": "нет диалога",
+    "wish": "Возникло желание узнать исход",
+    "hold": "Интерес сохранён, решение отложено",
+    "release": "Тема отпущена",
+    "closed": "Оценка завершена",
+    "no_recall": "нет подходящего воспоминания",
+    "stale": "данные устарели",
+    "unavailable": "основание недоступно",
+    "resolved": "ожидание закрыто",
+    "interest": "достаточный интерес",
+    "uncertainty": "сохраняется неопределённость",
+    "low_interest": "слабый интерес",
 }
 
 
@@ -78,6 +89,34 @@ def _synaptic(history: list[dict[str, Any]], local: Callable[[str], str]) -> str
         '<section class="synaptic"><div class="line"><h2>Синаптические агенты</h2>'
         f'<small>{status} · {_label(current.get("reason"))} · Кандидатов — {int(current["candidates"])}</small>'
         f'</div>{details}</section>'
+    )
+
+
+def _impulse(last: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Keep the current state distinct from the tick that supplied the memory."""
+    item = last.get("impulse")
+    if not item:
+        return ""
+    origin = []
+    if item.get("recalled_seq") is not None:
+        origin.append(f'Извлечение на такте {int(item["recalled_seq"])}')
+    if item.get("source_id"):
+        origin.append(f'Источник {escape(item["source_id"])}')
+    if item.get("expectation_id"):
+        origin.append(f'Ожидание {escape(item["expectation_id"])}')
+    evaluation = []
+    if item.get("evaluated_at"):
+        evaluation.append(f'Последняя оценка {local(item["evaluated_at"])}')
+    if item.get("score") is not None:
+        score = f'{float(item["score"]):.3f}'.replace(".", ",")
+        evaluation.append(f"Баллы {score}")
+    if item.get("evaluations") is not None:
+        evaluation.append(f'Число оценок {int(item["evaluations"])}')
+    detail = "".join(f'<p>{" · ".join(parts)}</p>' for parts in (origin, evaluation) if parts)
+    return (
+        '<section class="synaptic"><div class="line"><h2>От воспоминания к побуждению</h2>'
+        f'<small>Такт {int(last["seq"])} · Внутренняя оценка</small></div>'
+        f'<aside><p><b>{_label(item["status"])}</b> · {_label(item.get("reason"))}</p>{detail}</aside></section>'
     )
 
 
@@ -186,7 +225,7 @@ def render(state: dict[str, Any]) -> str:
 <div class="line clock"><span>Последний такт &nbsp;
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
-<div class="stats">{cards}</div>{_synaptic(history, local)}<div class="grid">
+<div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

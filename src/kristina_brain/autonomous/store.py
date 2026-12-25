@@ -58,6 +58,8 @@ class Journal(AsyncSQLiteStateStore):
                 seq INTEGER PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_attention(
                 scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, last_event TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_impulses(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -200,3 +202,31 @@ class Journal(AsyncSQLiteStateStore):
         else:
             return None
         return original
+
+    async def impulse_state(self) -> dict[str, Any] | None:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_impulses WHERE scope=?", (self.scope,),
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else None
+
+    async def save_impulses(self, records: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Impulse transition requires an atomic autonomous turn")
+        data = json.dumps(records, allow_nan=False)
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_impulses VALUES(?,?)", (self.scope, data),
+        ))
+
+    async def previous_choice(self) -> dict[str, Any] | None:
+        """One-time upgrade from stage 03. Read the bounded journal, including off-panel ticks."""
+        def read(db: sqlite3.Connection) -> dict[str, Any] | None:
+            for seq, data in db.execute("SELECT seq,data FROM autonomous_ticks ORDER BY seq DESC LIMIT 2880"):
+                tick = json.loads(data)
+                trace = tick.get("synaptic") or {}
+                if trace.get("selected"):
+                    if tick.get("seq") != seq or "impulse" in tick or tick.get("working") != 1:
+                        return None
+                    return dict(trace=trace, at=tick["at"], seq=seq)
+            return None
+
+        return await self._run(read)

@@ -134,7 +134,7 @@ class Scheduler:
             period = timedelta(seconds=state["interval"])
             skipped = (now - due) // period
             # No invented observations or sleeps during downtime. Evolve once at the real time.
-            sample = await self.core._heartbeat()
+            sample = await self.core._heartbeat(seq=state["ticks"] + 1)
             sample.update(at=now.isoformat(), missed=skipped, session=state["sessions"], seq=state["ticks"] + 1)
             state["missed"] += skipped
             state["ticks"] += 1
