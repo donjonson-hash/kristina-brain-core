@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, experience, inspection, mock, object_search, retry
+from . import affect_value, competition, experience, inspection, mock, object_search, retry
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -161,8 +161,13 @@ class AutonomousCore:
         opportunity = await seek(self._db, previous, memory, fast, now)
         search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
         check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
-        follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
-        if search.get("debited") or check.get("debited") or follow.get("debited"):
+        choice = await competition.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        if choice is None:
+            contest = dict(status="idle")
+            follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        else:
+            contest, follow = choice
+        if search.get("debited") or check.get("debited") or follow.get("debited") or contest.get("debited"):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -195,6 +200,7 @@ class AutonomousCore:
             "object_search": search,
             "inspection": check,
             "retry": follow,
+            "competition": contest,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }

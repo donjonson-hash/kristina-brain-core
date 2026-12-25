@@ -116,3 +116,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 25](brain-core-place.md) проверяет, как прошлая находка меняет место следующего поиска. Команда `python3 run.py place-study` воспроизводит семь историй по три поиска.
 
 [Этап 26](brain-core-retry.md) проверяет возврат к незавершённому поиску без внешнего напоминания. Команда `python3 run.py retry-study` воспроизводит девять ветвей.
+
+[Этап 27](brain-core-competition.md) сравнивает поиск письма, возвращение к книге и исследование карты. Команда `python3 run.py choice-study` воспроизводит десять ветвей.

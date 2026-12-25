@@ -375,6 +375,16 @@ class Journal(AsyncSQLiteStateStore):
             (self.scope, json.dumps(record, allow_nan=False)),
         ))
 
+    async def peer_scene(self, since: int, before: int) -> tuple[str, int, list[str]] | None:
+        """Only the immediately preceding group can offer alternatives to the current search."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT event_id, revision, objects FROM autonomous_object_scenes
+               WHERE revision>? AND revision<? ORDER BY revision DESC LIMIT 1""", (since, before)
+        ).fetchone())
+        if not row or len(objects := json.loads(row[2])) < 2:
+            return None
+        return row[0], row[1], objects
+
     async def previous_inspections(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any], str | None]]:
         """Read up to eight earlier episodes, including stage 24 records without an explicit signal ID."""
         rows = await self._run(lambda db: db.execute(
