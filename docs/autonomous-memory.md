@@ -63,3 +63,7 @@ An incoming question about the first words of either speaker can retrieve their 
 The SQLite and PostgreSQL stores add an indexed `brain_memory_cues` table at startup. Lookup selects at most twice the requested working limit of candidates and reads the latest version per zone. It checks the memory revision after joining evidence. Sleep leaves the journal intact. `clear_expectations` removes the scope's sources, interpretations, cue index and any staged routing signals together. Old dialogue messages are not backfilled. Disabling the flag stops staging new signals and automatic use of the index. A turn staged while enabled retains its decision until replaced or cleared.
 
 Run `python examples/autonomous_memory.py` to check both speakers' first words after 32 additional inputs, sleep and restart, then compare a fictional lemon and a timed promise. The example uses a synthetic host journal without a messaging service.
+
+## Evaluating recall beyond the recent window
+
+[Stage 5 replay with Gemini 3.8 Flash](experiments/2026-12-18-memory-replay.md) compares three ways a host can select evidence for a 20-message window. The paired results distinguish a missing quotation from an unsupported claim about the original text. The experimental selectors run outside the shipped router.
