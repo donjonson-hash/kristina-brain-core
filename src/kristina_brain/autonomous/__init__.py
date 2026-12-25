@@ -16,6 +16,7 @@ from ..provenance import MemorySource
 from . import mock
 from .impulse import advance_interest
 from .observations import observe
+from .private_intention import consider_wishes
 from .store import Journal
 from .synaptic import SynapticAgents
 
@@ -148,6 +149,9 @@ class AutonomousCore:
         fast = await self._brain.emotions.get_emotional_state(self._scope)
         hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         modes = await self._brain.modes.snapshot_readonly(self._scope, at=self._brain.clock.now_utc())
+        now = self._brain.clock.now_utc()
+        impulse = await advance_interest(self._db, memory, fast, now, seq)
+        decision = await consider_wishes(self._db, memory, fast, now, seq)
         return {
             "status": "tick",
             "mood": beat["mood"],
@@ -159,7 +163,8 @@ class AutonomousCore:
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
-            "impulse": await advance_interest(self._db, memory, fast, self._brain.clock.now_utc(), seq),
+            "impulse": impulse,
+            "private_intention": decision,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }

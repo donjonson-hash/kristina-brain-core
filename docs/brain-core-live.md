@@ -72,3 +72,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Stage 03 · Synaptic agents](brain-core-synaptic.md) adds local observation input and a private working-memory choice to the offline scheduler.
 
 [Stage 04 · Private interest in an unresolved outcome](brain-core-impulse.md) records the response to a verified recall and keeps it separate from actions.
+
+[Stage 05 · Conditional private intentions](brain-core-private-intention.md) evaluates each verified wish without scheduling a message or a command.
