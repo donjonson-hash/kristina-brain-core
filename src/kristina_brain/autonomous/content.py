@@ -1,12 +1,11 @@
 """Measure the effect of a selected document, keeping private text out of the journal."""
 from __future__ import annotations
 
-import hashlib
-import re
 from datetime import datetime
 from math import fsum
 from typing import TYPE_CHECKING, Any
 
+from . import semantic
 from .return_choice import _readiness
 from .significance import _verified
 
@@ -15,7 +14,8 @@ if TYPE_CHECKING:
     from .store import Journal
 
 Row = dict[str, Any]
-PUBLIC = ("status", "subject", "expected", "actual", "error", "reaction", "before", "after", "samples", "new", "total")
+PUBLIC = ("status", "subject", "expected", "actual", "error", "reaction", "before", "after", "samples", "new", "total",
+          "lexical_new", "facts", "replayed")
 
 
 def view(record: Row, changed: bool) -> Row:
@@ -23,37 +23,59 @@ def view(record: Row, changed: bool) -> Row:
 
 
 def sentences(text: str) -> list[str]:
-    """Case and punctuation do not make a sentence new. No semantic inference."""
-    result = []
-    for part in re.split(r"[.!?…\n]+", text):
-        words = re.findall(r"[^\W_]+", part.casefold())
-        if words:
-            result.append(hashlib.sha256(" ".join(words).encode()).hexdigest())
-    return result
+    return semantic.parse(text)[0]
+
+
+async def verified_reading(db: Journal, uid: str, rev: int, action: Row, subject: str, since: int, at: datetime) -> Row | None:
+    try:
+        item = action["reading"]
+        source = await _verified(db, uid, rev, at)
+        if source and subject not in source[1].get("objects", []):
+            peer = await db.peer_scene(since, rev)
+            prior = await _verified(db, peer[0], peer[1], at) if peer else None
+            if not prior or subject not in prior[1].get("objects", []):
+                return None
+        if (not source or not action["observed"] or action["debit"] <= 0
+                or not datetime.fromisoformat(action["planned_at"]) < datetime.fromisoformat(action["at"]) <= at
+                or item["subject"] != subject or item["status"] != "evaluated"
+                or action["forecast"] != item["expected"] or not -1 <= item["actual"] <= 1
+                or item["error"] != round(item["actual"] - item["expected"], 8)
+                or item["actual"] != round(item["readiness_after"] - item["readiness_before"], 8)
+                or not item["hashes"] or not all(isinstance(x, str) and len(x) == 64 for x in item["hashes"])):
+            return None
+    except (KeyError, TypeError, ValueError):
+        return None
+    return dict(item, scene=uid)
+
+
+async def knowledge(db: Journal, room: str, at: datetime) -> semantic.Memory | None:
+    since = (await db.get_expectation_state(db.scope) or {}).get("scene_cleared_at", 0)
+    memory = semantic.Memory()
+    for uid, rev, action in await db.semantic_readings(room, since):
+        document = action.get("subject")
+        if not isinstance(document, str):
+            return None
+        item = await verified_reading(db, uid, rev, action, document, since, at)
+        if not item:
+            return None
+        claims = item.get("claims")
+        if (not isinstance(claims, list) or not claims
+                or any(not isinstance(key, str) or key not in semantic.BY_HASH or key not in item["hashes"] for key in claims)):
+            return None
+        facts, replayed = memory.apply(document, claims)
+        if facts != item.get("facts") or replayed is not item.get("replayed"):
+            return None
+        memory.history.extend(dict(fact, document=document, scene=uid, at=action["at"]) for fact in facts)
+    return memory
 
 
 async def priors(db: Journal, room: str, subject: str, since: int, before: int, at: datetime) -> list[Row] | None:
     history = []
     for uid, rev, action in await db.past_readings(room, subject, since, before):
-        try:
-            item = action["reading"]
-            source = await _verified(db, uid, rev, at)
-            if source and subject not in source[1].get("objects", []):
-                peer = await db.peer_scene(since, rev)
-                prior = await _verified(db, peer[0], peer[1], at) if peer else None
-                if not prior or subject not in prior[1].get("objects", []):
-                    return None
-            if (not source or not action["observed"] or action["debit"] <= 0
-                    or not datetime.fromisoformat(action["planned_at"]) < datetime.fromisoformat(action["at"]) <= at
-                    or item["subject"] != subject or item["status"] != "evaluated"
-                    or action["forecast"] != item["expected"] or not -1 <= item["actual"] <= 1
-                    or item["error"] != round(item["actual"] - item["expected"], 8)
-                    or item["actual"] != round(item["readiness_after"] - item["readiness_before"], 8)
-                    or not item["hashes"] or not all(isinstance(x, str) and len(x) == 64 for x in item["hashes"])):
-                return None
-        except (KeyError, TypeError, ValueError):
+        item = await verified_reading(db, uid, rev, action, subject, since, at)
+        if not item:
             return None
-        history.append(dict(item, scene=uid))
+        history.append(item)
     return history
 
 
@@ -65,11 +87,19 @@ def estimate(base: float, history: list[Row]) -> float:
 async def evaluate(core: AutonomousCore, subject: str, expected: float, history: list[Row], mood: Row, anchor: float) -> Row:
     """Called only for the winner of a paid, successful observation, within the heartbeat transaction."""
     assert core.room is not None
-    parts = sentences(core.room.read(subject) or "")
+    parts, claims, other = semantic.parse(core.room.read(subject) or "")
     if not parts:
         return dict(status="unavailable", subject=subject)
     known = {digest for item in history for digest in item["hashes"]}
-    new = len(set(parts) - known)
+    new = lexical_new = len(set(parts) - known)
+    report: Row = {}
+    if claims:
+        memory = await knowledge(core._db, core.room.room_id, core._brain.clock.now_utc())
+        if memory is None:
+            return dict(status="unavailable", subject=subject)
+        facts, replayed = memory.apply(subject, claims)
+        new = len(other - known) + sum(f["status"] in ("new", "changed") for f in facts)
+        report = dict(facts=facts, claims=claims, replayed=replayed, lexical_new=lexical_new)
     contrast = 2 * new / len(parts) - 1
     reaction = "curiosity" if contrast > 0 else "frustration" if contrast < 0 else "neutral"
     initial = _readiness(mood, {})
@@ -83,4 +113,4 @@ async def evaluate(core: AutonomousCore, subject: str, expected: float, history:
     return dict(status="evaluated", subject=subject, expected=expected, actual=actual, error=error,
                 before=expected, after=estimate(anchor, recent), samples=len(recent),
                 readiness_before=initial, readiness_after=final, reaction=reaction,
-                new=new, total=len(parts), hashes=sorted(set(parts)))
+                new=new, total=len(parts), hashes=sorted(set(parts)), **report)

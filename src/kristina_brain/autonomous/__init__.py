@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, competition, experience, inspection, mock, object_search, retry
+from . import affect_value, competition, content, experience, inspection, mock, object_search, retry
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -88,6 +88,16 @@ class AutonomousCore:
                 "beliefs": state["beliefs"],
                 "awaiting": active["command"] if active else None,
             }
+
+    async def semantic_memory(self) -> Row:
+        """Textual claims only. Rebuild from verified readings without opening documents."""
+        if self.room is None:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", room=self.room.room_id, locations=memory.locations, history=memory.history)
 
     async def memory(self, source_id: str) -> Row:
         async with self._db.read_snapshot():

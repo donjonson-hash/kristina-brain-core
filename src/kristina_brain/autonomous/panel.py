@@ -606,6 +606,49 @@ def _content(last: dict[str, Any]) -> str:
     return heading + "".join(rows) + "</section>"
 
 
+def _semantic(last: dict[str, Any]) -> str:
+    """Render the text's claims in reading order, separately from room observations."""
+    item = last.get("content")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Семантическая память</h2>'
+    if item.get("status") != "evaluated":
+        return heading + "<p>Пока нет прочитанного текста для разбора.</p></section>"
+    if item.get("replayed"):
+        return heading + "<p>Повторное чтение. Прежние перемещения сохранены в истории.</p></section>"
+    facts = item.get("facts", [])
+    if not isinstance(facts, list) or not facts:
+        return heading + "<p>В этом тексте нет распознанных сведений о месте.</p></section>"
+    names = {"book": "Книга", "letter": "Письмо", "map": "Карта"}
+    places = {"shelf": "полка", "drawer": "ящик", "table": "стол"}
+    labels = {"new": "Новое сведение", "confirmed": "Повтор известного факта",
+              "changed": "Смена места", "conflict": "Неподтверждённое расхождение"}
+
+    def location(value: str | None) -> str:
+        return escape(places.get(value, value)) if value else "не установлено"
+
+    rows = ["<p>Места указаны по тексту в порядке чтения. Осмотры комнаты показаны отдельно.</p>"]
+    for fact in facts:
+        if not isinstance(fact, dict):
+            continue
+        subject, place, previous, current, status = (
+            fact.get(key) for key in ("subject", "place", "previous", "current", "status")
+        )
+        if (not isinstance(subject, str) or not isinstance(place, str) or not isinstance(status, str)
+                or status not in labels or (previous is not None and not isinstance(previous, str))
+                or (current is not None and not isinstance(current, str))):
+            continue
+        name = escape(names.get(subject, subject))
+        if status == "changed":
+            detail = f"{location(previous)} → {location(current)}"
+        elif status == "conflict":
+            detail = f"В тексте · {location(place)}. В памяти · {location(current)}."
+        else:
+            detail = location(place)
+        rows.append(f'<div class="metric"><span>{name} · {labels[status]}</span><b>{detail}</b></div>')
+    return heading + "".join(rows) + "</section>"
+
+
 def _number(value: float, *, signed: bool = False) -> str:
     fmt = "+.8f" if signed and value != 0 else ".8f"
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
@@ -1343,7 +1386,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}{_content(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}{_content(last)}{_semantic(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
