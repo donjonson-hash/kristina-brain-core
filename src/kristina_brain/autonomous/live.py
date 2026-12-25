@@ -143,6 +143,7 @@ class Scheduler:
             if sample["sleep"]:
                 state["sleeps"] += 1
                 state["last_sleep"] = sample["at"]
+                state["last_consolidation"] = dict(sample["consolidation"], at=sample["at"])
             await self.db.log_tick(state["ticks"], sample)
             await self.db.save_runtime(state)
             return sample

@@ -90,3 +90,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 12](brain-core-selective.md) выбирает опыт по уже прошедшему времени. Команда `python3 run.py selective` проверяет четыре продолжения одной сцены и возврат к короткой паузе.
 
 [Этап 13](brain-core-discovery.md) проверяет, какой признак помогает предсказывать ценность контакта внутри интервала. Команда `python3 run.py discovery` запускает две серии по три ветви.
+
+[Этап 14](brain-core-sleep-study.md) разделяет влияние тактов, консолидации и изменения когнитивного ресурса. Команда `python3 run.py sleep-study` выполняет две серии по десять ветвей.
