@@ -18,10 +18,11 @@ TOPICS = {"evening": "вечернее чтение", "morning": "утренне
 
 async def history(
     path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=(), pause=False,
-    timing=False, registration_hours=0, review_hours=0, arrival_hours=0, habit=False, topic_names=None, preference=False,
+    timing=False, registration_hours=0, review_hours=0, arrival_hours=0, habit=False, topic_names=None,
+    preference=False, values=False, background=0, background_at=3,
 ):
     profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria, memory_pause=pause,
-                      memory_timing=timing, memory_habit=habit, memory_preference=preference)
+                      memory_timing=timing, memory_habit=habit, memory_preference=preference, memory_values=values)
     clock = FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
     brain = BrainEngine(AsyncSQLiteStateStore(path), profile=profile, clock=clock)
     rows = []
@@ -69,6 +70,13 @@ async def history(
         await rest()
         for index, (verb, ratings) in enumerate(outcomes):
             clock.advance(minutes=1)
+            if index == background_at:
+                for j in range(background):
+                    await brain.ingest_message(
+                        scope_id=SCOPE, event_id=f"meeting{j}", user_input=f"Встреча номер {j} прошла успешно.",
+                        explicit_appraisal=Appraisal("curiosity", 1, "Радость", "keep", "meeting", ""),
+                    )
+                    clock.advance(minutes=1)
             for key, value in zip(topics, ratings, strict=True):
                 if value is not None:
                     delayed = index == 0 and key == topics[1]

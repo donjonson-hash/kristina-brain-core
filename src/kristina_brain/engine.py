@@ -1267,6 +1267,7 @@ class BrainEngine:
                     self.store, scope_id, utc_now, mood=fast_state["state"] if profile.memory_desire else None,
                     priority=profile.memory_priority, criteria=profile.memory_criteria, pause=profile.memory_pause,
                     timing=profile.memory_timing, habit=profile.memory_habit, preference=profile.memory_preference,
+                    values=profile.memory_values,
                 )
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
