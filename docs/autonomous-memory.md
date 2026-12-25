@@ -82,3 +82,5 @@ The optional `coordination` member of the memory packet provides the following d
 This does not change the external outreach policy, preview, reservations, disclosure permission or weights. Ingest still performs initial appraisal before recall. The host resolves original words separately. Keep trace identifiers inside the authorized relationship and out of generated text.
 
 Run `python -m pytest -q tests/test_memory_coordinator.py tests/test_experience_recall.py` for restart, quiet hours, paired snapshots, visibility of opposing observations, isolation and revision races.
+
+For an optional comparison before reserving a spontaneous contact, see [Memory reappraisal](memory-reappraisal.md).
