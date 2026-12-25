@@ -149,6 +149,15 @@ class Journal(AsyncSQLiteStateStore):
         ).fetchone())
         return int(row[0]) if row[0] == row[1] else None
 
+    async def observation_timing(self, cursor: int, sleep_cursor: int, start: str, end: str) -> tuple[int, int, str] | None:
+        """Use journal order to distinguish observations at the same instant as consolidation."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT count(*), sum(rowid>?), max(occurred_at) FROM autonomous_events
+               WHERE rowid>? AND occurred_at BETWEEN ? AND ?
+               AND json_extract(request,'$.type')='lab_observation'""", (sleep_cursor, cursor, start, end)
+        ).fetchone())
+        return (int(row[0]), int(row[1]), str(row[2])) if row[0] else None
+
     async def outlook(self) -> dict[str, Any]:
         row = await self._run(lambda db: db.execute(
             "SELECT data FROM autonomous_outlook WHERE scope=?", (self.scope,)
