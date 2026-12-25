@@ -284,7 +284,7 @@ def _anticipation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     decision = _contact_decision(item["decision"])
     summary = (
         f'{heading}<small>До контакта · {local(item["at"])}</small></div>'
-        f'<aside><b>{decision}</b> · Внутреннее решение без отправки сообщения'
+        f'<aside><b>{decision}</b> · Первоначальное решение без отправки сообщения'
         f'<p>Объект {escape(item["object_id"])} · Событие {escape(item["event_id"])}'
         f' · Учтено наблюдений — {int(item["samples"])}</p></aside>'
     )
@@ -399,6 +399,53 @@ def _attribution(last: dict[str, Any]) -> str:
         '<p>Сумма первых трёх величин даёт ошибку (факт минус прогноз). '
         'Это расчёт модели, который не доказывает причинную связь.</p>'
         f'{rows}<p>Если последняя величина отрицательна, поправка увеличила ошибку.</p></section>'
+    )
+
+
+def _selection(last: dict[str, Any]) -> str:
+    """Keep a live choice separate from a comparison after the contact."""
+    if "anticipation" not in last:
+        return ""
+    heading = '<section class="synaptic"><h2>Выбор опыта</h2>'
+    forecast = last["anticipation"] or {}
+    item = forecast.get("selection")
+    if not item or forecast.get("status") in ("idle", "unavailable"):
+        return heading + '<p>Пока нет данных для выбора опыта.</p></section>'
+
+    seconds = item.get("elapsed_seconds")
+    counts = ("samples", "total", "from_minutes", "until_minutes")
+    if (
+        not isinstance(seconds, (float, int)) or isinstance(seconds, bool) or not isfinite(seconds)
+        or not isinstance(item.get("closed"), bool)
+        or not all(type(item.get(key)) is int and item[key] >= 0 for key in counts)
+        or item["samples"] > item["total"]
+        or not item["from_minutes"] * 60 <= seconds < item["until_minutes"] * 60
+    ):
+        return heading + '<p>Интервал не подтверждён.</p></section>'
+
+    elapsed = "менее 1 мин" if 0 < seconds < 60 else f"{int(seconds // 60)} мин"
+    closed = item["closed"]
+    title = "Сверка по фактической паузе" if closed else "Текущая пауза"
+    summary = (
+        f'{heading}<aside><b>{title} · {elapsed}</b>'
+        f'<p>Интервал от {item["from_minutes"]} до {item["until_minutes"]} мин. '
+        'Верхняя граница не входит.</p></aside>'
+        f'<p>Встреч в этом интервале — {item["samples"]} из {item["total"]}.</p>'
+    )
+    if item.get("status") == "insufficient":
+        return summary + '<p>Для этого интервала пока недостаточно опыта.</p></section>'
+    if item.get("status") != "predicted" or not all(
+        isinstance(v, (float, int)) and not isinstance(v, bool) and isfinite(v)
+        for v in (item.get("expected"), item.get("offset"))
+    ):
+        return summary + '<p>Оценка для этого интервала недоступна.</p></section>'
+
+    note = "Исходный прогноз сохранён." if closed else f'Текущий выбор · {_contact_decision(item["decision"])}'
+    return (
+        f'{summary}<div class="metric"><span>Оценка для этого интервала</span>'
+        f'<b>{_number(item["expected"], signed=True)}</b></div>'
+        f'<div class="metric"><span>Применённая поправка</span><b>{_number(item["offset"], signed=True)}</b></div>'
+        f'<p>{note}</p></section>'
     )
 
 
@@ -535,7 +582,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_valuation(last, local)}<div class="grid">
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

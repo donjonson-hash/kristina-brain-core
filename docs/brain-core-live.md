@@ -86,3 +86,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 10](brain-core-calibration.md) проверяет поправку прогноза на новых встречах. Две ветви с разным временем получения результата доступны через `python3 run.py calibration`.
 
 [Этап 11](brain-core-attribution.md) разделяет ошибку прогноза на три вклада. Команда `python3 run.py attribution` сравнивает четыре варианта одной встречи.
+
+[Этап 12](brain-core-selective.md) выбирает опыт по уже прошедшему времени. Команда `python3 run.py selective` проверяет четыре продолжения одной сцены и возврат к короткой паузе.

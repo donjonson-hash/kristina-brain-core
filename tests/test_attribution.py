@@ -124,7 +124,8 @@ async def test_never_fill_in_a_missing_reference_or_trust_a_modified_breakdown(t
         if legacy:
             async with core._db.turn():
                 await core._db._run(lambda db: db.execute(
-                    "UPDATE autonomous_events SET result=json_remove(result,'$.anticipation.reference') WHERE id='probe'"
+                    "UPDATE autonomous_events SET result=json_set(json_remove(result,'$.anticipation.reference',"
+                    "'$.anticipation.periods'),'$.anticipation.model','contact.forecast.v1') WHERE id='probe'"
                 ))
         comparison = (await core.process(contact("probe")))["review"]
         assert comparison["status"] == "compared"
