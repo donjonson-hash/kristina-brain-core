@@ -7,7 +7,7 @@ import asyncio
 import dataclasses
 import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from kristina_brain.appraisal import Appraisal
 from kristina_brain.autonomy import DesireEngine
 from kristina_brain.control_plane import create_control_plane_app
 from kristina_brain.learning import (
+    AFFINITY_GAIN,
     IGNORED_REWARD,
     OUTREACH_PATH_SYNAPSES,
     LearningState,
@@ -361,3 +362,96 @@ def test_learning_status_through_the_multitenant_gateway(tmp_path: Path) -> None
         spoof = client.get("/v1/learning/t$acme$u:1", headers={"X-API-Key": beta})
         assert spoof.status_code == 403
         assert client.get("/v1/learning/t$acme$u:1").status_code == 403
+
+
+# -- forgetting ---------------------------------------------------------------------------
+
+
+async def _days(eng: BrainEngine, clock: FixedClock, scope: str, first: int, count: int, *, warm: bool) -> list[float]:
+    """One confirmed message a day, answered warmly or ignored, then a night of learning."""
+    seen: list[float] = []
+    for day in range(first, first + count):
+        clock.set_utc(NOON + timedelta(days=day))
+        await _send_proactive(eng, scope)
+        if warm:
+            clock.advance(minutes=20)
+            await _reply(eng, scope, "warmth", 1.0)
+        clock.set_utc(NIGHT + timedelta(days=day))
+        night = await eng.heartbeat_tick(scope)
+        assert night["learning"]["auto_sleep"]["ran"] is True
+        seen.append((await eng.get_learning_status(scope))["outreach_multiplier"])
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_a_person_who_falls_silent_is_noticed_within_two_weeks(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path, learning_reply_window_hours=3.0)
+    try:
+        warm = await _days(eng, clock, "u:changed", 0, 28, warm=True)
+        silent = await _days(eng, clock, "u:changed", 28, 14, warm=False)
+        assert warm[-1] == 1.15
+        assert silent[-1] <= warm[-1] - 0.05
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shift", [0.1, 0.15, 0.3])
+async def test_weights_stop_where_the_profile_limit_is_reached(tmp_path: Path, shift: float) -> None:
+    eng, clock = await _engine(tmp_path, learning_max_outreach_shift=shift)
+    try:
+        seen = await _days(eng, clock, "u:band", 0, 40, warm=True)
+        assert seen[-1] == pytest.approx(1.0 + shift)
+        weights = await eng.synapses.synapse_weights("u:band")
+        for key in OUTREACH_PATH_SYNAPSES:
+            base = DEFAULT_SYNAPSE_WEIGHTS[key]
+            assert weights[key] <= base * (1.0 + shift / AFFINITY_GAIN) + 1e-9
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_surplus_learned_before_the_limit_existed_is_cut_on_the_next_learning_night(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path)
+    try:
+        await eng.synapses.ensure_circuit("u:old")
+        for key in OUTREACH_PATH_SYNAPSES:
+            source, target = key.split("->")
+            await eng.synapses.register_custom_synapse(
+                "u:old", source_id=source, target_id=target, weight=0.97, plasticity=0.12
+            )
+        assert (await eng.get_learning_status("u:old"))["outreach_multiplier"] == 1.15
+        silent = await _days(eng, clock, "u:old", 0, 14, warm=False)
+        assert silent[-1] <= 1.10
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_manual_sleep_without_adaptive_learning_keeps_its_rule(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path, adaptive_learning=False)
+    key = "inter_rapport_drive->gate_proactive_outreach"
+    try:
+        for _ in range(12):
+            await eng.pulse_synapses("u:manual", {"sensor_warmth": 0.95, "sensor_silence_window": 0.95})
+            await eng.run_sleep_consolidation("u:manual", reward_signal=1.0)
+            clock.advance(hours=24)
+        weights = await eng.synapses.synapse_weights("u:manual")
+        assert weights[key] > DEFAULT_SYNAPSE_WEIGHTS[key] * (1.0 + 0.15 / AFFINITY_GAIN)
+    finally:
+        await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_limit_of_zero_mutes_the_shift_without_erasing_what_was_learned(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path)
+    try:
+        assert (await _days(eng, clock, "u:muted", 0, 14, warm=True))[-1] > 1.1
+        eng.profile = _profile(learning_max_outreach_shift=0.0)
+        eng._forget_characters()
+        assert (await _days(eng, clock, "u:muted", 14, 2, warm=True))[-1] == 1.0
+        eng.profile = _profile()
+        eng._forget_characters()
+        assert (await eng.get_learning_status("u:muted"))["outreach_multiplier"] > 1.1
+    finally:
+        await eng.shutdown()

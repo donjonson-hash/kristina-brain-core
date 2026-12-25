@@ -2147,6 +2147,8 @@ class BrainEngine:
         mode_snap = await self.modes.snapshot(affect, custom_specs=profile.custom_modes)
         chem = NeuromodulatorField.from_brain_state(fast, mode_snap, is_quiet_hours=True)
         await self._memory.sleep(scope_id)
+        # A limit of 0 mutes the learned shift. It must not erase what was learned.
+        shift = profile.learning_max_outreach_shift if profile.adaptive_learning else 0.0
         rep = await self.sleep_worker.consolidate(
             scope_id,
             reward_signal=reward_signal,
@@ -2154,6 +2156,7 @@ class BrainEngine:
             at=utc_now,
             include_modes=affect == scope_id,
             custom_specs=profile.custom_modes,
+            max_outreach_shift=shift or None,
         )
         return {
             "scope_id": rep.scope_id,
