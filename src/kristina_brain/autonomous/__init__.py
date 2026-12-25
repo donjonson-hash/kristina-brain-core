@@ -177,10 +177,11 @@ class AutonomousCore:
             follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
         else:
             contest, follow = choice
+        verification = contest.pop("verification", dict(status="idle", debited=0.0))
         reading = contest.pop("content", dict(status="idle", changed=False))
         if reading["changed"] and reading["status"] == "evaluated":
             fast = await self._brain.emotions.get_emotional_state(self._scope)
-        if search.get("debited") or check.get("debited") or follow.get("debited") or contest.get("debited"):
+        if any(item.get("debited") for item in (search, check, follow, contest, verification)):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -215,6 +216,7 @@ class AutonomousCore:
             "retry": follow,
             "competition": contest,
             "content": reading,
+            "verification": verification,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
