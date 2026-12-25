@@ -261,6 +261,14 @@ def _number(value: float, *, signed: bool = False) -> str:
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
 
 
+def _contact_decision(value: str) -> str:
+    return {
+        "consider": "Рассмотреть контакт",
+        "wait": "Подождать",
+        "decline": "Воздержаться от контакта",
+    }.get(value, "Решение не определено")
+
+
 def _anticipation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     """Show the original estimate and only its own linked review, omitting episode data."""
     item = last.get("anticipation")
@@ -272,11 +280,7 @@ def _anticipation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     if item["status"] == "unavailable":
         return heading + '</div><p>Основания прогноза недоступны.</p></section>'
 
-    decision = {
-        "consider": "Рассмотреть контакт",
-        "wait": "Подождать",
-        "decline": "Воздержаться от контакта",
-    }.get(item["decision"], "Решение не определено")
+    decision = _contact_decision(item["decision"])
     summary = (
         f'{heading}<small>До контакта · {local(item["at"])}</small></div>'
         f'<aside><b>{decision}</b> · Внутреннее решение без отправки сообщения'
@@ -303,6 +307,49 @@ def _anticipation(last: dict[str, Any], local: Callable[[str], str]) -> str:
             f'<p>Ошибка (факт минус прогноз) <b>{_number(review["error"], signed=True)}</b></p></aside>'
         )
     return summary + forecast + outcome + "</section>"
+
+
+def _calibration(last: dict[str, Any]) -> str:
+    """Display the decision-time correction separately from a later, verified comparison."""
+    forecast = last.get("anticipation")
+    if not forecast:
+        return ""
+    heading = '<section class="synaptic"><div class="line"><h2>Пересмотр прогноза</h2>'
+    item = forecast.get("calibration")
+    if not item or forecast.get("status") != "predicted":
+        return heading + '</div><p>Нет данных для пересмотра.</p></section>'
+    status = {
+        "collecting": "Ядро собирает данные об ошибках.",
+        "testing": "Пробная поправка пока не влияет на решение.",
+        "active": "Ядро применяет проверенную поправку.",
+        "rejected": "Поправка отклонена. Действует исходный прогноз.",
+    }.get(item["status"], "Статус пересмотра неизвестен.")
+    decision = _contact_decision(item["baseline_decision"])
+    if item["changed"]:
+        decision += " → " + _contact_decision(forecast["decision"])
+    else:
+        decision += " · без изменения"
+    review = forecast.get("review") or {}
+    errors = ""
+    if review.get("status") == "compared":
+        for key, label in (
+            ("baseline_error", "Исходный прогноз"),
+            ("candidate_error", "Пробный прогноз"),
+            ("error", "Использованный прогноз"),
+        ):
+            if review.get(key) is not None:
+                errors += f'<p>{label} <b>{_number(review[key], signed=True)}</b></p>'
+    if errors:
+        errors = '<aside><small>Ошибки после контакта · факт минус прогноз</small>' + errors + '</aside>'
+    return (
+        f'{heading}<small>Учтено ошибок — {int(item["samples"])} · Проверок — {int(item["checks"])}</small></div>'
+        f'<aside><b>{status}</b><p>Решение · {decision}</p></aside>'
+        '<p>После трёх ошибок одного знака для применения поправки нужны две успешные проверки на новых встречах.</p>'
+        f'<div class="metric"><span>Исходный прогноз</span><b>{_number(item["baseline"], signed=True)}</b></div>'
+        f'<div class="metric"><span>Пробная поправка</span><b>{_number(item["candidate"], signed=True)}</b></div>'
+        f'<div class="metric"><span>Применённая поправка</span><b>{_number(item["offset"], signed=True)}</b></div>'
+        f'{errors}</section>'
+    )
 
 
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
@@ -438,7 +485,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_valuation(last, local)}<div class="grid">
+{_anticipation(last, local)}{_calibration(last)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

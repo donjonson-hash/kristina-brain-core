@@ -6,6 +6,7 @@ from math import fsum
 from typing import Any
 
 from ..memory_coordinator import INDEX_LIMIT
+from .calibration import correction, errors
 from .significance import _verified, verified_pair
 from .store import Journal
 from .valuation import _balance, checked
@@ -29,7 +30,8 @@ async def _history(db: Journal, subject: str, since: int, before: int, at: datet
         if not item:
             return None
         if item["status"] == "measured":
-            episodes.append(dict(scene=start, outcome=end, before=item["before"], after=item["after"]))
+            episodes.append(dict(scene=start, outcome=end, before=item["before"], after=item["after"],
+                                 first=first, last=last, actual=item["value"]))
     return episodes
 
 
@@ -52,21 +54,36 @@ def _estimate(ref: Row, current: Row, history: list[Row] | None, night: bool) ->
     expected = round(fsum(values) / len(values), 8)
     result.update(status="predicted", expected=expected, low=low, high=high,
                   outcomes=[e["outcome"] for e in history], reason="uncertain")
-    if night:
-        result.update(reason="night")
-    elif low > MARGIN:
-        result.update(decision="consider", reason="net_gain")
-    elif high < -MARGIN:
-        result.update(decision="decline", reason="net_cost")
+    _decide(result)
     return result
 
 
-async def anticipate(db: Journal, uid: str, subject: str, revision: int, at: datetime, current: Row, night: bool) -> Row:
+def _decide(result: Row) -> None:
+    result.update(decision="wait", reason="uncertain")
+    if result["night"]:
+        result.update(reason="night")
+    elif result["low"] > MARGIN:
+        result.update(decision="consider", reason="net_gain")
+    elif result["high"] < -MARGIN:
+        result.update(decision="decline", reason="net_cost")
+
+
+async def anticipate(db: Journal, uid: str, subject: str, revision: int, at: datetime, current: Row, night: bool, *, legacy: bool = False) -> Row:
     state = await db.get_expectation_state(db.scope) or {}
     since = state.get("scene_cleared_at", 0)
     history = await _history(db, subject, since, revision, at)
     ref = dict(model=MODEL, event_id=uid, object_id=subject, revision=revision, at=at.isoformat())
-    return _estimate(ref, current, history, night)
+    result = _estimate(ref, current, history, night)
+    if legacy or history is None or result["status"] != "predicted":
+        return result
+    cal = await correction(db, result, history)
+    result["calibration"] = cal
+    if cal["offset"]:
+        for key in ("expected", "low", "high"):
+            result[key] = round(result[key] + cal["offset"], 8)
+        _decide(result)
+        cal["changed"] = result["decision"] != cal["baseline_decision"]
+    return result
 
 
 async def _intact(db: Journal, record: Row, now: datetime) -> bool:
@@ -80,7 +97,8 @@ async def _intact(db: Journal, record: Row, now: datetime) -> bool:
         return False
     if f["status"] != "predicted":
         return True
-    reconstructed = await anticipate(db, uid, f["object_id"], rev, datetime.fromisoformat(f["at"]), f["state"], f["night"])
+    reconstructed = await anticipate(db, uid, f["object_id"], rev, datetime.fromisoformat(f["at"]), f["state"], f["night"],
+                                      legacy="calibration" not in f)
     return reconstructed == f
 
 
@@ -96,7 +114,8 @@ async def review(db: Journal, scene: str, uid: str, at: datetime, measured: Row 
         return dict(ref, status="unavailable")
     actual = measured["value"]
     return dict(ref, status="compared", expected=f["expected"], actual=actual,
-                error=round(actual - f["expected"], 8), within_range=f["low"] <= actual <= f["high"])
+                error=round(actual - f["expected"], 8), within_range=f["low"] <= actual <= f["high"],
+                **errors(f, actual))
 
 
 async def latest_anticipation(db: Journal, now: datetime) -> Row:
@@ -111,6 +130,8 @@ async def latest_anticipation(db: Journal, now: datetime) -> Row:
     f = record["forecast"]
     # The detailed basis stays in the event, not the recurring tick or panel.
     view = {k: v for k, v in f.items() if k not in ("state", "outcomes")}
+    if "calibration" in f:
+        view["calibration"] = {k: v for k, v in f["calibration"].items() if k not in ("basis", "tests")}
     if record["outcome"] and f["status"] == "predicted":
         view["review"] = dict(status="unavailable")
         uid, last = record["outcome"], record["last"]
@@ -121,6 +142,7 @@ async def latest_anticipation(db: Journal, now: datetime) -> Row:
             if (item and item["status"] == "measured" and check and check.get("status") == "compared"
                     and check.get("event_id") == uid and check.get("scene") == record["scene"]
                     and check.get("expected") == f["expected"] and check.get("actual") == item["value"]
-                    and check.get("error") == round(item["value"] - f["expected"], 8)):
+                    and check.get("error") == round(item["value"] - f["expected"], 8)
+                    and all(check.get(k) == v for k, v in errors(f, item["value"]).items())):
                 view["review"] = check
     return view
