@@ -133,6 +133,22 @@ class Journal(AsyncSQLiteStateStore):
             }
         )
 
+    async def event_cursor(self) -> int:
+        row = await self._run(lambda db: db.execute(
+            "SELECT coalesce(max(rowid),0) FROM autonomous_events"
+        ).fetchone())
+        return int(row[0])
+
+    async def observation_count(self, cursor: int, start: str, end: str) -> int | None:
+        """Count committed lab observations once. A missing original makes the interval unusable."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT count(*), count(s.id) FROM autonomous_events e
+               LEFT JOIN autonomous_sources s ON s.event_id=e.id AND s.id='mock.'||e.id AND s.body=e.request
+               WHERE e.rowid>? AND e.occurred_at BETWEEN ? AND ?
+               AND json_extract(e.request,'$.type')='lab_observation'""", (cursor, start, end)
+        ).fetchone())
+        return int(row[0]) if row[0] == row[1] else None
+
     async def outlook(self) -> dict[str, Any]:
         row = await self._run(lambda db: db.execute(
             "SELECT data FROM autonomous_outlook WHERE scope=?", (self.scope,)
