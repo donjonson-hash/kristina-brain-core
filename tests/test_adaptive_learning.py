@@ -440,3 +440,18 @@ async def test_a_manual_sleep_without_adaptive_learning_keeps_its_rule(tmp_path:
         assert weights[key] > DEFAULT_SYNAPSE_WEIGHTS[key] * (1.0 + 0.15 / AFFINITY_GAIN)
     finally:
         await eng.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_a_limit_of_zero_mutes_the_shift_without_erasing_what_was_learned(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path)
+    try:
+        assert (await _days(eng, clock, "u:muted", 0, 14, warm=True))[-1] > 1.1
+        eng.profile = _profile(learning_max_outreach_shift=0.0)
+        eng._forget_characters()
+        assert (await _days(eng, clock, "u:muted", 14, 2, warm=True))[-1] == 1.0
+        eng.profile = _profile()
+        eng._forget_characters()
+        assert (await eng.get_learning_status("u:muted"))["outreach_multiplier"] > 1.1
+    finally:
+        await eng.shutdown()
