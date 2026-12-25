@@ -104,3 +104,5 @@ PYTHONPATH=src pytest -q tests/test_motive_selectivity.py tests/test_motive_judg
 ```
 
 [Модуль](../src/kristina_brain/motive_selectivity.py) · [Сценарии](../examples/motive_selectivity.py) · [Тесты](../tests/test_motive_selectivity.py)
+
+Следующий этап — [намерение проверить пропущенный опыт](motive-recall-intent.md).
