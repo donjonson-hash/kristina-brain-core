@@ -1264,6 +1264,7 @@ class BrainEngine:
             if profile.memory_revisit and not commit_proactive_send and not labels and memory_tick is None:
                 rest = await revisit(
                     self.store, scope_id, utc_now, mood=fast_state["state"] if profile.memory_desire else None,
+                    priority=profile.memory_priority,
                 )
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
@@ -1276,9 +1277,13 @@ class BrainEngine:
                             "status": "defer" if rest["status"] == "defer" else "none",
                             "reason": rest.get("reason", "no_memory"),
                         })
-                        if rest.pop("desire_revision", memory["revision"]) != memory["revision"]:
+                        stale = rest.pop("desire_revision", memory["revision"]) != memory["revision"]
+                        if stale:
                             summary = {"status": "defer", "reason": "changed_revision"}
                         memory["desire"] = summary
+                        if profile.memory_priority:
+                            choice = rest.pop("priority", summary)
+                            memory["priority"] = summary if stale else choice
                     memory["revisit"] = rest
                 memory["reappraisal"] = await focus(self.store, scope_id, memory, dialogue_state, utc_now)
 

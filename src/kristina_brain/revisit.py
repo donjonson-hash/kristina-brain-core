@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from .memory_desire import advance
+from .memory_priority import choose
 from .reflection import _latest, plan_review
 from .state_store import StateStore
 
@@ -63,7 +64,9 @@ async def _select(store: StateStore, scope: str, state: Row, now: datetime) -> t
     return {**detail, "eligible": len(options)}, note
 
 
-async def revisit(store: StateStore, scope: str, now: datetime, *, mood: Row | None = None) -> Row:
+async def revisit(
+    store: StateStore, scope: str, now: datetime, *, mood: Row | None = None, priority: bool = False,
+) -> Row:
     """At most one revision per quiet pass. Recheck the dialogue on every CAS miss."""
     for _ in range(8):
         state = await store.get_expectation_state(scope) or {}
@@ -85,11 +88,23 @@ async def revisit(store: StateStore, scope: str, now: datetime, *, mood: Row | N
         else:
             detail, note, payload = {"status": "idle"}, None, dict(state)
         if mood is not None:
-            records, summary = await advance(store, scope, state, note, mood, now)
+            records, summary = await advance(store, scope, state, note, mood, now, priority=priority)
             detail["desire"] = summary
             if records != state.get("private_desires", []):
                 payload["private_desires"] = records
-            elif not pending:
+            if not priority or summary.get("reason") != "clock_before_record":
+                payload.pop("private_priority", None)
+            if priority:
+                if note or summary["status"] == "defer":
+                    # A new review takes the whole pass. No stale focus is carried forward.
+                    reason = "review_in_progress" if note else summary["reason"]
+                    detail["priority"] = {"status": "defer", "reason": reason}
+                else:
+                    choice = choose(records)
+                    detail["priority"] = choice
+                    if choice["selected"] is not None:
+                        payload["private_priority"] = choice["selected"]
+            if not pending and payload == state:
                 if ((await store.get_expectation_state(scope) or {}).get("rev") != state["rev"]
                         or (await store.get_dialogue_state(scope) or {}).get("revision") != dialogue["revision"]):
                     continue

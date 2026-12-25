@@ -483,7 +483,11 @@ class BrainMCPServer:
             commit = args.get("commit_proactive_send", False)
             if not isinstance(commit, bool):
                 raise ValueError("commit_proactive_send must be a boolean")
-            return await self.engine.heartbeat_tick(scope_id, commit_proactive_send=commit)
+            tick = await self.engine.heartbeat_tick(scope_id, commit_proactive_send=commit)
+            # Do not serialize private deliberation or its supporting IDs into model context.
+            if {"desire", "priority"}.intersection(tick.get("memory") or {}):
+                return {key: value for key, value in tick.items() if key != "memory"}
+            return tick
 
         if name in ("brain_confirm_proactive_delivery", "brain_cancel_proactive_slot"):
             confirm = name == "brain_confirm_proactive_delivery"
