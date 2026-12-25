@@ -256,6 +256,36 @@ def _significance(last: dict[str, Any]) -> str:
     )
 
 
+def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Render the latest contact measurement without exporting the source observation."""
+    item = last.get("valuation")
+    if not item:
+        return ""
+    heading = '<section class="synaptic"><div class="line"><h2>Оценка последствий</h2>'
+    if item["status"] == "unavailable":
+        return heading + '</div><p>Нет подтверждённого измерения. Оценка не присвоена.</p></section>'
+    if item["status"] != "measured":
+        return heading + '</div><p>Измерений пока нет.</p></section>'
+
+    def number(value: float, *, signed: bool = False) -> str:
+        fmt = "+.6f" if signed and value != 0 else ".6f"
+        return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
+
+    rows = "".join(
+        f'<div class="metric"><span>{label}</span>'
+        f'<b>{number(item["before"][key])} → {number(item["after"][key])}</b></div>'
+        for key, label in (("loneliness", "Одиночество"), ("v_cognitive", "Когнитивный ресурс"))
+    )
+    return (
+        f'{heading}<small>Последнее измерение · {local(item["at"])}</small></div>'
+        f'<aside><b>Итог {number(item["value"], signed=True)}</b> · Объект {escape(item["object_id"])}'
+        f' · Событие {escape(item["event_id"])} · Число реплик {int(item["contact_turns"])}</aside>'
+        '<p>До и после контакта. Затраты на регистрацию события исключены.</p>'
+        f'{rows}<div class="metric"><span>Вклад снижения одиночества</span><b>{number(item["relief"])}</b></div>'
+        f'<div class="metric"><span>Цена расхода ресурса</span><b>{number(item["cost"])}</b></div></section>'
+    )
+
+
 def _trace(history: list[dict[str, Any]], key: str) -> str:
     """Use a fixed 0..1 scale even when fluctuations are small."""
     n = len(history)
@@ -362,7 +392,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}<div class="grid">
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

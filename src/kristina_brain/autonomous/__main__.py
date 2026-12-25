@@ -56,10 +56,13 @@ async def demo(path: Path) -> None:
 
 
 async def run(mode: str, db: Path | None) -> None:
-    if mode == "significance":
+    if mode in ("significance", "valuation"):
         if db is not None:
-            raise ValueError("Significance runs only in fresh temporary worlds")
-        from .experiment07 import experiment
+            raise ValueError("Experiments run only in fresh temporary worlds")
+        if mode == "valuation":
+            from .experiment08 import experiment
+        else:
+            from .experiment07 import experiment
 
         for row in await experiment():
             emit(row)
@@ -97,14 +100,14 @@ async def run(mode: str, db: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=f"Brain Core Autonomous {VERSION} (mock only)")
-    parser.add_argument("mode", choices=("demo", "significance", "events", "status", "live", "monitor", "stop"))
+    parser.add_argument("mode", choices=("demo", "significance", "valuation", "events", "status", "live", "monitor", "stop"))
     parser.add_argument("--db", type=Path)
     parser.add_argument("--panel", type=Path, help="HTML dashboard for live mode")
     parser.add_argument("--interval", type=int, default=60, help="Seconds per heartbeat")
     parser.add_argument("--timezone", default="Asia/Colombo", help="IANA time zone")
     parser.add_argument("--ticks", type=int, help="Stop after N live heartbeats (default: continuous)")
     args = parser.parse_args()
-    db = args.db or (Path("runtime/world.db") if args.mode not in ("demo", "significance") else None)
+    db = args.db or (Path("runtime/world.db") if args.mode not in ("demo", "significance", "valuation") else None)
     try:
         if args.mode == "live" and db is not None:
             from .live import serve

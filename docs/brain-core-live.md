@@ -78,3 +78,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Stage 06 · Opportunity search](brain-core-opportunity.md) separates readiness, object availability and verified outcomes.
 
 Этап 07 добавляет [выбор по опыту с нейтральными объектами](brain-core-significance.md). Команда `python3 run.py significance` выполняет семь сценариев во временных базах.
+
+[Этап 08](brain-core-valuation.md) оценивает последствия модельного контакта по состоянию ядра. Для четырёх изолированных проб выполните `python3 run.py valuation`.

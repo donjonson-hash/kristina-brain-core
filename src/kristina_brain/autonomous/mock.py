@@ -71,9 +71,15 @@ class Observation(Input):
     objects: tuple[OpaqueId, ...] = Field(default=(), max_length=8)
     consequence_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 
+    contact_turns: int | None = Field(default=None, ge=0, le=8, strict=True)
+
     def journal_json(self) -> str:
         # Keep replay requests from earlier releases byte-for-byte comparable.
         skip = {k for k in ("availability", "objects", "consequence_of") if not getattr(self, k)}
+        if self.contact_turns is None:
+            skip.add("contact_turns")
+        else:
+            skip.update(("reaction", "intensity"))
         return self.model_dump_json(exclude=skip)
 
     @model_validator(mode="after")
@@ -82,7 +88,10 @@ class Observation(Input):
             raise ValueError("Use one to eight distinct objects")
         if self.objects and (self.reaction != "neutral" or self.intensity != 0):
             raise ValueError("An object presentation must be neutral")
-        if not self.objects and not {"reaction", "intensity"} <= self.model_fields_set:
+        if "contact_turns" in self.model_fields_set:
+            if self.contact_turns is None or not self.consequence_of or {"reaction", "intensity"} & self.model_fields_set:
+                raise ValueError("Link a measured contact to one presentation without an appraisal")
+        elif not self.objects and not {"reaction", "intensity"} <= self.model_fields_set:
             raise ValueError("Specify a reaction and intensity for non-object observations")
         if self.consequence_of and (self.reaction in ("curiosity", "concern") or (self.reaction == "neutral") != (self.intensity == 0)):
             raise ValueError("An outcome needs a signed appraisal or explicit neutrality")
