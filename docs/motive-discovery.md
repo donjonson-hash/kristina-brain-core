@@ -83,3 +83,5 @@ PYTHONPATH=src pytest -q tests/test_motive_discovery.py tests/test_motive_recons
 ```
 
 [Код](../src/kristina_brain/motive_discovery.py) · [Опыт](../examples/motive_discovery.py) · [Тесты](../tests/test_motive_discovery.py)
+
+Следующий этап — [пересмотр прежнего объяснения эмоциональной нагрузки](motive-attribution.md).

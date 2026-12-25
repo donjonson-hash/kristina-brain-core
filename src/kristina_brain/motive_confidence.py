@@ -17,6 +17,19 @@ Finding = Literal["unformed", "stale", "untested", "supported", "mixed", "oppose
 
 
 @dataclass(frozen=True, slots=True)
+class Encounter:
+    """The host measured own energy before the turn and annotated the request before choice."""
+
+    energy_at: datetime
+    repeated: bool | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "energy_at", _utc(self.energy_at))
+        if self.repeated is not None and type(self.repeated) is not bool:
+            raise ValueError("expected a request annotation or unknown")
+
+
+@dataclass(frozen=True, slots=True)
 class Case:
     """Host labels fixed before the action. One origin can cover several related acts."""
 
@@ -26,6 +39,7 @@ class Case:
     tagged_at: datetime
     topic_finished: bool | None = None
     measurements: tuple[tuple[str, int], ...] = field(default=(), repr=False)
+    encounter: Encounter | None = field(default=None, repr=False)
 
     @property
     def observations(self) -> tuple[tuple[str, int], ...]:
@@ -54,6 +68,12 @@ class Case:
                 _key(label)
         object.__setattr__(self, "tagged_at", _utc(self.tagged_at))
         decision = self.outcome.enacted.decision
+        if self.encounter is not None:
+            energy = dict(self.measurements).get("energy")
+            start = self.outcome.enacted.trace.decision.experience.view.at
+            if (type(self.encounter) is not Encounter or energy is None or not 0 <= energy <= 100
+                    or not start < self.encounter.energy_at < decision.fact.source.occurred_at):
+                raise ValueError("need own energy measured within this episode before the incoming turn")
         if not decision.fact.source.occurred_at <= self.tagged_at < decision.experience.view.at:
             raise ValueError("context must be known before the choice")
 
@@ -138,8 +158,8 @@ def _cut(
             continue
         key = outcome.enacted.action.event.event_id
         first = by_action.setdefault(key, row)
-        if (first.context, first.origin, first.tagged_at, first.observations) != (
-            row.context, row.origin, row.tagged_at, row.observations
+        if (first.context, first.origin, first.tagged_at, first.observations, first.encounter) != (
+            row.context, row.origin, row.tagged_at, row.observations, row.encounter
         ):
             raise ValueError("cannot relabel a situation after observing its outcome")
         if versions.setdefault((key, outcome.assessment.version), row) != row:

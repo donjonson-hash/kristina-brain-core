@@ -34,9 +34,9 @@ SERIES = {
 }
 
 
-async def turn(engine, clock, name, state):
+async def turn(engine, clock, name, state, *, line="До встречи, Крис.", rating=None):
     scope, speaker, recipient = TOPIC.scope, TOPIC.observer, TOPIC.recipient
-    await engine.ingest_message(scope_id=scope, event_id=name, user_input="До встречи, Крис.")
+    await engine.ingest_message(scope_id=scope, event_id=name, user_input=line)
     source = MemorySource(source_id="src-" + name, observer_id=speaker, author_id=recipient, channel="observation",
                           event_id=name, kind="synthetic", occurred_at=clock.now_utc())
     await engine.record_memory_source(scope, source=source)
@@ -46,7 +46,7 @@ async def turn(engine, clock, name, state):
                                 meaning_id=TOPIC.name)
     clock.advance(minutes=1)
     await engine.interpret_memory(scope, interpretation=note)
-    mark = Mark(scope, note, clock.now_utc(), Rating(0, Ratings()), TOPIC.name)
+    mark = Mark(scope, note, clock.now_utc(), rating or Rating(0, Ratings()), TOPIC.name)
     experience = await at_time(engine, scope=scope, observer=speaker, recipient=recipient,
                                source_id=source.source_id, at=clock.advance(minutes=1), marks=[mark], signals=[])
     assert experience is not None
@@ -54,7 +54,7 @@ async def turn(engine, clock, name, state):
     return {key: args[key] for key in ("fact", "experience", "frame", "history", "feelings")}
 
 
-async def series(side, *, count=4):
+async def series(side, *, count=4, scenes=None):
     """Past acts and a distinct test pair. Both past decisions are formed without a memory gain."""
     first, second = (scene.BASE, choices.QUIET) if side == "distance" else (choices.QUIET, scene.BASE)
     clock = FixedClock(scene.START)
@@ -70,7 +70,8 @@ async def series(side, *, count=4):
             trace = Trace(d, Reading(d.key, report, origin.at, True))
             assert trace.side == side
             clock.advance(hours=24)
-            args = await turn(engine, clock, f"{side}-new-{i}", first if i == count else second)
+            scene_data = scenes[i] if scenes is not None and i < count else {}
+            args = await turn(engine, clock, f"{side}-new-{i}", first if i == count else second, **scene_data)
             event = args["frame"].step.episode
             fresh = Reading(d.key, Report(TOPIC, event, Pair(0.8, 0.8)), event.at, True)
             if i == count:
