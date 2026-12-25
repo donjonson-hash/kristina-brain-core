@@ -124,3 +124,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 29](brain-core-semantic.md) различает перефразировку, перемещение и противоречие в прочитанном. Команда `python3 run.py semantic-study` воспроизводит восемь ветвей.
 
 [Этап 30](brain-core-verification.md) проверяет расхождение между прочитанным и наблюдением. Команда `python3 run.py verification-study` воспроизводит десять сценариев.
+
+[Этап 31](brain-core-source.md) связывает историю подтверждений источника с решением о следующей проверке. Команда `python3 run.py source-study` воспроизводит восемь сценариев.
