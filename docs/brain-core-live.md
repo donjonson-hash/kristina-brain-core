@@ -118,3 +118,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 26](brain-core-retry.md) проверяет возврат к незавершённому поиску без внешнего напоминания. Команда `python3 run.py retry-study` воспроизводит девять ветвей.
 
 [Этап 27](brain-core-competition.md) сравнивает поиск письма, возвращение к книге и исследование карты. Команда `python3 run.py choice-study` воспроизводит десять ветвей.
+
+[Этап 28](brain-core-content.md) связывает содержание выбранного предмета с откликом и новой оценкой. Команда `python3 run.py content-study` воспроизводит восемь ветвей по две встречи.

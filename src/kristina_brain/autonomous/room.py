@@ -10,6 +10,13 @@ from ..provenance import OpaqueId
 PLACES = ("table", "drawer", "shelf")
 
 
+class Document(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    subject: OpaqueId
+    text: str = Field(min_length=1, max_length=8192, repr=False)
+
+
 class VirtualRoom(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -18,11 +25,19 @@ class VirtualRoom(BaseModel):
     drawer: tuple[OpaqueId, ...] = Field(max_length=8)
     shelf: tuple[OpaqueId, ...] = Field(max_length=8)
 
+    documents: tuple[Document, ...] = Field(default=(), max_length=24, repr=False, exclude=True)
+
+    def read(self, subject: str) -> str | None:
+        return next((doc.text for doc in self.documents if doc.subject == subject), None)
+
     @model_validator(mode="after")
     def _unique(self) -> Self:
         items = self.table + self.drawer + self.shelf
         if len(set(items)) != len(items):
             raise ValueError("Each object can occupy only one place")
+        subjects = {doc.subject for doc in self.documents}
+        if len(subjects) != len(self.documents) or not subjects.issubset(items):
+            raise ValueError("Each document needs a unique, present subject")
         return self
 
     def inspect(self, place: str) -> tuple[str, ...]:

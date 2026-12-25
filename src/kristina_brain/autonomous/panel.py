@@ -563,6 +563,49 @@ def _competition(last: dict[str, Any]) -> str:
     return heading + "".join(rows) + "</section>"
 
 
+def _content(last: dict[str, Any]) -> str:
+    """Keep the forecast visible during the wait and reveal only evaluated, public outcomes."""
+    item = last.get("content")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Последствия выбора</h2>'
+    statuses = {
+        "idle": "Пока нет выбора для оценки.", "pending": "Ожидание отклика",
+        "evaluated": "Результат оценён", "unavailable": "Содержание недоступно", "cancelled": "Оценка отменена",
+    }
+    status = item.get("status")
+    if not isinstance(status, str) or status not in statuses:
+        return heading + "<p>Данные оценки неполны.</p></section>"
+    if status == "idle":
+        return heading + f"<p>{statuses[status]}</p></section>"
+    subject = item.get("subject")
+    label = f" · {escape(subject)}" if isinstance(subject, str) else ""
+    rows = [f"<aside><b>{statuses[status]}</b>{label}</aside>"]
+    metrics = []
+    if status in ("pending", "evaluated") and "expected" in item:
+        metrics.append(("Прогноз прироста готовности", item["expected"]))
+    if status == "evaluated":
+        reactions = {"curiosity": "Любопытство", "frustration": "Разочарование", "neutral": "Нейтральный отклик"}
+        reaction = item.get("reaction")
+        if isinstance(reaction, str) and reaction in reactions:
+            rows.append(f"<p>Реакция · {reactions[reaction]}</p>")
+        for key, title in (("actual", "Фактический прирост готовности"), ("error", "Ошибка (факт минус прогноз)"),
+                           ("before", "Оценка пользы до выбора"), ("after", "Оценка пользы после отклика")):
+            if key in item:
+                metrics.append((title, item[key]))
+        before, after = item.get("before"), item.get("after")
+        if (isinstance(before, (int, float)) and isinstance(after, (int, float))
+                and not isinstance(before, bool) and not isinstance(after, bool)
+                and -1 <= before <= 1 and -1 <= after <= 1):
+            metrics.append(("Изменение оценки пользы", round(after - before, 8)))
+    for title, value in metrics:
+        rows.append(f'<div class="metric"><span>{title}</span><b>{_affect_score(value)}</b></div>')
+    samples = item.get("samples")
+    if status == "evaluated" and type(samples) is int and samples >= 0:
+        rows.append(f"<small>Наблюдений · {samples}</small>")
+    return heading + "".join(rows) + "</section>"
+
+
 def _number(value: float, *, signed: bool = False) -> str:
     fmt = "+.8f" if signed and value != 0 else ".8f"
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
@@ -1300,7 +1343,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}{_content(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
