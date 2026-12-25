@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+from ..revisit import REST
 from .room import PLACES
 from .significance import _verified
 from .store import Journal
@@ -33,6 +34,29 @@ def _observations(item: Row, subject: str, scene_place: str | None, start: datet
     return visits
 
 
+def observations(item: Row, subject: str, scene_place: str | None, start: datetime, end: datetime) -> list[Row]:
+    """Each pass is paid and ordered separately. A pending plan has no evidential weight."""
+    try:
+        first = _observations(item, subject, scene_place, start, end)
+        retry = item.get("retry")
+        if not first or not retry:
+            return first
+        exhausted_at = datetime.fromisoformat(item["at"])
+        if (item["status"] != "exhausted" or retry["hint"] != item["hint"] or retry["subject"] != subject
+                or {v["place"] for v in first} != set(PLACES) - {scene_place}
+                or exhausted_at < datetime.fromisoformat(item["visits"][-1]["at"])):
+            return []
+        if not retry.get("visits"):
+            return first if retry["spent"] == 0 and retry["status"] != "found" else []
+        second = _observations(retry, subject, scene_place, exhausted_at + REST, end)
+        route = [v["place"] for v in first]
+        if not second or [v["place"] for v in second] != route[:len(second)]:
+            return []
+        return first + second
+    except (KeyError, TypeError, ValueError):
+        return []
+
+
 async def recall(db: Journal, subject: str, room: str, source: str, original: str, since: int,
                  before: int, excluded: str | None, at: datetime) -> Row:
     history: list[Row] = []
@@ -49,10 +73,7 @@ async def recall(db: Journal, subject: str, room: str, source: str, original: st
                 or absent[1].get("availability") != dict(event_id=uid, available=False)):
             return {}
         start = datetime.fromisoformat(absent[0]["source"]["occurred_at"])
-        try:
-            visits = _observations(item, subject, scene[1].get("place"), start, at)
-        except (KeyError, TypeError, ValueError):
-            return {}
+        visits = observations(item, subject, scene[1].get("place"), start, at)
         if not visits:
             return {}
         episodes.append(uid)

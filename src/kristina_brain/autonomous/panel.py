@@ -397,6 +397,20 @@ def _spatial_history(item: Any) -> str:
     return "".join(rows)
 
 
+def _observed_places(visits: list[Any]) -> list[str] | None:
+    """Only a confirmed empty list is evidence of an empty location."""
+    rows = []
+    for visit in visits:
+        if not isinstance(visit, dict):
+            return None
+        place, seen = visit.get("place"), visit.get("seen")
+        if not isinstance(place, str) or not isinstance(seen, list) or not all(isinstance(v, str) for v in seen):
+            return None
+        contents = ", ".join(escape(v) for v in seen) if seen else "пусто"
+        rows.append(f'<div class="metric"><b>{escape(place)}</b><span>{contents}</span></div>')
+    return rows
+
+
 def _inspection(last: dict[str, Any]) -> str:
     """Show committed observations only. Never render the room layout or internal source IDs."""
     item = last.get("inspection")
@@ -425,14 +439,10 @@ def _inspection(last: dict[str, Any]) -> str:
         rows.append(spatial)
         if visits:
             rows.append("<b>Осмотры в текущем поиске</b>")
-    for visit in visits:
-        if not isinstance(visit, dict):
-            return unavailable
-        place, seen = visit.get("place"), visit.get("seen")
-        if not isinstance(place, str) or not isinstance(seen, list) or not all(isinstance(v, str) for v in seen):
-            return unavailable
-        contents = ", ".join(escape(v) for v in seen) if seen else "пусто"
-        rows.append(f'<div class="metric"><b>{escape(place)}</b><span>{contents}</span></div>')
+    observations = _observed_places(visits)
+    if observations is None:
+        return unavailable
+    rows.extend(observations)
     if status in ("waiting", "planned", "miss") and isinstance(plan, str):
         rows.append(f"<p>Следующий осмотр · {escape(plan)}</p>")
     if status == "redirected" and isinstance(focus, str):
@@ -440,6 +450,59 @@ def _inspection(last: dict[str, Any]) -> str:
     spent = item.get("spent")
     if spent is not None and type(spent) in (int, float) and 0 <= spent <= 1:
         rows.append(f"<small>Расход за все осмотры · {_number(spent)} · без затрат на поиск в памяти</small>")
+    return heading + "".join(rows) + "</section>"
+
+
+def _retry(last: dict[str, Any]) -> str:
+    """Render the independent retry without mixing in the initial inspection or private layout."""
+    item = last.get("retry")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Возвращение к поиску</h2>'
+    status = item.get("status")
+    if status == "idle":
+        return heading + "<p>Отложенных поисков нет.</p></section>"
+    statuses = {
+        "pending": "Цель сохранена", "waiting": "Пауза перед повторным осмотром",
+        "planned": "Повторный осмотр запланирован", "miss": "В этом месте предмет не найден",
+        "found": "Повторный поиск завершился находкой", "released": "Поиск прекращён",
+        "cancelled": "Повторный поиск отменён",
+    }
+    reasons = {
+        "rest": "идёт период покоя", "busy": "ядро занято", "night": "ночной режим",
+        "low_readiness": "готовность к поиску пока низкая", "insufficient_reserve": "недостаточно ресурса",
+        "too_costly": "ожидаемая польза не покрывает затраты", "expired": "срок поиска истёк",
+        "exhausted": "все доступные места проверены",
+        "context_changed": "условия изменились", "pending": "ожидание следующего такта",
+        "unverified_hint": "источник подсказки не подтверждён", "incomplete": "данные неполны",
+        "scene_changed": "сцена изменилась", "no_preference": "нет устойчивого предпочтения",
+        "opportunity": "появилась возможность продолжить поиск",
+    }
+    visits = item.get("visits", [])
+    observations = _observed_places(visits) if isinstance(visits, list) else None
+    if not isinstance(status, str) or status not in statuses or observations is None:
+        return heading + "<p>Данные повторного поиска неполны.</p></section>"
+    reason = item.get("reason")
+    detail = f" · {reasons[reason]}" if isinstance(reason, str) and reason in reasons else ""
+    rows = [f"<aside><b>{statuses[status]}</b>{detail}</aside>"]
+    subject, age, plan = (item.get(k) for k in ("subject", "age_minutes", "next_place"))
+    if isinstance(subject, str):
+        rows.append(f"<p>Цель · {escape(subject)}</p>")
+    if age is not None and type(age) in (int, float) and age >= 0 and isfinite(age):
+        rows.append(f"<p>С момента сохранения цели · {_number(age)} мин</p>")
+    if observations:
+        rows.append("<b>Повторные осмотры</b>")
+        rows.extend(observations)
+    if status in ("planned", "waiting", "miss") and isinstance(plan, str):
+        rows.append(f"<p>Следующий осмотр · {escape(plan)}</p>")
+    metrics = []
+    for key, label in (("gain", "Ожидаемая польза"), ("cost", "Цена по дефициту"),
+                       ("spent", "Расход на повторные осмотры")):
+        value = item.get(key)
+        if value is not None and type(value) in (float, int) and (-1 if key == "gain" else 0) <= value <= 1:
+            metrics.append(f"{label} · {_number(value)}")
+    if metrics:
+        rows.append(f'<small>{" · ".join(metrics)}</small>')
     return heading + "".join(rows) + "</section>"
 
 
@@ -1180,7 +1243,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>

@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, experience, inspection, mock, object_search
+from . import affect_value, experience, inspection, mock, object_search, retry
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -161,7 +161,8 @@ class AutonomousCore:
         opportunity = await seek(self._db, previous, memory, fast, now)
         search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
         check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
-        if search.get("debited") or check.get("debited"):
+        follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        if search.get("debited") or check.get("debited") or follow.get("debited"):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -193,6 +194,7 @@ class AutonomousCore:
             "opportunity": opportunity,
             "object_search": search,
             "inspection": check,
+            "retry": follow,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
