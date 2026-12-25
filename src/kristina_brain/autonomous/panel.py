@@ -349,6 +349,7 @@ def _object_search(last: dict[str, Any]) -> str:
         "preference": "опыт указывает на устойчивое предпочтение", "no_preference": "нет устойчивого предпочтения",
         "too_costly": "ожидаемый прирост не покрывает цену поиска", "insufficient_reserve": "недостаточно ресурса",
         "incomplete": "данные неполны", "scene_changed": "сцена изменилась", "expired": "срок поиска истёк",
+        "unconfirmed": "прошлые осмотры не подтверждают место",
         "remembered_place": "в памяти есть подсказка о месте", "no_trace": "в памяти нет подсказки о месте",
     }
     if not isinstance(status, str) or status not in statuses or not isinstance(reason, str) or reason not in reasons:
@@ -368,6 +369,32 @@ def _object_search(last: dict[str, Any]) -> str:
     summary = f'<small>{" · ".join(metrics)}</small>' if metrics else ""
     return (f"{heading}<aside><b>{statuses[status]}</b> · {reasons[reason]}</aside>"
             f"{detail}{summary}<p>Поиск только в локальной памяти.</p></section>")
+
+
+def _spatial_history(item: Any) -> str:
+    """Keep prior evidence separate from observations made during this search."""
+    if not isinstance(item, dict):
+        return ""
+    original, preferred, reason, history = (item.get(k) for k in ("original", "preferred", "reason", "history"))
+    if not isinstance(original, str) or not isinstance(history, list):
+        return ""
+    rows = [f"<p>Исходная подсказка · {escape(original)}</p>"]
+    visits = []
+    for visit in history:
+        if not isinstance(visit, dict) or not isinstance(visit.get("place"), str) or not isinstance(visit.get("found"), bool):
+            return ""
+        result = "цель нашли" if visit["found"] else "цель не нашли"
+        visits.append(f"<li>{escape(visit['place'])} · {result}</li>")
+    if visits:
+        rows.append(f"<b>Прошлые осмотры</b><ol>{''.join(visits)}</ol>")
+    if reason == "unconfirmed" and preferred is None:
+        rows.append("<p>Прошлые осмотры не дают оснований предпочесть одно место.</p>")
+    elif reason in ("observed", "memory") and isinstance(preferred, str):
+        basis = "по прошлой находке" if reason == "observed" else "по исходной подсказке"
+        rows.append(f"<p>Предпочтение в начале поиска · {escape(preferred)} ({basis})</p>")
+    else:
+        return ""
+    return "".join(rows)
 
 
 def _inspection(last: dict[str, Any]) -> str:
@@ -393,6 +420,11 @@ def _inspection(last: dict[str, Any]) -> str:
     rows = [f"<aside><b>{statuses[status]}</b> · Виртуальное пространство</aside>"]
     if isinstance(subject, str):
         rows.append(f"<p>Цель · {escape(subject)}</p>")
+    spatial = _spatial_history(item.get("spatial"))
+    if spatial:
+        rows.append(spatial)
+        if visits:
+            rows.append("<b>Осмотры в текущем поиске</b>")
     for visit in visits:
         if not isinstance(visit, dict):
             return unavailable
