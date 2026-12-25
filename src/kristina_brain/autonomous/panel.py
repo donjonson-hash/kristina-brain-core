@@ -1,0 +1,144 @@
+"""Self-contained snapshot for the local monitor. No server or external resources."""
+
+from datetime import datetime
+from html import escape
+from typing import Any
+from zoneinfo import ZoneInfo
+
+_LABELS = {
+    "energy": "Энергия",
+    "happiness": "Радость",
+    "curiosity": "Любопытство",
+    "anxiety": "Тревога",
+    "loneliness": "Одиночество",
+    "creativity": "Творчество",
+    "irritation": "Раздражение",
+    "tired": "Усталость",
+    "calm": "Спокойствие",
+    "curious": "Интерес",
+    "none": "Нет",
+    "idle": "Покой",
+    "defer": "Отложено",
+    "keep": "Без изменений",
+    "selected": "Выбран",
+    "unresolved": "Не определён",
+    "ready": "Готово",
+    "nod": "Кивок",
+    "look-left": "Взгляд влево",
+}
+
+
+def _label(value: str | None) -> str:
+    return escape(_LABELS.get(value, value)) if value else "—"
+
+
+def _trace(history: list[dict[str, Any]], key: str) -> str:
+    """Use a fixed 0..1 scale even when fluctuations are small."""
+    n = len(history)
+    points = []
+    for i, row in enumerate(history):
+        x = 198 - (n - 1 - i) * 194 / max(n - 1, 1)
+        y = 32 - 28 * float(row["emotions"][key])
+        points.append(f"{x:.1f},{y:.1f}")
+    return (
+        '<svg aria-hidden="true" viewBox="0 0 202 36" preserveAspectRatio="none">'
+        '<path d="M4 18H198" stroke="#ceddd9" stroke-dasharray="3 4"/>'
+        f'<polyline points="{" ".join(points)}" stroke="currentColor" stroke-width="2" fill="none"/>'
+        f'<circle cx="198" cy="{y:.1f}" r="3" fill="currentColor"/></svg>'
+    )
+
+
+_STYLE = """
+*{box-sizing:border-box}
+body{margin:0;background:#f1f5f3;color:#183638;font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{margin:auto;max-width:1080px;padding:32px 20px}
+header{background:#103e40;color:white;padding:28px;border-radius:20px}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,4vw,36px);letter-spacing:-.04em}
+h2{font-size:19px;margin-bottom:6px}header p{color:#b3d9d4}
+small,footer{font-size:14px;color:#536e70}
+#status{color:#87efd2;background:#0b3235;border-radius:20px;padding:6px 14px;font-size:14px}
+#status[data-live="0"],#status.late{color:#ffd391}
+.line,.metric{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+header .line{margin-bottom:10px}.clock{margin-top:22px;padding-top:16px;border-top:1px solid #406567}
+.stats,.grid{display:grid;gap:14px;margin-top:14px}
+.stats{grid-template-columns:repeat(4,1fr)}.grid{grid-template-columns:1.4fr 1fr}
+article,section{padding:22px;background:white;border:1px solid #dfe8e6;border-radius:16px}
+article b{display:block;font-size:28px;color:#066961}
+.metric{border-top:1px solid #e5ecea;padding:11px 0}
+small+.metric,h2+.metric{margin-top:14px}
+svg{height:32px;flex:1;min-width:42px;color:#09877a}
+.axis{width:130px}.metric b{text-align:right;overflow-wrap:anywhere}
+aside{padding:14px;background:#eef7f4;border-radius:12px;font-size:14px}
+footer{margin-top:18px;overflow-wrap:anywhere}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}
+main{padding:14px}article,section,header{padding:16px}.axis{width:114px}.metric{font-size:14px}}
+"""
+
+_AGE = """
+const stamp=document.querySelector('time'), badge=document.getElementById('status');
+function update(){
+ const age=Math.floor((Date.now()-Date.parse(stamp.dateTime))/1000);
+ const late=age>2*Number(stamp.dataset.period)+10 || age < -10;
+ document.getElementById('age').textContent=age < -10 ? 'Проверьте часы' :
+   age>=3600 ? Math.floor(age/3600)+' ч назад' : age>=60 ? Math.floor(age/60)+' мин назад' : Math.max(age,0)+' с назад';
+ if(badge.dataset.live==='1'){
+   badge.classList.toggle('late',late);
+   badge.textContent=late?'Нет свежих данных':'● Такты поступают';
+ }
+}
+update();setInterval(update,1000);
+"""
+
+
+def render(state: dict[str, Any]) -> str:
+    zone = ZoneInfo(state["timezone"])
+
+    def local(at: str) -> str:
+        return datetime.fromisoformat(at).astimezone(zone).strftime("%d.%m.%Y · %H:%M:%S")
+
+    history = state["history"]
+    last = history[-1]
+    running = bool(state["running"])
+    cards = "".join(
+        f"<article><small>{title}</small><b>{int(state[key])}</b></article>"
+        for title, key in [
+            ("Такты", "ticks"),
+            ("Запуски", "sessions"),
+            ("Пропуски", "missed"),
+            ("Консолидации", "sleeps"),
+        ]
+    )
+    axes = "".join(
+        f'<div class="metric"><span class="axis">{_label(key)}</span>{_trace(history, key)}'
+        f"<b>{float(value):.3f}</b></div>"
+        for key, value in last["emotions"].items()
+    )
+    waiting = state["awaiting"]
+    facts = [
+        ("Режим", "Модельный сон" if last["night"] else "Бодрствование"),
+        ("Настроение", _label(last["mood"])),
+        ("Возврат к теме", _label(last["revisit"])),
+        ("Приоритет", _label(last["priority"])),
+        ("События", str(int(state["events"]))),
+        ("Источники", str(int(state["sources"]))),
+        ("Ожидает оценки", _label(waiting.get("action")) if waiting else "Нет"),
+        ("Консолидация на такте", "Да" if last["sleep"] else "Нет"),
+    ]
+    details = "".join(f'<div class="metric">{title}<b>{value}</b></div>' for title, value in facts)
+    interval = int(state["interval"])
+    return f"""<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="10">
+<title>Brain Core Autonomous · Наблюдение</title><style>{_STYLE}</style>
+<main><header><div class="line"><h1>Brain Core Autonomous 0.1</h1>
+<b id="status" data-live="{int(running)}">{"Запущено" if running else "Остановлено"}</b></div>
+<p>Локальный макет без LLM · Интервал {interval} с</p>
+<div class="line clock"><span>Последний такт &nbsp;
+<time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
+<span id="age"></span></div></header>
+<div class="stats">{cards}</div><div class="grid">
+<section><h2>Эмоциональное состояние</h2>
+<small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
+<section><h2>Состояние и память</h2>{details}
+<aside>Модельный сон следует ночному расписанию. Ядро обрабатывает накопленный опыт во время консолидации. Она может пройти один раз за много ночных тактов.</aside>
+</section></div><footer>Первый запуск · {local(state["started_at"])} · {escape(zone.key)} · Панель обновляется каждые 10 с</footer>
+</main><script>{_AGE}</script></html>"""

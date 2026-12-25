@@ -50,6 +50,7 @@ class AutonomousCore:
         try:
             await self._brain.start()
             self._scope = self._db.scope
+            self._apply_zone(await self._db.runtime())
         except BaseException:
             await self._brain.shutdown()
             raise
@@ -60,12 +61,18 @@ class AutonomousCore:
     ) -> None:
         await self._brain.shutdown()
 
+    def _apply_zone(self, runtime: Row) -> None:
+        zone = runtime.get("timezone", "UTC")
+        if zone != self._brain.profile.timezone:
+            self._brain.apply_profile(replace(PROFILE, timezone=zone, locale_city_label=zone.split("/")[-1]))
+
     async def status(self) -> Row:
         async with self._db.read_snapshot():
             state = await self._brain.expectations(self._scope)
             active = (await self._brain.goals(self._scope))["active"]
             return {
                 "version": VERSION,
+                "runtime": await self._db.runtime(),
                 "world": self._scope,
                 **await self._db.totals(),
                 "beliefs": state["beliefs"],
@@ -84,6 +91,10 @@ class AutonomousCore:
             saved = await self._db.existing(event.id, request)
             if saved is not None:
                 return {"id": event.id, "duplicate": True, "previous_status": saved["status"]}
+            runtime = await self._db.runtime()
+            self._apply_zone(runtime)
+            if isinstance(event, mock.Tick) and runtime.get("running"):
+                raise ValueError("The live scheduler owns the clock")
             at = self._brain.clock.now_utc().isoformat()
             result = await self._apply(event)
             result.update(id=event.id, duplicate=False)
@@ -121,21 +132,33 @@ class AutonomousCore:
         )
         return eid
 
+    async def _heartbeat(self) -> Row:
+        beat = await self._brain.heartbeat_tick(self._scope, commit_proactive_send=False)
+        sleep = beat["learning"].get("auto_sleep") or {}
+        if sleep.get("error") or beat.get("reservation_id"):
+            raise RuntimeError("Invalid offline heartbeat")
+        memory = beat["memory"]
+        # Read after consolidation. The heartbeat's homeostasis field precedes it.
+        fast = await self._brain.emotions.get_emotional_state(self._scope)
+        hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
+        modes = await self._brain.modes.snapshot_readonly(self._scope, at=self._brain.clock.now_utc())
+        return {
+            "status": "tick",
+            "mood": beat["mood"],
+            "night": fast["is_night"],
+            "emotions": fast["state"],
+            "modes": {k: v.amplitude for k, v in modes.items()},
+            "sleep_epoch": hm["sleep_epoch"],
+            "rails": hm["rails"],
+            "sleep": bool(sleep.get("ran")),
+            "working": len(memory.get("working", [])),
+            **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
+            "sent": False,
+        }
+
     async def _apply(self, event: mock.Event) -> Row:
         if isinstance(event, mock.Tick):
-            beat = await self._brain.heartbeat_tick(self._scope, commit_proactive_send=False)
-            sleep = beat["learning"].get("auto_sleep") or {}
-            if sleep.get("error"):
-                raise RuntimeError("Sleep consolidation failed")
-            return {
-                "status": "tick",
-                "mood": beat["mood"],
-                # Sensor traffic is not a conversation. Never interpret its contact schedule as dialogue.
-                "revisit": (beat["memory"].get("revisit") or {}).get("status"),
-                "priority": (beat["memory"].get("priority") or {}).get("status"),
-                "sleep": bool(sleep.get("ran")),
-                "sent": False,
-            }
+            return await self._heartbeat()
         goals = await self._brain.goals(self._scope)
         active = goals["active"]
         tick = 1 + (goals["history"][-1]["tick"] if goals["history"] else 0)

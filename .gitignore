@@ -17,3 +17,7 @@ build/
 !.env.example
 *.pem
 *.key
+
+# Local Autonomous snapshots and process lock
+/runtime/
+*.db.live.lock
