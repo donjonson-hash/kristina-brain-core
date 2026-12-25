@@ -1,5 +1,6 @@
 """Self-contained snapshot for the local monitor. No server or external resources."""
 
+from collections.abc import Callable
 from datetime import datetime
 from html import escape
 from typing import Any
@@ -25,11 +26,59 @@ _LABELS = {
     "ready": "Готово",
     "nod": "Кивок",
     "look-left": "Взгляд влево",
+    "partial": "Неполная выборка",
+    "error": "Ошибка поиска",
+    "short_term": "краткосрочная память",
+    "long_term": "долгосрочная память",
+    "experience": "опыт и обучение",
+    "pending": "открытое ожидание",
+    "emotional": "эмоциональная значимость",
+    "association": "ассоциация",
+    "outcome": "результат действия",
+    "intention": "намерение",
+    "recent_activity": "после последнего события прошло мало времени",
+    "already_considered": "ядро уже рассмотрело эти записи",
+    "night": "ночной режим",
+    "busy": "ядро занято",
+    "no_match": "совпадений нет",
+    "below_threshold": "оценка ниже порога",
+    "missing_original": "оригинал недоступен",
+    "changed_revision": "данные изменились",
+    "search_error": "поиск прерван",
+    "incomplete": "часть данных недоступна",
+    "attention": "в фокусе внимания",
+    "no_dialogue": "нет диалога",
 }
 
 
 def _label(value: str | None) -> str:
     return escape(_LABELS.get(value, value)) if value else "—"
+
+
+def _synaptic(history: list[dict[str, Any]], local: Callable[[str], str]) -> str:
+    """Show only the reference and selection metadata in the exported panel."""
+    current = history[-1].get("synaptic")
+    if not current:
+        return ""
+    status = "Источник выбран" if current["status"] == "selected" else _label(current["status"])
+    latest = next((row for row in reversed(history) if (row.get("synaptic") or {}).get("selected")), None)
+    if latest:
+        item = latest["synaptic"]["selected"]
+        agents = ", ".join(map(_label, item["agents"]))
+        reasons = ", ".join(map(_label, item["reasons"]))
+        score = f'{float(item["score"]):.3f}'.replace(".", ",")
+        details = (
+            f'<aside><small>Последний выбор · {local(latest["at"])}</small>'
+            f'<p><b>{escape(item["source_id"])}</b> · {reasons} · оценка {score}</p>'
+            f'<p>Агенты · {agents}</p></aside>'
+        )
+    else:
+        details = "<p>В показанной истории выборов пока нет.</p>"
+    return (
+        '<section class="synaptic"><div class="line"><h2>Синаптические агенты</h2>'
+        f'<small>{status} · {_label(current.get("reason"))} · Кандидатов — {int(current["candidates"])}</small>'
+        f'</div>{details}</section>'
+    )
 
 
 def _trace(history: list[dict[str, Any]], key: str) -> str:
@@ -69,6 +118,8 @@ small+.metric,h2+.metric{margin-top:14px}
 svg{height:32px;flex:1;min-width:42px;color:#09877a}
 .axis{width:130px}.metric b{text-align:right;overflow-wrap:anywhere}
 aside{padding:14px;background:#eef7f4;border-radius:12px;font-size:14px}
+.synaptic{margin-top:14px;overflow-wrap:anywhere}.synaptic .line{margin-bottom:8px}.synaptic h2{margin:0}
+.synaptic>p{font-size:14px;color:#536e70}.synaptic b{color:#066961}
 footer{margin-top:18px;overflow-wrap:anywhere}
 @media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}
 main{padding:14px}article,section,header{padding:16px}.axis{width:114px}.metric{font-size:14px}}
@@ -135,7 +186,7 @@ def render(state: dict[str, Any]) -> str:
 <div class="line clock"><span>Последний такт &nbsp;
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
-<div class="stats">{cards}</div><div class="grid">
+<div class="stats">{cards}</div>{_synaptic(history, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}
