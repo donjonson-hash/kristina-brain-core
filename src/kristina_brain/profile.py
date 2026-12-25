@@ -112,8 +112,13 @@ class PersonaProfile:
     memory_routing: bool = False
     # Explain search and select a private reflection task. Does not authorize outreach.
     memory_coordinator: bool = False
+    memory_reappraisal: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_reappraisal) is not bool:
+            raise ValueError("memory_reappraisal must be a boolean")
+        if self.memory_reappraisal and not (self.memory_routing and self.memory_coordinator):
+            raise ValueError("memory_reappraisal requires memory_routing and memory_coordinator")
         if type(self.memory_coordinator) is not bool:
             raise ValueError("memory_coordinator must be a boolean")
         if type(self.memory_neurons) is not bool:
@@ -224,6 +229,7 @@ class PersonaProfile:
             language=str(data.get("language", "en")),
             memory_neurons=data.get("memory_neurons", False),
             scene_clock=data.get("scene_clock", False),
+            memory_reappraisal=data.get("memory_reappraisal", False),
             memory_coordinator=data.get("memory_coordinator", False),
             memory_routing=data.get("memory_routing", False),
         )

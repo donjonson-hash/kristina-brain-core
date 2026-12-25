@@ -306,6 +306,7 @@ class ProfilePatchRequest(BaseModel):
     memory_neurons: StrictBool | None = None
     memory_routing: StrictBool | None = None
     memory_coordinator: StrictBool | None = None
+    memory_reappraisal: StrictBool | None = None
     scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
@@ -707,6 +708,7 @@ def create_control_plane_app(
             "memory_neurons": p.memory_neurons,
             "memory_routing": p.memory_routing,
             "memory_coordinator": p.memory_coordinator,
+            "memory_reappraisal": p.memory_reappraisal,
             "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,

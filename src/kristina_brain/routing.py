@@ -139,6 +139,12 @@ def route(source: Row, dialogue: Row, now: datetime) -> tuple[list[Row], list[st
         if labels:
             zones["associative"] = "linked-cues"
     notes = [_reading(source, zone, reason, i, now) for i, (zone, reason) in enumerate(zones.items(), 1)]
+    # An appraisal of a reported utterance describes the observer's response to hearing it.
+    if (channel == "observation" and kind in ("observed", "confirmed", "reported")
+            and "valence" in signals and datetime.fromisoformat(source["occurred_at"]) <= now):
+        for note in notes:
+            if note["zone"] == "emotional":
+                note["valence"] = signals["valence"]
     return notes, sorted(labels)
 
 

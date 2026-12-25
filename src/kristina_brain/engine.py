@@ -78,6 +78,7 @@ from .priors import ColdStartPrior, PriorProvider
 from .profile import DEFAULT_PROFILE, PersonaProfile
 from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
+from .reappraisal import reconsider
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -907,10 +908,14 @@ class BrainEngine:
             if (profile.memory_neurons or routing or profile.memory_coordinator) and _event_applied:
                 result["memory"] = await self._memory.recall(
                     scope_id, cues=labels, tick=memory_tick, automatic=True, chem=chem,
-                    coordinated=profile.memory_coordinator, routing=routing, inferred=question_cues(user_input) if routing else None,
+                    coordinated=profile.memory_coordinator, reappraise=profile.memory_reappraisal,
+                    routing=routing, inferred=question_cues(user_input) if routing else None,
                 )
             # Only a completed ingest can become evidence. Publish it as the final write.
             signals = sense(user_input, labels, reaction=reaction) if routing else None
+            if (profile.memory_reappraisal and signals is not None and reaction in {"warmth", "frustration"}
+                    and type(intensity) in (int, float) and 0 <= intensity <= 1):
+                signals["valence"] = intensity if reaction == "warmth" else -intensity
             dialogue = (
                 await self._record_observation(scope_id, event_id, user_input, utc_now, signals)
                 if _event_applied
@@ -924,6 +929,7 @@ class BrainEngine:
         scope_id: str = "default",
         *,
         variants: list[dict[str, Any]] | None = None,
+        memory_cues: list[str] | None = None,
         game_hour: float | None = None,
         affect_scope: str | None = None,
     ) -> dict[str, Any]:
@@ -931,8 +937,9 @@ class BrainEngine:
         if not isinstance(scope_id, str) or not scope_id.strip():
             raise ValueError("scope_id must be non-empty")
         request = PreviewRequest.model_validate(
-            {"game_hour": game_hour, **({"variants": variants} if variants is not None else {})}
+            {"game_hour": game_hour, "memory_cues": memory_cues, **({"variants": variants} if variants is not None else {})}
         )
+        labels = tags(request.memory_cues)
         if not isinstance(self.store, SnapshotStore):
             raise RuntimeError("preview requires read_snapshot support")
         affect = self._affect_scope(scope_id, affect_scope)
@@ -942,11 +949,30 @@ class BrainEngine:
             # empty caches. This reader borrows the connection and never owns it.
             reader = BrainEngine(self.store, profile=self.profile, clock=FixedClock(as_of))
             frame = await reader._policy_snapshot(scope_id, affect, as_of, request.game_hour)
+            reading = None
+            if frame.profile.memory_reappraisal:
+                # All variants reconsider the same evidence known now, including future projections.
+                fast = reader.emotions.project_state(
+                    affect, frame.fast, at=as_of, profile=frame.profile,
+                    hours_since_contact=_contact_gap(frame.affect_schedule, as_of),
+                )
+                modes = reader.modes.project_states(frame.modes, at=as_of, custom_specs=frame.profile.custom_modes)
+                field = NeuromodulatorField.from_brain_state(
+                    fast, modes, is_quiet_hours=bool(fast["is_night"] or _dual_clock(
+                        frame.anchor, frame.profile, as_of,
+                    )["counterparty_is_night"]),
+                )
+                energy = (await reader.homeostasis.load_state(scope_id)).energy
+                packet = await reader._memory.recall(
+                    scope_id, cues=labels, automatic=True, routing=True, coordinated=True, reappraise=True,
+                    chem=field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity),
+                )
+                reading = packet["reappraisal"]
 
         # No open transaction, model, live engine caches or further I/O per variant.
         return {
             "scope_id": scope_id, "preview": True, "as_of": as_of.isoformat(),
-            "variants": [reader._project_variant(affect, frame, item) for item in request.variants],
+            "variants": [reader._project_variant(affect, frame, item, reading) for item in request.variants],
         }
 
     async def _policy_snapshot(
@@ -977,7 +1003,9 @@ class BrainEngine:
             governor=await self.store.get_governor_state(affect) if profile.governor_in_decisions else None,
         )
 
-    def _project_variant(self, affect: str, frame: PolicySnapshot, variant: PreviewVariant) -> dict[str, Any]:
+    def _project_variant(
+        self, affect: str, frame: PolicySnapshot, variant: PreviewVariant, reading: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         at = frame.as_of + timedelta(hours=variant.hours_ahead)
         profile = dataclasses.replace(
             frame.profile, **variant.model_dump(exclude={"name", "hours_ahead"}, exclude_none=True),
@@ -1006,7 +1034,11 @@ class BrainEngine:
             profile, affect, report, fast, projection, dual, at, hours,
             dialogue_proactive_block_reason(frame.dialogue, at), gates, drive, governor,
         )
+        detail = None
+        if reading is not None:
+            decision, detail = reconsider(decision, report, profile, reading)
         return {
+            **({"memory": {"reappraisal": detail}} if detail is not None else {}),
             "name": variant.name, "hours_ahead": variant.hours_ahead, "at": at.isoformat(),
             "proactive_threshold": profile.proactive_threshold,
             "enable_slow_modes_in_decisions": profile.enable_slow_modes_in_decisions,
@@ -1223,7 +1255,7 @@ class BrainEngine:
             field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
-                coordinated=profile.memory_coordinator,
+                coordinated=profile.memory_coordinator, reappraise=profile.memory_reappraisal,
             )
 
         report, neural_gates, homeostatic_drive = self._policy_report(
@@ -1247,9 +1279,17 @@ class BrainEngine:
         if governor is not None:
             await self._governor_persist(affect)
 
+        expected_revision = None
+        if profile.memory_reappraisal and memory is not None:
+            # Reconsider only the proposal that survived all existing gates. Nothing is reserved yet.
+            expected_revision = memory["revision"]
+            effective, memory["reappraisal"] = reconsider(effective, report, profile, memory["reappraisal"])
+
         reservation_id = None
         if commit_proactive_send and effective.action == "message":
-            slot = await self._reserve_outreach(scope_id, affect, effective.intention or "talk", profile, utc_now)
+            slot = await self._reserve_outreach(
+                scope_id, affect, effective.intention or "talk", profile, utc_now, expected_revision=expected_revision,
+            )
             if slot["claimed"]:
                 reservation_id = slot["reservation_id"]
             else:
@@ -1328,10 +1368,15 @@ class BrainEngine:
 
     async def _reserve_outreach(
         self, scope: str, affect: str, intention: str, profile: PersonaProfile, at: datetime,
+        *, expected_revision: int | None = None,
     ) -> dict[str, Any]:
         contacts = self._contacts()
         async with contacts.ingest_transaction(scope, affect):
             # Recheck under the same lock as incoming messages and other claims.
+            if expected_revision is not None:
+                current = await self.store.get_expectation_state(scope) or {}
+                if current.get("rev", 0) != expected_revision:
+                    return {"scope_id": scope, "claimed": False, "reason": "memory_revision_changed"}
             block = dialogue_proactive_block_reason(await self.store.get_dialogue_state(scope), at)
             if block is not None:
                 return {"scope_id": scope, "claimed": False, "reason": block}
@@ -1732,7 +1777,7 @@ class BrainEngine:
         profile = await self.profile_for(scope_id)
         return await self._memory.recall(
             scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id, tick=tick,
-            routing=profile.memory_routing, coordinated=profile.memory_coordinator,
+            routing=profile.memory_routing, coordinated=profile.memory_coordinator, reappraise=profile.memory_reappraisal,
         )
 
     @_uses_scope("scope_id")

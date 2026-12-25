@@ -17,6 +17,7 @@ from .memory_neurons import attend
 from .neuro import NeuromodulatorField
 from .prospective import has_prospect, ready_prospects
 from .provenance import projection
+from .reappraisal import evidence as emotional_evidence
 from .routing import enrich
 from .scene import Row, Triple, prepare, requirements
 
@@ -85,7 +86,7 @@ class UnifiedMemory:
         self, scope_id: str, *, cues: list[str] | None = None, probe: list[Row] | None = None, limit: int = 7,
         episode_id: str | None = None, tick: int | None = None, automatic: bool = False,
         chem: NeuromodulatorField | None = None, routing: bool = False, inferred: list[str] | None = None,
-        coordinated: bool = False,
+        coordinated: bool = False, reappraise: bool = False,
     ) -> Row:
         validate_tick(tick)
         if not isinstance(scope_id, str) or not scope_id.strip():
@@ -150,6 +151,8 @@ class UnifiedMemory:
                     rows, matches, working, attention, overflow=overflow, attempts=attempt, limit=limit,
                     indexed=routing and bool(query),
                 )
+                if reappraise:
+                    packet["reappraisal"] = emotional_evidence(packet, entries, set(cues or []), now)
             return packet
         raise ExpectationConflict("concurrent changes during routed recall")
 
