@@ -14,7 +14,9 @@ from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
 from . import mock
+from .observations import observe
 from .store import Journal
+from .synaptic import SynapticAgents
 
 VERSION = "0.1"
 PROFILE = replace(
@@ -44,6 +46,7 @@ class AutonomousCore:
 
     def __init__(self, path: Path, *, clock: ClockProvider | None = None):
         self._db = Journal(path)
+        self._agents = SynapticAgents(self._db)
         self._brain = BrainEngine(self._db, profile=PROFILE, clock=clock, llm=None)
 
     async def __aenter__(self) -> Self:
@@ -133,7 +136,9 @@ class AutonomousCore:
         return eid
 
     async def _heartbeat(self) -> Row:
-        beat = await self._brain.heartbeat_tick(self._scope, commit_proactive_send=False)
+        beat = await self._brain.heartbeat_tick(
+            self._scope, commit_proactive_send=False, quiet_attention=self._agents.attend,
+        )
         sleep = beat["learning"].get("auto_sleep") or {}
         if sleep.get("error") or beat.get("reservation_id"):
             raise RuntimeError("Invalid offline heartbeat")
@@ -152,6 +157,7 @@ class AutonomousCore:
             "rails": hm["rails"],
             "sleep": bool(sleep.get("ran")),
             "working": len(memory.get("working", [])),
+            "synaptic": memory["synaptic"],
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
@@ -168,6 +174,8 @@ class AutonomousCore:
             return await self._feedback(event, active, tick)
         if active:
             raise ValueError("Close the pending trial with seen, not_seen or unknown")
+        if isinstance(event, mock.Observation):
+            return await observe(self, event)
         if isinstance(event, mock.Example):
             # Explicit prior examples must never be injected by a normal encounter.
             key = mock.KEYS[event.action]

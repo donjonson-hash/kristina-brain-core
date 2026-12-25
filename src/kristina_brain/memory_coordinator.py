@@ -106,3 +106,11 @@ def describe(
         "outside_working": sum(attention["fired"].values()) - len(working),
         "reflection": _reflection(working, bool(reasons), bool(attention["ambiguous"])),
     }
+
+
+def choose_private(proposals: list[Row], *, energy: float, threshold: float = 0.65) -> str | None:
+    """Choose at most one internal focus. No authority to speak, act or change evidence."""
+    if not proposals or energy < 0.2:
+        return None
+    top = max(proposals, key=lambda p: (p["score"], p["revision"], p["source_id"]))
+    return str(top["source_id"]) if top["score"] >= threshold else None

@@ -56,6 +56,8 @@ class Journal(AsyncSQLiteStateStore):
                 id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, stop INTEGER NOT NULL DEFAULT 0)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_ticks(
                 seq INTEGER PRIMARY KEY, data TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_attention(
+                scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, last_event TEXT NOT NULL)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -150,3 +152,51 @@ class Journal(AsyncSQLiteStateStore):
             lambda db: db.execute("SELECT data FROM autonomous_ticks ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
         )
         return [json.loads(row[0]) for row in reversed(rows)]
+
+    async def considered(self, revision: int, event: str) -> bool:
+        row = await self._run(lambda db: db.execute(
+            "SELECT 1 FROM autonomous_attention WHERE scope=? AND revision=? AND last_event=?",
+            (self.scope, revision, event),
+        ).fetchone())
+        return row is not None
+
+    async def mark_considered(self, revision: int, event: str) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Attention requires an atomic autonomous turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_attention VALUES(?,?,?)", (self.scope, revision, event),
+        ))
+
+    async def resolve_original(self, source: dict[str, Any]) -> dict[str, Any] | None:
+        """Bind a routed source to this world's application event, including pre-stage-03 stimuli."""
+        if source["observer_id"] != "mock-core" or source["channel"] != "observation":
+            return None
+        sid, eid = source["source_id"], source["event_id"]
+        if sid != "mock." + eid:
+            return None
+        row = await self._run(lambda db: db.execute(
+            """SELECT s.event_id, s.body, e.request FROM autonomous_sources s
+               JOIN autonomous_events e ON e.id=s.event_id
+               JOIN brain_memory_sources m ON m.source_id=s.id AND m.scope_id=?
+               WHERE s.id=? AND m.event_id=?""", (self.scope, sid, eid),
+        ).fetchone())
+        if not row:
+            return None
+        uid, body, request = row
+        original, event = json.loads(body), json.loads(request)
+        if not isinstance(original, dict) or event.get("id") != uid:
+            return None
+        if event["type"] == "lab_observation":
+            if uid != eid or original != event or source["author_id"] != "mock-experiment":
+                return None
+        elif event["type"] == "example":
+            if (eid != uid + ".result" or original != {"effect": event["effect"]}
+                    or source["author_id"] != "mock-history"):
+                return None
+        elif event["type"] == "feedback":
+            if (eid != uid + ".effect" or source["author_id"] != "mock-observer"
+                    or original != {"command_id": event["command_id"], "effect": event["effect"]}):
+                return None
+        else:
+            return None
+        return original

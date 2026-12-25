@@ -66,3 +66,7 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 ```
 
 Проверяются границы местной ночи, повторное открытие с незавершённым ожиданием, отмена незафиксированной консолидации, конкурентный ввод, защита от второго планировщика, пропуски времени, штатное завершение и согласованность HTML с SQLite. Модельные сутки проходят за 96 шагов по 15 минут. Длительность реального прогона подтверждается только журналом конкретной машины.
+
+## Quiet memory retrieval
+
+[Stage 03 · Synaptic agents](brain-core-synaptic.md) adds local observation input and a private working-memory choice to the offline scheduler.

@@ -1,0 +1,66 @@
+"""Ingest a lab observation inside the journal transaction owned by AutonomousCore.process."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from ..appraisal import Appraisal
+from ..provenance import MemorySource
+from . import mock
+
+if TYPE_CHECKING:
+    from . import AutonomousCore
+
+
+async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, Any]:
+    brain, scope = core._brain, core._scope
+    source_id = "mock." + event.id
+    at = brain.clock.now_utc()
+    before = (await brain.emotions.get_emotional_state(scope))["state"]
+    await core._db.source(source_id, event.id, event.model_dump_json())
+    turn = await brain.ingest_message(
+        scope_id=scope,
+        event_id=event.id,
+        user_input=event.text,
+        memory_cues=list(event.cues),
+        explicit_appraisal=Appraisal(event.reaction, event.intensity, event.text, "keep", "", ""),
+    )
+    if not turn["event_applied"] or turn["scheduled_intention_id"]:
+        raise RuntimeError("Unexpected lab observation state")
+    recorded = await brain.record_memory_source(
+        scope,
+        source=MemorySource(
+            source_id=source_id,
+            observer_id="mock-core",
+            author_id="mock-experiment",
+            channel="observation",
+            kind="observed",
+            event_id=event.id,
+            occurred_at=at,
+        ),
+    )
+    if not recorded["applied"]:
+        raise RuntimeError("Lab source already registered")
+    if event.expectation:
+        await brain.open_expectation(
+            scope, expectation_id=event.expectation, key=event.expectation, source_event_id=event.id,
+        )
+    elif event.resolves:
+        await brain.resolve_expectation(
+            scope, expectation_id=event.resolves, outcome_event_id=event.id, outcome="occurred",
+        )
+
+    notes = (await brain.memory_source(scope, source_id=source_id))["interpretations"]
+    state = await core._db.get_expectation_state(scope) or {}
+    return {
+        "status": "observed",
+        "source_id": source_id,
+        "at": at.isoformat(),
+        "before": before,
+        "after": turn["fast_state"]["state"],
+        "zones": [n["zone"] for n in notes],
+        "valences": [n.get("valence") for n in notes if n["zone"] == "emotional"],
+        "keys": len(state.get("revisit_keys", [])),
+        "pending": len(state.get("pending", [])),
+        "tick": (await core._db.runtime()).get("ticks", 0),
+    }

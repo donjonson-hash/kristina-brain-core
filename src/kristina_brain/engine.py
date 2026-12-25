@@ -14,7 +14,7 @@ import inspect
 import logging
 import math
 import time
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Any, ParamSpec, TypeVar
@@ -1198,6 +1198,7 @@ class BrainEngine:
         game_hour: float | None = None,
         memory_cues: list[str] | None = None,
         memory_tick: int | None = None,
+        quiet_attention: Callable[[dict[str, Any], dict[str, Any], datetime], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Решает, писать ли первым. commit_proactive_send резервирует попытку.
 
@@ -1289,6 +1290,10 @@ class BrainEngine:
                             memory["priority"] = summary if stale else choice
                     memory["revisit"] = rest
                 memory["reappraisal"] = await focus(self.store, scope_id, memory, dialogue_state, utc_now)
+
+            # Optional host attention stays inside the offline turn, before the policy decision.
+            if quiet_attention and not commit_proactive_send and not labels and memory_tick is None:
+                await quiet_attention(memory, fast_state, utc_now)
 
         report, neural_gates, homeostatic_drive = self._policy_report(
             profile, schedule, fast_state, projection, dual_clock, utc_now, hours_since_contact, multiplier, fired, signals,

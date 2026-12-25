@@ -7,9 +7,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+
+from ..appraisal import Reaction
+from ..provenance import OpaqueId
 
 Reading = Literal["left", "center", "right", "absent", "ambiguous", "unavailable"]
 Motion = Literal["nod", "look-left"]
@@ -42,7 +45,28 @@ class Tick(Input):
     type: Literal["tick"]
 
 
-Event = Example | Encounter | Feedback | Tick
+LabExpectation = Annotated[str, Field(max_length=96, pattern=r"^(lab|exp02)\.[a-zA-Z0-9][a-zA-Z0-9_.:-]*$")]
+
+
+class Observation(Input):
+    """A local lab stimulus. Motor predictions have a separate namespace and feedback path."""
+
+    type: Literal["lab_observation"]
+    text: str = Field(max_length=4096, pattern=r"\S")
+    reaction: Reaction
+    intensity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
+    cues: tuple[OpaqueId, ...] = Field(default=(), max_length=16)
+    expectation: LabExpectation | None = None
+    resolves: LabExpectation | None = None
+
+    @model_validator(mode="after")
+    def _single_transition(self) -> Self:
+        if self.expectation and self.resolves:
+            raise ValueError("An observation may open or resolve one expectation, not both")
+        return self
+
+
+Event = Example | Encounter | Feedback | Tick | Observation
 parse: TypeAdapter[Event] = TypeAdapter(Annotated[Event, Field(discriminator="type")])
 
 
