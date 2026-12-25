@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from .memory_priority import MIN_LEAD, _rank, choose
+from .memory_timing import timing_report
 from .state_store import StateStore
 
 Row = dict[str, Any]
@@ -81,7 +82,7 @@ def prune_outcomes(payload: Row, records: list[Row]) -> None:
 
 async def calibrated_choice(
     store: StateStore, scope: str, state: Row, payload: Row, records: list[Row], revision: int, now: datetime,
-    *, pause: bool = False,
+    *, pause: bool = False, timing: bool = False,
 ) -> Row:
     """Plan updates in the caller's payload. No writes outside the quiet transaction."""
     old = _last(state.get("private_desires", []))
@@ -98,7 +99,15 @@ async def calibrated_choice(
     favorable = sum(s["difference"] > 0 for s in history)
     unfavorable = len(history) - favorable
     required = round(MIN_LEAD + SPAN * (unfavorable - favorable) / (1 + len(history)), 8)
+    if pause:
+        await _complete_wait(store, scope, payload, old, current, now)
+    report = None
+    if timing:
+        report = await timing_report(store, scope, current, payload.get("private_waits", []), required)
+        required = report["required_lead"]
     choice = choose(records, lead_required=required)
+    if report is not None:
+        choice["timing"] = report
     pair = _contest(choice)
     if not pair:
         payload.pop("private_comparison", None)
@@ -110,16 +119,13 @@ async def calibrated_choice(
         "last_outcome": {k: v for k, v in history[-1].items() if k != "support"} if history else None,
     }
     if pause:
-        choice["pause"] = {"attention": await _review_wait(
-            store, scope, payload, old, current, choice, now, revision,
-        )}
+        choice["pause"] = {"attention": _wait_report(payload, old, current, choice, now, revision)}
     return choice
 
 
-async def _review_wait(
-    store: StateStore, scope: str, payload: Row, old: dict[str, Row], current: dict[str, Row],
-    choice: Row, now: datetime, revision: int,
-) -> Row:
+async def _complete_wait(
+    store: StateStore, scope: str, payload: Row, old: dict[str, Row], current: dict[str, Row], now: datetime,
+) -> None:
     """Estimate how often a previously open comparison became clearer. No reward for a lost option."""
     prior = payload.get("private_wait")
     history: list[Row] = payload.get("private_waits", [])
@@ -136,6 +142,12 @@ async def _review_wait(
             history = [*history, sample][-WINDOW:]
             payload["private_waits"] = history
 
+
+def _wait_report(
+    payload: Row, old: dict[str, Row], current: dict[str, Row], choice: Row, now: datetime, revision: int,
+) -> Row:
+    prior = payload.get("private_wait")
+    history: list[Row] = payload.get("private_waits", [])
     eligible = choice["status"] == "unresolved" and len(choice["scores"]) == 2
     if not eligible:
         payload.pop("private_wait", None)
