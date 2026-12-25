@@ -48,6 +48,14 @@ class Tick(Input):
 LabExpectation = Annotated[str, Field(max_length=96, pattern=r"^(lab|exp02)\.[a-zA-Z0-9][a-zA-Z0-9_.:-]*$")]
 
 
+class Availability(BaseModel):
+    """The host observed access to a previously observed object. No outcome is implied."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    event_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
+    available: bool = Field(strict=True)
+
+
 class Observation(Input):
     """A local lab stimulus. Motor predictions have a separate namespace and feedback path."""
 
@@ -58,11 +66,16 @@ class Observation(Input):
     cues: tuple[OpaqueId, ...] = Field(default=(), max_length=16)
     expectation: LabExpectation | None = None
     resolves: LabExpectation | None = None
+    availability: Availability | None = None
+
+    def journal_json(self) -> str:
+        # Compare pre-06 replay requests byte-for-byte as before.
+        return self.model_dump_json(exclude={"availability"} if self.availability is None else set())
 
     @model_validator(mode="after")
     def _single_transition(self) -> Self:
-        if self.expectation and self.resolves:
-            raise ValueError("An observation may open or resolve one expectation, not both")
+        if sum(x is not None for x in (self.expectation, self.resolves, self.availability)) > 1:
+            raise ValueError("Use a separate observation for availability, opening or resolving")
         return self
 
 

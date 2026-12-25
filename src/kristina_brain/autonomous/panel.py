@@ -66,6 +66,22 @@ _LABELS = {
     "keep_wish": "решение можно отложить",
     "disengage": "решено не продолжать",
     "competing": "выбрана другая тема",
+    "no_plan": "нет активного намерения",
+    "fresh_plan": "намерение только что сформировано",
+    "low_readiness": "готовность к поиску пока низкая",
+    "cooldown": "пауза между проверками",
+    "available": "исход ещё не подтверждён",
+    "expired": "срок действия возможности истёк",
+    "withdrawn": "намерение отозвано",
+}
+
+_OPPORTUNITY_STATUS = {
+    "idle": "Поиск не требуется",
+    "wait": "Ожидание",
+    "searched": "Локальная память проверена",
+    "found": "Возможность найдена",
+    "confirmed": "Наблюдение исхода сверено",
+    "closed": "Поиск завершён",
 }
 
 _INTENTION_STATUS = {
@@ -159,6 +175,36 @@ def _private_intention(last: dict[str, Any], local: Callable[[str], str]) -> str
     return (
         '<section class="synaptic"><div class="line"><h2>От желания к намерению</h2>'
         f'<small>Такт {int(last["seq"])} · Внутреннее решение без команды</small></div>'
+        f'<aside><p><b>{status}</b> · {_label(item.get("reason"))}</p>{detail}</aside></section>'
+    )
+
+
+def _opportunity(last: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Separate available opportunities from verified observations of the outcome."""
+    item = last.get("opportunity")
+    if not item:
+        return ""
+    status = _OPPORTUNITY_STATUS.get(item["status"]) or _label(item["status"])
+    details = [
+        f"{label} {escape(item[key])}" for key, label in (
+            ("source_id", "Источник"), ("expectation_id", "Ожидание"),
+            ("candidate_id", "Возможность"), ("outcome_event_id", "Исход"),
+        ) if item.get(key)
+    ]
+    search = []
+    if item.get("searched_at"):
+        search.append(f'Последний поиск {local(item["searched_at"])}')
+    if item.get("next_check_at"):
+        search.append(f'Следующая проверка {local(item["next_check_at"])}')
+    if item.get("searches") is not None:
+        search.append(f'Число поисков {int(item["searches"])}')
+    if item.get("score") is not None:
+        score = f'{float(item["score"]):.3f}'.replace(".", ",")
+        search.append(f"Баллы {score}")
+    detail = "".join(f'<p>{" · ".join(parts)}</p>' for parts in (search, details) if parts)
+    return (
+        '<section class="synaptic"><div class="line"><h2>Поиск возможности</h2>'
+        f'<small>Такт {int(last["seq"])} · Локальная память</small></div>'
         f'<aside><p><b>{status}</b> · {_label(item.get("reason"))}</p>{detail}</aside></section>'
     )
 
@@ -269,7 +315,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}<div class="grid">
+{_private_intention(last, local)}{_opportunity(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

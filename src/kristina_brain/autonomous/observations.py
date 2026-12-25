@@ -17,7 +17,12 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     source_id = "mock." + event.id
     at = brain.clock.now_utc()
     before = (await brain.emotions.get_emotional_state(scope))["state"]
-    await core._db.source(source_id, event.id, event.model_dump_json())
+    if event.availability:
+        target = await core._db.get_memory_entry(scope, "mock." + event.availability.event_id)
+        original = await core._db.resolve_original(target["source"]) if target else None
+        if not original or original.get("type") != "lab_observation" or original.get("availability"):
+            raise ValueError("Availability must refer to an existing lab observation in this world")
+    await core._db.source(source_id, event.id, event.journal_json())
     turn = await brain.ingest_message(
         scope_id=scope,
         event_id=event.id,
@@ -41,7 +46,9 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     )
     if not recorded["applied"]:
         raise RuntimeError("Lab source already registered")
-    if event.expectation:
+    if event.availability:
+        await core._db.index_availability(event.availability.event_id, source_id)
+    elif event.expectation:
         await brain.open_expectation(
             scope, expectation_id=event.expectation, key=event.expectation, source_event_id=event.id,
         )
