@@ -12,6 +12,7 @@ from kristina_brain import AsyncSQLiteStateStore, BrainEngine, FixedClock, Memor
 from kristina_brain.affect_circuit import Stimulus
 from kristina_brain.affect_contour import Step
 from kristina_brain.affect_shadow import Assessment, Episode
+from kristina_brain.ambivalence import Report, Topic
 from kristina_brain.reappraisal import Mark
 from kristina_brain.recall_agents import Catalog, Link, Original, Reference, Request, Thread
 from kristina_brain.relationship_history import Ratings
@@ -73,9 +74,11 @@ async def add(engine, clock, number, trust, *, kind="confirmed", topic=TOPIC, re
     return Link(ref=ref, registered=when, episode=event, cues=(topic,)), Original(ref=ref, text=text), Rating(ref, mark)
 
 
-def signal(*, focus="b", risk=None):
+def signal(*, focus="b", risk=None, paired=False):
     parts = (Assessment("warmth", 0.4, "a", focus=focus), Assessment("wariness", 0.4, "a", focus=focus))
-    return Stimulus(Step(Episode(PAIR.scope, "today", NOW, parts), 0), "a", "b", risk)
+    event = Episode(PAIR.scope, "today", NOW, parts)
+    report = Report(Topic(PAIR.scope, PAIR.observer, PAIR.recipient, TOPIC), event) if paired else None
+    return Stimulus(Step(event, 0), "a", "b", risk, report)
 
 
 async def inputs(engine, rows):
@@ -109,18 +112,20 @@ async def trial(path, scores, *, simultaneous=False):
     # The host retains the same independent annotations and originals across a core restart.
     async with session(path) as (engine, _):
         args = await inputs(engine, rows)
-        result = await compare(engine, [signal()], **args)
+        result = await compare(engine, [signal(paired=True)], **args)
         assert result.profile.status == ("ready" if scores else "unrated")
         # Deliberately exercise the threshold separately from the main matched trial.
         edge = dict(BASE, energy=1.0, loneliness=1.0, creativity=0.914)
-        boundary = await compare(engine, [signal()], **{**args, "initial": edge})
+        boundary = await compare(engine, [signal(paired=True)], **{**args, "initial": edge})
         frame = result.adjusted
+        assert frame.ambivalence == result.control.ambivalence == result.signed_control.ambivalence
         return {
             "threshold_probe": {
                 "initial": edge,
                 "share": boundary.informed.scores["share"],
                 "initiative": boundary.informed.initiative.action,
             },
+            "joint_feeling": frame.ambivalence.warmth_wariness.current.overlap,
             "trust_inputs": scores,
             "sources": [r.source_id for r in result.profile.evidence],
             "signed_control": {

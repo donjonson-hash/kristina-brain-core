@@ -6,12 +6,14 @@ import math
 from collections import deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from dataclasses import field as data_field
 from datetime import datetime
 from types import MappingProxyType
 
 from .affect_contour import Binding, Step
 from .affect_palette import PALETTE, resolve
 from .affect_shadow import RETENTION, _key, _unit, _utc
+from .ambivalence import Report, Snapshot, _snapshots
 from .autonomy import AutonomousDecision, DecisionEngine, DesireEngine
 from .emotions import FAST_STATE_KEYS
 from .memory_neurons import attend
@@ -47,12 +49,18 @@ class Stimulus:
     observer: str
     recipient: str
     risk: Risk | None = None
+    report: Report | None = data_field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         _key(self.observer)
         _key(self.recipient)
         if self.observer == self.recipient or (self.risk is not None and type(self.risk) is not Risk):
             raise ValueError("invalid relationship or risk evidence")
+        if self.report is not None and (
+            type(self.report) is not Report or self.report.episode != self.step.episode
+            or (self.report.topic.observer, self.report.topic.recipient) != (self.observer, self.recipient)
+        ):
+            raise ValueError("private report belongs to another event or relationship")
         if self.step.choice and self.step.choice.recipient != self.recipient:
             raise ValueError("choice belongs to another recipient")
         if self.step.modes is not None:
@@ -139,6 +147,7 @@ class Frame:
     without_stimulus: Probe
     with_stimulus: Probe
     threshold: float = 0.62
+    ambivalence: Snapshot | None = data_field(default=None, repr=False)
 
 
 def _gains(name: str) -> dict[str, float]:
@@ -387,6 +396,7 @@ def _replay(
         if seen.setdefault(event.event_id, item) != item:
             raise ValueError("conflicting event, replay a new ledger revision")
 
+    private = _snapshots(s.report for s in seen.values() if s.report is not None)
     result: list[Frame] = []
     recall = _Recall()
     for item in sorted(seen.values(), key=lambda v: (v.step.episode.at, v.step.episode.event_id)):
@@ -420,6 +430,7 @@ def _replay(
                 _probe(axes, cells, binding, item.step, stimulated=False),
                 _probe(axes, cells, binding, item.step, stimulated=True),
                 threshold,
+                private.get(item.step.episode.event_id),
             )
         )
         last = at

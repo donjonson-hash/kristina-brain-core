@@ -419,6 +419,8 @@ async def consider(frame: Frame, request: Request, catalog: Catalog, read: Read,
     stimulus = frame.stimulus
     event = stimulus.step.episode
     thread = Thread(scope=event.scope, observer=stimulus.observer, recipient=stimulus.recipient)
+    if stimulus.report is not None and q.goal is not None and stimulus.report.topic.name != q.goal:
+        raise ValueError("memory query belongs to another topic")
     if (q.thread, q.at, q.event_id) != (thread, event.at, event.event_id):
         raise ValueError("request belongs to another tick")
     if (catalog.thread, catalog.at, catalog.revision) != (thread, event.at, q.revision):
