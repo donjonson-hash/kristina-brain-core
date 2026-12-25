@@ -101,3 +101,5 @@ PYTHONPATH=src pytest -q tests/test_motive_fairness.py tests/test_motive_attribu
 ```
 
 [Модуль](../src/kristina_brain/motive_fairness.py) · [Пример](../examples/motive_fairness.py) · [Тесты](../tests/test_motive_fairness.py)
+
+Следующий этап — [частное суждение о будущей встрече](motive-judgment.md).
