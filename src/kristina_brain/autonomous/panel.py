@@ -59,6 +59,20 @@ _LABELS = {
     "interest": "достаточный интерес",
     "uncertainty": "сохраняется неопределённость",
     "low_interest": "слабый интерес",
+    "no_wish": "нет желания для рассмотрения",
+    "fresh_wish": "желание только что возникло",
+    "not_ready": "пока нет готовности",
+    "worth_following": "есть основания вернуться к теме",
+    "keep_wish": "решение можно отложить",
+    "disengage": "решено не продолжать",
+    "competing": "выбрана другая тема",
+}
+
+_INTENTION_STATUS = {
+    "intend": "Намерение сверить исход при появлении связанного наблюдения",
+    "wish": "Желание сохраняется без намерения",
+    "decline": "Отказ от формирования намерения",
+    "closed": "Рассмотрение завершено",
 }
 
 
@@ -117,6 +131,35 @@ def _impulse(last: dict[str, Any], local: Callable[[str], str]) -> str:
         '<section class="synaptic"><div class="line"><h2>От воспоминания к побуждению</h2>'
         f'<small>Такт {int(last["seq"])} · Внутренняя оценка</small></div>'
         f'<aside><p><b>{_label(item["status"])}</b> · {_label(item.get("reason"))}</p>{detail}</aside></section>'
+    )
+
+
+def _private_intention(last: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Display the private decision without exporting the plan or implying execution."""
+    item = last.get("private_intention")
+    if not item:
+        return ""
+    status = _INTENTION_STATUS.get(item["status"]) or _label(item["status"])
+    origin = []
+    if item.get("source_id"):
+        origin.append(f'Источник {escape(item["source_id"])}')
+    if item.get("expectation_id"):
+        origin.append(f'Ожидание {escape(item["expectation_id"])}')
+    times = []
+    if item.get("wish_at"):
+        times.append(f'Желание возникло {local(item["wish_at"])}')
+    if item.get("decided_at"):
+        times.append(f'Решение принято {local(item["decided_at"])}')
+    if item.get("score") is not None:
+        score = f'{float(item["score"]):.3f}'.replace(".", ",")
+        origin.append(f"Баллы {score}")
+    if item.get("evaluations") is not None:
+        origin.append(f'Число оценок {int(item["evaluations"])}')
+    detail = "".join(f'<p>{" · ".join(parts)}</p>' for parts in (times, origin) if parts)
+    return (
+        '<section class="synaptic"><div class="line"><h2>От желания к намерению</h2>'
+        f'<small>Такт {int(last["seq"])} · Внутреннее решение без команды</small></div>'
+        f'<aside><p><b>{status}</b> · {_label(item.get("reason"))}</p>{detail}</aside></section>'
     )
 
 
@@ -225,7 +268,8 @@ def render(state: dict[str, Any]) -> str:
 <div class="line clock"><span>Последний такт &nbsp;
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
-<div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}<div class="grid">
+<div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
+{_private_intention(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

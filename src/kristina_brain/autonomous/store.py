@@ -60,6 +60,8 @@ class Journal(AsyncSQLiteStateStore):
                 scope TEXT PRIMARY KEY, revision INTEGER NOT NULL, last_event TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_impulses(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_private_intentions(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -230,3 +232,17 @@ class Journal(AsyncSQLiteStateStore):
             return None
 
         return await self._run(read)
+
+    async def private_intentions(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_private_intentions WHERE scope=?", (self.scope,),
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_private_intentions(self, records: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("A private decision requires an atomic autonomous turn")
+        data = json.dumps(records, allow_nan=False)
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_private_intentions VALUES(?,?)", (self.scope, data),
+        ))
