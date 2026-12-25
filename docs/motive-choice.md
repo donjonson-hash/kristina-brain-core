@@ -95,3 +95,6 @@ PYTHONPATH=src pytest -q tests/test_motive_choice.py tests/test_motive_aftereffe
 ```
 
 [Код](../src/kristina_brain/motive_choice.py) · [Опыт](../examples/motive_choice.py) · [Проверки](../tests/test_motive_choice.py)
+
+В [следующем опыте](motive-learning.md) ядро рассчитывает коэффициент памяти по
+хронологии собственных оценок последствий ранее совершённых поступков.

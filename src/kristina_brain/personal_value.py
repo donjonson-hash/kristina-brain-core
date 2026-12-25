@@ -112,6 +112,24 @@ def _latest(action: Action, history: Iterable[Perspective], at: datetime) -> Per
     return last
 
 
+def _average(view: Perspective | None, axis: Literal["past", "future"]) -> float | None:
+    goals = view.priorities if view else ()
+    total = fsum(p.weight for p in goals)
+    terms = []
+    for p in goals:
+        effect = p.past if axis == "past" else p.future
+        if effect is None:
+            return None
+        terms.append(p.weight * effect)
+    return fsum(terms) / total if total else None
+
+
+def past_value(action: Action, history: Iterable[Perspective], *, at: datetime) -> tuple[Perspective | None, float | None]:
+    """Retrospective value only, with the same as-of revision checks as reflect."""
+    view = _latest(action, history, _utc(at))
+    return view, _average(view, "past")
+
+
 def reflect(action: Action, observations: Iterable[Observation], history: Iterable[Perspective], *,
             at: datetime, initial: Mapping[str, float], baseline: Mapping[str, float],
             profile: PersonaProfile) -> Reflection:
@@ -120,18 +138,7 @@ def reflect(action: Action, observations: Iterable[Observation], history: Iterab
     affect = valence_at(action, observations, at=at, initial=initial, baseline=baseline, profile=profile)
     view = _latest(action, history, at)
     goals = view.priorities if view else ()
-    total = fsum(p.weight for p in goals)
-
-    def average(axis: Literal["past", "future"]) -> float | None:
-        terms = []
-        for p in goals:
-            effect = p.past if axis == "past" else p.future
-            if effect is None:
-                return None
-            terms.append(p.weight * effect)
-        return fsum(terms) / total if total else None
-
-    past, future = average("past"), average("future")
+    past, future = _average(view, "past"), _average(view, "future")
 
     def result(reason: Reason, repeat: bool | None = None, limit: float | None = None) -> Reflection:
         return Reflection(action, at, affect, view, past, future, limit, repeat, reason)
