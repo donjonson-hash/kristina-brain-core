@@ -163,10 +163,13 @@ class AutonomousCore:
         check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
         choice = await competition.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
         if choice is None:
-            contest = dict(status="idle")
+            contest: Row = dict(status="idle")
             follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
         else:
             contest, follow = choice
+        reading = contest.pop("content", dict(status="idle", changed=False))
+        if reading["changed"] and reading["status"] == "evaluated":
+            fast = await self._brain.emotions.get_emotional_state(self._scope)
         if search.get("debited") or check.get("debited") or follow.get("debited") or contest.get("debited"):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
@@ -201,6 +204,7 @@ class AutonomousCore:
             "inspection": check,
             "retry": follow,
             "competition": contest,
+            "content": reading,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
