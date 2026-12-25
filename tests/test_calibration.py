@@ -146,6 +146,7 @@ async def test_previous_release_comparison_has_no_invented_candidate(tmp_path):
             def downgrade(db):
                 row = json.loads(db.execute("SELECT result FROM autonomous_events WHERE id='pending'").fetchone()[0])
                 row["anticipation"].pop("calibration")
+                row["anticipation"].pop("reference")
                 db.execute("UPDATE autonomous_events SET result=? WHERE id='pending'", (json.dumps(row),))
             await core._db._run(downgrade)
         linked = (await core.process(answer("pending")))["review"]

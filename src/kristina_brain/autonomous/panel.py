@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from datetime import datetime
 from html import escape
+from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -352,6 +353,55 @@ def _calibration(last: dict[str, Any]) -> str:
     )
 
 
+def _attribution(last: dict[str, Any]) -> str:
+    """Only show model estimates from the current forecast's confirmed review."""
+    if "anticipation" not in last:
+        return ""
+    heading = '<section class="synaptic"><h2>Разбор ошибки</h2>'
+    forecast = last["anticipation"] or {}
+    review = forecast.get("review") or {}
+    if forecast.get("status") != "predicted" or review.get("status") != "compared":
+        return heading + '<p>Пока нет подтверждённой сверки прогноза с исходом.</p></section>'
+
+    item = review.get("attribution") or {}
+    kinds = {
+        "aligned": "Прогноз согласуется с исходом.",
+        "forecast": "Расхождение в прогнозе.",
+        "circumstances": "Изменились условия контакта.",
+        "mixed": "Вклад внесли и прогноз, и условия контакта.",
+        "offsetting": "Вклады компенсировали друг друга.",
+    }
+    metrics = (
+        ("forecast_error", "Ошибка прогноза при ожидаемых условиях"),
+        ("contact_effect", "Вклад отличий контакта"),
+        ("state_effect", "Вклад изменения состояния"),
+        ("reference_value", "Обычный контакт при ожидаемом состоянии"),
+        ("replay_value", "Фактический контакт при ожидаемом состоянии"),
+        ("correction_gain", "Снижение модуля ошибки за счёт применённой поправки"),
+    )
+    kind = item.get("kind")
+    values = [item.get(key) for key, _ in metrics] + [item.get("delay_seconds")]
+    if (
+        item.get("status") != "assessed"
+        or not isinstance(kind, str)
+        or kind not in kinds
+        or not all(isinstance(value, (float, int)) and not isinstance(value, bool) and isfinite(value) for value in values)
+    ):
+        return heading + '<p>Недостаточно данных для разбора ошибки.</p></section>'
+
+    rows = "".join(
+        f'<div class="metric"><span>{label}</span><b>{_number(item[key], signed=True)}</b></div>'
+        for key, label in metrics
+    )
+    return (
+        f'{heading}<aside><b>{kinds[kind]}</b>'
+        f'<p>От прогноза до контакта · {_number(item["delay_seconds"])} с</p></aside>'
+        '<p>Сумма первых трёх величин даёт ошибку (факт минус прогноз). '
+        'Это расчёт модели, который не доказывает причинную связь.</p>'
+        f'{rows}<p>Если последняя величина отрицательна, поправка увеличила ошибку.</p></section>'
+    )
+
+
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     """Render the latest contact measurement without exporting the source observation."""
     item = last.get("valuation")
@@ -485,7 +535,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_valuation(last, local)}<div class="grid">
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}
