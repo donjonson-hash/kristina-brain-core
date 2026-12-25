@@ -100,3 +100,5 @@ PYTHONPATH=src pytest -q tests/test_motive_episode_choice.py tests/test_motive_r
 ```
 
 [Код](../src/kristina_brain/motive_episode_choice.py) · [Пример](../examples/motive_episode_choice.py) · [Тесты](../tests/test_motive_episode_choice.py)
+
+Следующий этап — [повторное переживание выбранной встречи](motive-reexperience.md).
