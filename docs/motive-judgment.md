@@ -92,3 +92,5 @@ PYTHONPATH=src pytest -q tests/test_motive_judgment.py tests/test_motive_fairnes
 ```
 
 [Модуль](../src/kristina_brain/motive_judgment.py) · [Пример](../examples/motive_judgment.py) · [Тесты](../tests/test_motive_judgment.py)
+
+Следующий этап — [проверка эмоциональной избирательности воспоминаний](motive-selectivity.md).
