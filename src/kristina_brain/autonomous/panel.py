@@ -476,7 +476,8 @@ def _retry(last: dict[str, Any]) -> str:
         "context_changed": "условия изменились", "pending": "ожидание следующего такта",
         "unverified_hint": "источник подсказки не подтверждён", "incomplete": "данные неполны",
         "scene_changed": "сцена изменилась", "no_preference": "нет устойчивого предпочтения",
-        "opportunity": "появилась возможность продолжить поиск",
+        "competition": "сравнение с другими намерениями", "single_check": "израсходована одна попытка",
+        "tie": "одинаковая оценка вариантов", "opportunity": "появилась возможность продолжить поиск",
     }
     visits = item.get("visits", [])
     observations = _observed_places(visits) if isinstance(visits, list) else None
@@ -503,6 +504,62 @@ def _retry(last: dict[str, Any]) -> str:
             metrics.append(f"{label} · {_number(value)}")
     if metrics:
         rows.append(f'<small>{" · ".join(metrics)}</small>')
+    return heading + "".join(rows) + "</section>"
+
+
+def _competition(last: dict[str, Any]) -> str:
+    """Show the current comparison, keeping a tentative choice distinct from an executed one."""
+    item = last.get("competition")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Конкуренция намерений</h2>'
+    status = item.get("status")
+    if status == "idle":
+        return heading + "<p>Сейчас нет намерений для сравнения.</p></section>"
+    statuses = {
+        "planned": "Предварительный выбор", "revised": "План пересмотрен",
+        "chosen": "Намерение выбрано", "abstain": "Решено воздержаться",
+        "waiting": "Выбор отложен", "cancelled": "Выбор отменён",
+    }
+    reasons = {
+        "preference": "есть предпочтение", "tie": "оценки равны",
+        "too_costly": "ожидаемая польза не покрывает затраты", "insufficient_reserve": "недостаточно ресурса",
+        "context_changed": "условия изменились", "pending": "ожидание следующего такта",
+        "busy": "ядро занято", "incomplete": "данные неполны", "changed": "приоритет изменился",
+        "no_preference": "нет устойчивого предпочтения",
+    }
+    if not isinstance(status, str) or status not in statuses:
+        return heading + "<p>Данные выбора неполны.</p></section>"
+    reason = item.get("reason")
+    detail = f" · {reasons[reason]}" if isinstance(reason, str) and reason in reasons else ""
+    rows = [f"<aside><b>{statuses[status]}</b>{detail}</aside>"]
+    selected = item.get("selected")
+    if status in ("planned", "revised", "chosen") and isinstance(selected, str):
+        label = "Выбрано" if status == "chosen" else "В плане"
+        rows.append(f"<p>{label} · {escape(selected)}</p>")
+    if status == "chosen" and isinstance(item.get("observed"), bool):
+        rows.append("<p>Предмет обнаружен.</p>" if item["observed"] else "<p>Предмет не обнаружен.</p>")
+    deferred = item.get("deferred")
+    if isinstance(deferred, list) and deferred and all(isinstance(v, str) for v in deferred):
+        rows.append(f'<p>Отложено · {", ".join(escape(v) for v in deferred)}</p>')
+    kinds = {"retry": "Повторный поиск", "return": "Возврат к знакомому предмету", "explore": "Исследование нового"}
+    options = item.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if not isinstance(option, dict):
+                continue
+            subject, kind = option.get("subject"), option.get("kind")
+            if not isinstance(subject, str) or not isinstance(kind, str) or kind not in kinds:
+                continue
+            metrics = []
+            for key, title in (("gain", "Ожидаемая польза"), ("cost", "Цена по дефициту")):
+                value = option.get(key)
+                if isinstance(value, (float, int)) and not isinstance(value, bool) and (-1 if key == "gain" else 0) <= value <= 1:
+                    metrics.append(f"{title} · {_number(value)}")
+            rows.append(f'<div class="metric"><b>{kinds[kind]} · {escape(subject)}</b><small>{" · ".join(metrics)}</small></div>')
+    spent = item.get("spent")
+    if status == "chosen" and isinstance(spent, (float, int)) and not isinstance(spent, bool) and 0 <= spent <= 1:
+        rows.append(f"<small>Фактический расход · {_number(spent)}</small>")
     return heading + "".join(rows) + "</section>"
 
 
@@ -1243,7 +1300,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
