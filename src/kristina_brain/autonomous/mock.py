@@ -68,6 +68,7 @@ class Observation(Input):
     resolves: LabExpectation | None = None
     availability: Availability | None = None
 
+    place: OpaqueId | None = None
     objects: tuple[OpaqueId, ...] = Field(default=(), max_length=8)
     consequence_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 
@@ -76,7 +77,7 @@ class Observation(Input):
 
     def journal_json(self) -> str:
         # Keep replay requests from earlier releases byte-for-byte comparable.
-        skip = {k for k in ("availability", "objects", "consequence_of", "experience_of") if not getattr(self, k)}
+        skip = {k for k in ("availability", "objects", "consequence_of", "experience_of", "place") if not getattr(self, k)}
         if self.contact_turns is None:
             skip.add("contact_turns")
         else:
@@ -87,6 +88,8 @@ class Observation(Input):
     def _single_transition(self) -> Self:
         if "objects" in self.model_fields_set and (not self.objects or len(set(self.objects)) != len(self.objects)):
             raise ValueError("Use one to eight distinct objects")
+        if self.place and not self.objects:
+            raise ValueError("Only a visible object scene can supply a place")
         if self.objects and (self.reaction != "neutral" or self.intensity != 0):
             raise ValueError("An object presentation must be neutral")
         if "contact_turns" in self.model_fields_set:
