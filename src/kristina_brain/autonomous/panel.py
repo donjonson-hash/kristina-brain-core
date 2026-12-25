@@ -544,6 +544,47 @@ def _consolidation(state: dict[str, Any], local: Callable[[str], str]) -> str:
     )
 
 
+def _trust_counts(value: Any, *fields: str) -> bool:
+    return (isinstance(value, dict)
+            and all(type(value.get(key)) is int and value[key] >= 0 for key in ("samples", *fields))
+            and sum(value[key] for key in fields) == value["samples"])
+
+
+def _trust_table(item: dict[str, Any]) -> str:
+    """Show the frozen evening evidence separately from any later update."""
+    if "trust" not in item:
+        return ""
+    levels = {
+        "unknown": "Мало данных",
+        "cautious": "Низкое доверие",
+        "supported": "Есть подтверждения",
+        "mixed": "Результаты неоднозначны",
+    }
+    snapshots = [("Вечером", item["trust"])]
+    if item["status"] == "reviewed" and "next_trust" in item:
+        snapshots.append(("После проверки", item["next_trust"]))
+    rows = ""
+    for label, snapshot in snapshots:
+        state_text = choice_text = "Нет данных"
+        if isinstance(snapshot, dict):
+            state = snapshot.get("state")
+            if isinstance(state, dict) and _trust_counts(state, "wins", "losses", "ties"):
+                state_text = f'Точнее — {state["wins"]} · хуже — {state["losses"]} · поровну — {state["ties"]}'
+            choice = snapshot.get("choice")
+            if isinstance(choice, dict) and _trust_counts(choice, "hits", "misses"):
+                level = choice.get("level")
+                if isinstance(level, str) and level in levels:
+                    choice_text = f'{levels[level]} · совпадений {choice["hits"]} из {choice["samples"]}'
+        rows += f'<tr><th scope="row">{label}</th><td>{state_text}</td><td>{choice_text}</td></tr>'
+    return (
+        '<h3>Доверие к прогнозу</h3><div class="outlook"><table><thead><tr>'
+        '<th>Когда</th><th>Состояние</th><th>Прогноз выбора</th>'
+        f'</tr></thead><tbody>{rows}</tbody></table></div>'
+        '<p>Для состояния сравниваем до восьми прогнозов с сохранением вечерних значений. '
+        'Для выбора берём до трёх проверок с тем же вечерним решением и прогнозом на утро.</p>'
+    )
+
+
 def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
     """Only compare snapshots saved with this forecast, never the latest tick."""
     item = state.get("outlook")
@@ -560,6 +601,7 @@ def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
     if type(samples) is not int or samples < 0:
         return unavailable
     if status == "collecting":
+        heading += "<p>Доверие к прогнозу пока не оценено. Нужны утренние проверки.</p>"
         if samples >= 3:
             return f"{heading}<p>Завершённых ночей — {samples}. Первый прогноз появится вечером.</p></section>"
         return (f"{heading}<p>Завершённых ночей — {samples}. "
@@ -594,6 +636,10 @@ def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
         decisions = [choice.get("evening"), choice.get("predicted")]
         note = ("Вечером возникло намерение утром вернуться к оценке контакта."
                 if choice["plan"] else "Вечером намерения вернуться к оценке контакта не было.")
+        if item.get("revisit") == "open":
+            note = "Вечером решено вернуться к оценке утром без ожидания конкретного выбора."
+        elif item.get("revisit") == "expected":
+            note = "Вечером ожидалось, что утром контакт стоит рассмотреть. Выбор остаётся открытым."
         if status == "reviewed":
             cancelled = choice.get("cancelled") is True
             decisions.append(None if cancelled else choice.get("actual"))
@@ -611,7 +657,7 @@ def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
         f"{heading}<p>Вечер · {evening} · Утро · {morning}</p>"
         f"<p>Доступно прошлых ночей — {samples}</p>"
         '<div class="outlook"><table><thead><tr><th>Показатель</th><th>Вечер</th>'
-        f"<th>Прогноз</th>{fact}</tr></thead><tbody>{rows}</tbody></table></div>{note}</section>"
+        f"<th>Прогноз</th>{fact}</tr></thead><tbody>{rows}</tbody></table></div>{note}{_trust_table(item)}</section>"
     )
 
 
