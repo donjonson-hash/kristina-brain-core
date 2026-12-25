@@ -62,7 +62,18 @@ async def knowledge(db: Journal, room: str, at: datetime) -> semantic.Memory | N
         if (not isinstance(claims, list) or not claims
                 or any(not isinstance(key, str) or key not in semantic.BY_HASH or key not in item["hashes"] for key in claims)):
             return None
-        facts, replayed = memory.apply(document, claims)
+        identity = None
+        if "source_id" in item:
+            source, message = item["source_id"], item.get("message_id")
+            if not isinstance(source, str) or not isinstance(message, str) or not source or not message:
+                return None
+            identity = source, message
+        try:
+            facts, replayed = memory.apply(document, claims, identity)
+        except ValueError:
+            return None
+        if not memory.ledger.record(action, at):
+            return None
         if facts != item.get("facts") or replayed is not item.get("replayed"):
             return None
         memory.history.extend(dict(fact, document=document, scene=uid, at=action["at"]) for fact in facts)
@@ -97,9 +108,17 @@ async def evaluate(core: AutonomousCore, subject: str, expected: float, history:
         memory = await knowledge(core._db, core.room.room_id, core._brain.clock.now_utc())
         if memory is None:
             return dict(status="unavailable", subject=subject)
-        facts, replayed = memory.apply(subject, claims)
+        doc = next(d for d in core.room.documents if d.subject == subject)
+        identity = None
+        if doc.source_id and doc.message_id:
+            identity = doc.source_id, doc.message_id
+            report.update(source_id=doc.source_id, message_id=doc.message_id, prior=memory.ledger.score(doc.source_id))
+        try:
+            facts, replayed = memory.apply(subject, claims, identity)
+        except ValueError:
+            return dict(status="unavailable", subject=subject)
         new = len(other - known) + sum(f["status"] in ("new", "changed") for f in facts)
-        report = dict(facts=facts, claims=claims, replayed=replayed, lexical_new=lexical_new)
+        report.update(facts=facts, claims=claims, replayed=replayed, lexical_new=lexical_new)
     contrast = 2 * new / len(parts) - 1
     reaction = "curiosity" if contrast > 0 else "frustration" if contrast < 0 else "neutral"
     initial = _readiness(mood, {})

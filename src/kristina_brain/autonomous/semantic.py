@@ -5,6 +5,8 @@ import hashlib
 import re
 from typing import Any
 
+from .reliability import Ledger
+
 Row = dict[str, Any]
 ITEMS = {"book": ("книга", "книгу"), "map": ("карта", "карту"), "letter": ("письмо", "письмо")}
 PLACES = {"shelf": ("на полке", "на полку"), "drawer": ("в ящике", "в ящик"), "table": ("на столе", "на стол")}
@@ -50,17 +52,25 @@ def parse(text: str) -> tuple[list[str], list[str], set[str]]:
 
 class Memory:
     def __init__(self) -> None:
+        self.ledger = Ledger()
         self.locations: dict[str, str] = {}
         self.history: list[Row] = []
         self.editions: set[tuple[str, tuple[str, ...]]] = set()
 
-    def apply(self, document: str, claims: list[str]) -> tuple[list[Row], bool]:
+    def apply(self, document: str, claims: list[str], identity: tuple[str, str] | None = None) -> tuple[list[Row], bool]:
         """Reading an unchanged account again cannot repeat its past movements."""
         sequence = tuple(BY_HASH[key] for key in claims)
         edition = document, tuple(claims)
-        if edition in self.editions:
+        if identity is not None:
+            if identity in self.ledger.messages:
+                if self.ledger.messages[identity] != tuple(claims):
+                    raise ValueError("Message identifier reused with different claims")
+                return [], True
+            self.ledger.messages[identity] = tuple(claims)
+        elif edition in self.editions:
             return [], True
-        self.editions.add(edition)
+        else:
+            self.editions.add(edition)
         facts = []
         for subject, place, moved in sequence:
             previous = self.locations.get(subject)

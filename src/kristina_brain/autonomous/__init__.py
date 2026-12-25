@@ -89,6 +89,16 @@ class AutonomousCore:
                 "awaiting": active["command"] if active else None,
             }
 
+    async def source_trust(self, source_id: str) -> Row:
+        """Estimate confirmation frequency for one source in this room, without reading any document."""
+        if not self.room:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", **memory.ledger.score(source_id))
+
     async def semantic_memory(self) -> Row:
         """Textual claims only. Rebuild from verified readings without opening documents."""
         if self.room is None:

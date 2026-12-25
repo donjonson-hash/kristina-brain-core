@@ -61,14 +61,14 @@ async def round_of_choices(path: Path, at: datetime, room: VirtualRoom) -> list[
     return trace
 
 
-async def next_scene(path: Path, at: datetime) -> datetime:
+async def next_scene(path: Path, at: datetime, *, suffix: str = "28") -> datetime:
     clock = FixedClock(at + timedelta(days=1) - timedelta(hours=1))
     async with AutonomousCore(path, clock=clock, room=environment()) as core:
-        await core.process(dict(id="drawer28", type="lab_observation", text="Предмет.", objects=["letter"], place="drawer"))
-        for uid, pair in (("nearby28", ["book", "map"]), ("table28", ["letter", "token"])):
+        await core.process(dict(id=f"drawer{suffix}", type="lab_observation", text="Предмет.", objects=["letter"], place="drawer"))
+        for uid, pair in ((f"nearby{suffix}", ["book", "map"]), (f"table{suffix}", ["letter", "token"])):
             await core.process(dict(id=uid, type="lab_observation", text="Два предмета.", objects=pair, place="table"))
-        event = absence("empty28")
-        event["availability"]["event_id"] = "table28"
+        event = absence(f"empty{suffix}")
+        event["availability"]["event_id"] = f"table{suffix}"
         await core.process(event)
         clock.advance(hours=1)
         for _ in range(15):

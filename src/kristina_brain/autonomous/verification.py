@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ..revisit import REST
-from . import content
+from . import content, reliability
 from .inspection import INSPECT_COST, verify
 from .object_search import price
 from .return_choice import _readiness
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 Row = dict[str, Any]
 ACTIVE = {"noticed", "planned"}
-PUBLIC = ("status", "reason", "subject", "document", "previous", "reported", "gain", "cost", "spent")
+PUBLIC = ("status", "reason", "subject", "document", "previous", "reported", "gain", "cost", "spent", "trust")
 
 
 def view(state: Row, *, debit: float = 0.0) -> Row:
@@ -56,6 +56,9 @@ def notice(history: list[Row]) -> Row | None:
         if reported in PLACES:
             candidates.append(dict(subject=subject, previous=previous, reported=reported,
                                    document=source["subject"], read_at=source["at"], seen_at=seen_at))
+    if "prior" in source["reading"]:
+        for candidate in candidates:
+            candidate["trust"] = source["reading"]["prior"]
     differences = [c for c in candidates if c["previous"] != c["reported"]]
     # No tie-break by document order when multiple discrepancies compete.
     if len(differences) == 1:
@@ -125,6 +128,8 @@ async def advance(core: AutonomousCore, original: Row, record: Row, memory: Row,
             return await save("cancelled", "incomplete")
     # Apply the existing exploration threshold and real price again, even after a plan.
     gain = round(max(0.0, _readiness(fast["state"], {}) - 0.45), 8)
+    if "trust" in state:
+        gain = reliability.weigh(gain, state["trust"])
     quote = await price(core, fast, now, INSPECT_COST)
     if quote is None:
         waiting = dict(state, status="waiting", reason="insufficient_reserve", gain=gain)
@@ -145,4 +150,9 @@ async def advance(core: AutonomousCore, original: Row, record: Row, memory: Row,
     debit = round(before - after, 8)
     await core._brain.homeostasis.save_state(db.scope, budget)
     receipt = dict(place=state["reported"], seen=seen, before=before, after=after, at=now.isoformat())
+    if "trust" in state:
+        reading = action["reading"]
+        receipt.update(source_id=reading["source_id"], message_id=reading["message_id"])
+        result = reliability.updated(state["trust"], found)
+        state["trust"] = dict(state["trust"], after=result["probability"])
     return await save("confirmed" if found else "absent", "observed", spent=debit, receipt=receipt, gain=gain, cost=cost)
