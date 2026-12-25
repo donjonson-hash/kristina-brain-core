@@ -608,7 +608,8 @@ def _condition_rule(rule: Any, choice: bool, *, timing: bool = False, affect: st
     if timing:
         features = {"after_fraction": "Доля событий после консолидации", "age_minutes": "Минут с последнего события"}
     if affect:
-        features = {key: _label(key) for key in FAST_STATE_KEYS if affect != "residual" or key != "loneliness"}
+        prefix = "Δ " if affect == "delta" else ""
+        features = {key: prefix + _label(key) for key in FAST_STATE_KEYS if affect != "residual" or key != "loneliness"}
     if not isinstance(rule, dict):
         return "—"
     status = rule.get("status")
@@ -619,10 +620,10 @@ def _condition_rule(rule: Any, choice: bool, *, timing: bool = False, affect: st
     feature, threshold, estimates = (rule.get(k) for k in ("feature", "threshold", "estimates"))
     if (status in ("collecting", "ambiguous") or not isinstance(feature, str) or feature not in features
             or threshold is None or type(threshold) not in (int, float)
-            or not 0 <= threshold <= (2**63 if feature in ("observations", "age_minutes") else 1)
+            or not (-1 if affect == "delta" else 0) <= threshold <= (2**63 if feature in ("observations", "age_minutes") else 1)
             or not isinstance(estimates, list) or len(estimates) != 2):
         return text
-    low, high = (_affect_score(v) if affect else _condition_value(v, choice) for v in estimates)
+    low, high = (_affect_score(v) if affect in ("direct", "residual") else _condition_value(v, choice) for v in estimates)
     if "—" in (low, high):
         return text
     bound = _number(100 * threshold) + " %" if feature == "after_fraction" else _number(threshold)
@@ -840,6 +841,52 @@ def _affect_value(last: dict[str, Any]) -> str:
     )
 
 
+def _experience(last: dict[str, Any]) -> str:
+    """Show signed changes and a prospective comparison without exporting the episode."""
+    item = last.get("experience")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Многомерный опыт</h2>'
+    status = item.get("status")
+    if status == "idle":
+        return heading + "<p>Пока нет измеренного контакта со связанным лабораторным откликом.</p></section>"
+    unavailable = heading + "<p>Данные о последствиях контакта неполны.</p></section>"
+    samples, same = item.get("samples"), item.get("same")
+    if (status not in ("pending", "checked") or type(samples) is not int or samples < 0
+            or (status == "checked" and type(same) is not bool)):
+        return unavailable
+    vectors = (item.get("immediate"), item.get("delta"))
+    rows = []
+    for key in FAST_STATE_KEYS:
+        cells = []
+        for vector in vectors:
+            value = vector.get(key) if isinstance(vector, dict) else None
+            if value is None or type(value) not in (int, float) or not -1 <= value <= 1:
+                return unavailable
+            cells.append(f"<td>{_number(value, signed=True)}</td>")
+        rows.append(f'<tr><th scope="row">{_label(key)}</th>{"".join(cells)}</tr>')
+
+    prediction = item.get("prediction")
+    forecast = "Для этого случая прогноза пока нет."
+    if isinstance(prediction, dict):
+        estimate, pooled = (_condition_value(prediction.get(k), True) for k in ("estimate", "pooled"))
+        if "—" not in (estimate, pooled):
+            forecast = f"Прогноз совпадения <b>{estimate}</b> · без учёта сдвига <b>{pooled}</b>"
+    outcome = "Ожидаем следующий измеренный контакт."
+    if status == "checked":
+        outcome = "Объект совпал." if same else "Объект оказался другим."
+    rule = _condition_rule(item.get("rule"), True, affect="delta")
+    return (
+        f"{heading}<p>Оба изменения отсчитываются от состояния перед контактом.</p>"
+        '<div class="outlook"><table><thead><tr><th>Шкала</th><th>Сразу после контакта</th>'
+        f'<th>С учётом лабораторного отклика</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+        '<h3>Совпадёт ли объект следующего контакта?</h3>'
+        f'<aside>{forecast}<p>{outcome}</p></aside><p>Сопоставимых случаев — {samples}</p>'
+        f'<p>{rule}</p><p>Учитываем только контакты с хотя бы одной репликой. '
+        'Совпадение само по себе не говорит о том, кто начал контакт.</p></section>'
+    )
+
+
 def _trace(history: list[dict[str, Any]], key: str) -> str:
     """Use a fixed 0..1 scale even when fluctuations are small."""
     n = len(history)
@@ -950,7 +997,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>

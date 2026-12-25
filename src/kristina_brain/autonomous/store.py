@@ -76,6 +76,9 @@ class Journal(AsyncSQLiteStateStore):
                 object_id TEXT NOT NULL, outcome TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL)""")
             db.execute("""CREATE INDEX IF NOT EXISTS autonomous_consequence_history
                 ON autonomous_consequences(object_id, revision DESC)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS autonomous_experience_history ON autonomous_events(
+                json_extract(result,'$.experience.subject'), json_extract(result,'$.experience.turns'))
+                WHERE json_extract(request,'$.type')='lab_observation' AND json_type(result,'$.experience')='object'""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -385,6 +388,17 @@ class Journal(AsyncSQLiteStateStore):
             "SELECT result FROM autonomous_events WHERE id=?", (uid,)
         ).fetchone())
         return dict(json.loads(row[0])) if row else {}
+
+    async def experience_records(self, group: tuple[str, int] | None = None) -> list[dict[str, Any]]:
+        """Latest transition or bounded settled history. A heartbeat is never a new transition."""
+        clause = """ AND json_extract(result,'$.experience.subject')=? AND json_extract(result,'$.experience.turns')=?
+                     AND json_extract(result,'$.experience.status')='checked'""" if group else ""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT result FROM autonomous_events WHERE json_extract(request,'$.type')='lab_observation'
+               AND json_type(result,'$.experience')='object'""" + clause + " ORDER BY rowid DESC LIMIT ?",
+            (*(group or ()), 32 if group else 1),
+        ).fetchall())
+        return [json.loads(row[0]) for row in rows]
 
     async def contact_record(self, outcome: str | None = None) -> dict[str, Any] | None:
         """Use the existing atomic event result. No second cache of learned values."""
