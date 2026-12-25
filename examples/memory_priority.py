@@ -16,8 +16,8 @@ SCOPE = "writer:reader"
 TOPICS = {"evening": "вечернее чтение", "morning": "утреннее чтение"}
 
 
-async def history(path, first, second, *, reverse=False, follow=None, enabled=True):
-    profile = replace(PROFILE, memory_priority=enabled)
+async def history(path, first, second, *, reverse=False, follow=None, enabled=True, criteria=False, outcomes=()):
+    profile = replace(PROFILE, memory_priority=enabled, memory_criteria=criteria)
     clock = FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
     brain = BrainEngine(AsyncSQLiteStateStore(path), profile=profile, clock=clock)
     rows = []
@@ -59,6 +59,14 @@ async def history(path, first, second, *, reverse=False, follow=None, enabled=Tr
             await rest()
         await rest()
         await rest()
+        for verb, ratings in outcomes:
+            clock.advance(minutes=1)
+            for key, value in zip(topics, ratings, strict=True):
+                if value is not None:
+                    await observe(key, verb, value)
+            await rest()
+        if outcomes:
+            await rest()
         if follow:
             await observe(topics[0], "перенесли", -0.6)
             await rest()

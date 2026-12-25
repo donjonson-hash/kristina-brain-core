@@ -117,8 +117,11 @@ class PersonaProfile:
     memory_revisit: bool = False
     memory_desire: bool = False
     memory_priority: bool = False
+    memory_criteria: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_criteria) is not bool or (self.memory_criteria and not self.memory_priority):
+            raise ValueError("memory_criteria requires a boolean and enabled memory_priority")
         if type(self.memory_priority) is not bool or (self.memory_priority and not self.memory_desire):
             raise ValueError("memory_priority requires a boolean and enabled memory_desire")
         if type(self.memory_desire) is not bool or (self.memory_desire and not self.memory_revisit):
@@ -245,6 +248,7 @@ class PersonaProfile:
             scene_clock=data.get("scene_clock", False),
             memory_desire=data.get("memory_desire", False),
             memory_priority=data.get("memory_priority", False),
+            memory_criteria=data.get("memory_criteria", False),
             memory_revisit=data.get("memory_revisit", False),
             memory_reflection=data.get("memory_reflection", False),
             memory_reappraisal=data.get("memory_reappraisal", False),
