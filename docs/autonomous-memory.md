@@ -63,3 +63,22 @@ An incoming question about the first words of either speaker can retrieve their 
 The SQLite and PostgreSQL stores add an indexed `brain_memory_cues` table at startup. Lookup selects at most twice the requested working limit of candidates and reads the latest version per zone. It checks the memory revision after joining evidence. Sleep leaves the journal intact. `clear_expectations` removes the scope's sources, interpretations, cue index and any staged routing signals together. Old dialogue messages are not backfilled. Disabling the flag stops staging new signals and automatic use of the index. A turn staged while enabled retains its decision until replaced or cleared.
 
 Run `python examples/autonomous_memory.py` to check both speakers' first words after 32 additional inputs, sleep and restart, then compare a fictional lemon and a timed promise. The example uses a synthetic host journal without a messaging service.
+
+## Coordinated recall
+
+> **Уникальность личности зарождается, когда собственное прошлое впервые становится причиной самостоятельно выбранного будущего.**
+
+Enable `memory_coordinator=True` alongside `memory_routing=True` in the profile for a private, bounded trace on ingest, explicit recall and heartbeat. The coordinator defaults to off. Enabling only the coordinator reads structured memory without enabling registration or the source index. Old turns are never reinserted as new events.
+
+Three selectors share one revision. Short-term memory reads current scene evidence. Long-term memory reads past episodes, images, due intentions and indexed associations. Experience reads active goals, pending expectations and the latest retained observation of each outcome per key. The last two observations of opposite sign describe whether a prediction came true. They do not express emotional valence. A quiet tick without cues, a ready intention or an active goal reads only the current scene.
+
+The optional `coordination` member of the memory packet provides the following diagnostics.
+
+- `agents` counts candidate and selected projections. `selected_sources` lists distinct source identifiers in attention order. Different projections of one source can carry separate facts.
+- `index` contains up to 32 matched identifiers in search order, hit counts and one-based working ranks if selected. One extra entry detects overflow. The default working limit remains seven. `outside_working` counts activated projections outside that limit. No match does not distinguish an unindexed original from a query with no matching labels.
+- `status` is `no_match`, `complete` or `partial`. Completeness applies only to this bounded search. Check `reasons` for index overflow, missing sources, unreviewed evidence or a retained counterexample lost at selection. The existing revision check retries up to eight times and raises ExpectationConflict on exhaustion.
+- `reflection` chooses a private task before the ordinary outreach evaluation. It can compare a pair of opposing directly retrieved outcomes, revisit one eligible intention bound to the observer's own delivered statement, defer for ambiguity or incomplete evidence, or select nothing. `grounds` identifies the events. An intention still requires the host's local date and original-message checks. No task is executed or marked complete by recall.
+
+This does not change the external outreach policy, preview, reservations, disclosure permission or weights. Ingest still performs initial appraisal before recall. The host resolves original words separately. Keep trace identifiers inside the authorized relationship and out of generated text.
+
+Run `python -m pytest -q tests/test_memory_coordinator.py tests/test_experience_recall.py` for restart, quiet hours, paired snapshots, visibility of opposing observations, isolation and revision races.

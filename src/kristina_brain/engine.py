@@ -904,10 +904,10 @@ class BrainEngine:
             }
             # Cues trigger recall of prior knowledge, never evidence about the new input.
             routing = profile.memory_routing
-            if (profile.memory_neurons or routing) and _event_applied:
+            if (profile.memory_neurons or routing or profile.memory_coordinator) and _event_applied:
                 result["memory"] = await self._memory.recall(
                     scope_id, cues=labels, tick=memory_tick, automatic=True, chem=chem,
-                    routing=routing, inferred=question_cues(user_input) if routing else None,
+                    coordinated=profile.memory_coordinator, routing=routing, inferred=question_cues(user_input) if routing else None,
                 )
             # Only a completed ingest can become evidence. Publish it as the final write.
             signals = sense(user_input, labels, reaction=reaction) if routing else None
@@ -1214,7 +1214,7 @@ class BrainEngine:
         # Attention can wake up on a quiet tick. It has no permission to send a
         # message, consume a slot or confer eligibility on a world action.
         memory: dict[str, Any] | None = None
-        if profile.memory_neurons or profile.memory_routing:
+        if profile.memory_neurons or profile.memory_routing or profile.memory_coordinator:
             modes = await self.modes.snapshot_readonly(affect, at=utc_now, custom_specs=profile.custom_modes)
             field = NeuromodulatorField.from_brain_state(
                 fast_state, modes, is_quiet_hours=bool(fast_state["is_night"] or dual_clock["counterparty_is_night"]),
@@ -1223,6 +1223,7 @@ class BrainEngine:
             field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
+                coordinated=profile.memory_coordinator,
             )
 
         report, neural_gates, homeostatic_drive = self._policy_report(
@@ -1728,9 +1729,10 @@ class BrainEngine:
         tick: int | None = None,
     ) -> dict[str, Any]:
         """Retrieve a bounded working set and independently check facts about a single encounter."""
+        profile = await self.profile_for(scope_id)
         return await self._memory.recall(
             scope_id, cues=cues, probe=probe, limit=limit, episode_id=episode_id, tick=tick,
-            routing=(await self.profile_for(scope_id)).memory_routing,
+            routing=profile.memory_routing, coordinated=profile.memory_coordinator,
         )
 
     @_uses_scope("scope_id")
