@@ -62,6 +62,11 @@ class Journal(AsyncSQLiteStateStore):
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_private_intentions(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_availability(
+                scope TEXT NOT NULL, subject TEXT NOT NULL, source_id TEXT NOT NULL,
+                PRIMARY KEY(scope,subject))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_search(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -245,4 +250,35 @@ class Journal(AsyncSQLiteStateStore):
         data = json.dumps(records, allow_nan=False)
         await self._run(lambda db: db.execute(
             "INSERT OR REPLACE INTO autonomous_private_intentions VALUES(?,?)", (self.scope, data),
+        ))
+
+    async def index_availability(self, subject: str, source_id: str) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Indexing requires an autonomous turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_availability VALUES(?,?,?)", (self.scope, subject, source_id),
+        ))
+
+    async def availability_heads(self, subjects: list[str]) -> dict[str, str]:
+        if not subjects:
+            return {}
+        marks = ",".join("?" for _ in subjects)
+        rows = await self._run(lambda db: db.execute(
+            f"SELECT subject,source_id FROM autonomous_availability WHERE scope=? AND subject IN ({marks})",
+            (self.scope, *subjects),
+        ).fetchall())
+        return {r[0]: r[1] for r in rows}
+
+    async def search_state(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_search WHERE scope=?", (self.scope,),
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_search(self, records: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Search requires an autonomous turn")
+        data = json.dumps(records, allow_nan=False)
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_search VALUES(?,?)", (self.scope, data),
         ))

@@ -16,6 +16,7 @@ from ..provenance import MemorySource
 from . import mock
 from .impulse import advance_interest
 from .observations import observe
+from .opportunity import seek
 from .private_intention import consider_wishes
 from .store import Journal
 from .synaptic import SynapticAgents
@@ -91,7 +92,7 @@ class AutonomousCore:
 
     async def process(self, data: Row) -> Row:
         event = mock.parse.validate_python(data)
-        request = event.model_dump_json()
+        request = event.journal_json() if isinstance(event, mock.Observation) else event.model_dump_json()
         async with self._db.turn():
             saved = await self._db.existing(event.id, request)
             if saved is not None:
@@ -151,6 +152,7 @@ class AutonomousCore:
         modes = await self._brain.modes.snapshot_readonly(self._scope, at=self._brain.clock.now_utc())
         now = self._brain.clock.now_utc()
         impulse = await advance_interest(self._db, memory, fast, now, seq)
+        previous = await self._db.private_intentions()
         decision = await consider_wishes(self._db, memory, fast, now, seq)
         return {
             "status": "tick",
@@ -165,6 +167,7 @@ class AutonomousCore:
             "synaptic": memory["synaptic"],
             "impulse": impulse,
             "private_intention": decision,
+            "opportunity": await seek(self._db, previous, memory, fast, now),
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
