@@ -80,6 +80,7 @@ from .prospective import ProspectiveMemory
 from .provenance import MemoryInterpretation, MemoryJournal, MemorySource
 from .reappraisal import reconsider
 from .reflection import claim_signal
+from .revisit import focus, revisit
 from .routing import question_cues, sense, stage
 from .scene import SceneMemory
 from .shadow import AsyncShadowTelemetryStore
@@ -971,6 +972,8 @@ class BrainEngine:
                     chem=field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity),
                 )
                 reading = packet["reappraisal"]
+                if frame.profile.memory_revisit:
+                    reading = await focus(self.store, scope_id, packet, frame.dialogue, as_of)
 
         # No open transaction, model, live engine caches or further I/O per variant.
         return {
@@ -1039,7 +1042,7 @@ class BrainEngine:
         )
         detail = None
         if reading is not None:
-            decision, detail = reconsider(decision, report, profile, reading)
+            decision, detail = reconsider(decision, report, profile, reading, at=at)
         return {
             **({"memory": {"reappraisal": detail}} if detail is not None else {}),
             "name": variant.name, "hours_ahead": variant.hours_ahead, "at": at.isoformat(),
@@ -1256,10 +1259,17 @@ class BrainEngine:
             )
             energy = (await self.homeostasis.load_state(scope_id)).energy
             field = field.with_homeostasis(v_cognitive=energy.v_cognitive, v_plasticity=energy.v_plasticity)
+            rest = None
+            if profile.memory_revisit and not commit_proactive_send and not labels and memory_tick is None:
+                rest = await revisit(self.store, scope_id, utc_now)
             memory = await self._memory.recall(
                 scope_id, cues=labels, tick=memory_tick, automatic=True, chem=field, routing=profile.memory_routing,
                 coordinated=profile.memory_coordinator, reappraise=profile.memory_reappraisal,
             )
+            if profile.memory_revisit:
+                if rest is not None:
+                    memory["revisit"] = rest
+                memory["reappraisal"] = await focus(self.store, scope_id, memory, dialogue_state, utc_now)
 
         report, neural_gates, homeostatic_drive = self._policy_report(
             profile, schedule, fast_state, projection, dual_clock, utc_now, hours_since_contact, multiplier, fired, signals,
@@ -1286,12 +1296,15 @@ class BrainEngine:
         if profile.memory_reappraisal and memory is not None:
             # Reconsider only the proposal that survived all existing gates. Nothing is reserved yet.
             expected_revision = memory["revision"]
-            effective, memory["reappraisal"] = reconsider(effective, report, profile, memory["reappraisal"])
+            effective, memory["reappraisal"] = reconsider(
+                effective, report, profile, memory["reappraisal"], at=utc_now,
+            )
 
         reservation_id = None
         if commit_proactive_send and effective.action == "message":
             slot = await self._reserve_outreach(
                 scope_id, affect, effective.intention or "talk", profile, utc_now, expected_revision=expected_revision,
+                expected_dialogue=(dialogue_state or {}).get("revision", 0) if profile.memory_revisit else None,
             )
             if slot["claimed"]:
                 reservation_id = slot["reservation_id"]
@@ -1371,7 +1384,7 @@ class BrainEngine:
 
     async def _reserve_outreach(
         self, scope: str, affect: str, intention: str, profile: PersonaProfile, at: datetime,
-        *, expected_revision: int | None = None,
+        *, expected_revision: int | None = None, expected_dialogue: int | None = None,
     ) -> dict[str, Any]:
         contacts = self._contacts()
         async with contacts.ingest_transaction(scope, affect):
@@ -1380,7 +1393,10 @@ class BrainEngine:
                 current = await self.store.get_expectation_state(scope) or {}
                 if current.get("rev", 0) != expected_revision:
                     return {"scope_id": scope, "claimed": False, "reason": "memory_revision_changed"}
-            block = dialogue_proactive_block_reason(await self.store.get_dialogue_state(scope), at)
+            dialogue = await self.store.get_dialogue_state(scope)
+            if expected_dialogue is not None and (dialogue or {}).get("revision", 0) != expected_dialogue:
+                return {"scope_id": scope, "claimed": False, "reason": "dialogue_revision_changed"}
+            block = dialogue_proactive_block_reason(dialogue, at)
             if block is not None:
                 return {"scope_id": scope, "claimed": False, "reason": block}
             schedule = await self.store.get_proactive_schedule(scope)
@@ -1761,7 +1777,9 @@ class BrainEngine:
     async def record_memory_source(self, scope_id: str, *, source: MemorySource) -> dict[str, Any]:
         """Register an immutable reference to the latest observation or delivered reply."""
         profile = await self.profile_for(scope_id)
-        return await self._journal.record(scope_id, source, reflect=profile.memory_reflection)
+        return await self._journal.record(
+            scope_id, source, reflect=profile.memory_reflection, revisit=profile.memory_revisit,
+        )
 
     @_uses_scope("scope_id")
     async def interpret_memory(
@@ -1882,7 +1900,7 @@ class BrainEngine:
                 }
             decision = {"goal_id": goal["goal_id"]}
         labels = tags(memory_cues)
-        routing = (await self.profile_for(scope_id)).memory_routing
+        profile = await self.profile_for(scope_id)
         updated = apply_assistant_turn(
             state,
             reply_id=reply_id,
@@ -1890,7 +1908,10 @@ class BrainEngine:
             at=utc_now,
             is_proactive=is_proactive,
         )
-        stage(updated, "reply", sense(reply_text, labels) if routing else None)
+        signals = sense(reply_text, labels) if profile.memory_routing else None
+        if signals is not None and profile.memory_revisit:
+            signals["recorded_at"] = utc_now.isoformat()
+        stage(updated, "reply", signals)
         if pause_hours is not None and pause_hours > 0:
             updated["pause_until"] = (utc_now + timedelta(hours=pause_hours)).isoformat()
         if not await self._commit_dialogue(scope_id, updated):

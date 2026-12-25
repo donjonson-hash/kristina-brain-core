@@ -23,3 +23,5 @@ The return value can contain a private `reflection` decision with `status` equal
 ## Reproduce
 
 Run `python examples/memory_reflection.py` with the package installed. Five isolated SQLite histories compare the same two appraisals with reflection off and on, a restatement, a different event and the default contact threshold. The first appraisal is fixed at −0.5 and the clarification is neutral. No revised value or target ID is supplied. With the demonstration threshold 0.35, the 17:10 UTC projection changes from reflection to a proposed question. At the default 0.62 threshold there is no message. No real messages or model calls are involved.
+
+For optional review during a later pause, see [Quiet review and choice](memory-revisit.md).

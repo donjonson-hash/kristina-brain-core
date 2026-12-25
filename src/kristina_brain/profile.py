@@ -114,8 +114,11 @@ class PersonaProfile:
     memory_coordinator: bool = False
     memory_reappraisal: bool = False
     memory_reflection: bool = False
+    memory_revisit: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_revisit) is not bool or (self.memory_revisit and not self.memory_reflection):
+            raise ValueError("memory_revisit requires a boolean and enabled memory_reflection")
         if type(self.memory_reflection) is not bool:
             raise ValueError("memory_reflection must be a boolean")
         if self.memory_reflection and not self.memory_reappraisal:
@@ -234,6 +237,7 @@ class PersonaProfile:
             language=str(data.get("language", "en")),
             memory_neurons=data.get("memory_neurons", False),
             scene_clock=data.get("scene_clock", False),
+            memory_revisit=data.get("memory_revisit", False),
             memory_reflection=data.get("memory_reflection", False),
             memory_reappraisal=data.get("memory_reappraisal", False),
             memory_coordinator=data.get("memory_coordinator", False),
