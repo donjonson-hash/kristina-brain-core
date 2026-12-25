@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import AutonomousCore
+from .conditions import before_wake
 from .outlook import advance_outlook
 from .panel import render
 
@@ -135,6 +136,8 @@ class Scheduler:
             period = timedelta(seconds=state["interval"])
             skipped = (now - due) // period
             # No invented observations or sleeps during downtime. Evolve once at the real time.
+            record = await self.db.outlook()
+            check = await before_wake(self.db, record, now)
             sample = await self.core._heartbeat(seq=state["ticks"] + 1)
             sample.update(at=now.isoformat(), missed=skipped, session=state["sessions"], seq=state["ticks"] + 1)
             state["missed"] += skipped
@@ -145,7 +148,7 @@ class Scheduler:
                 state["sleeps"] += 1
                 state["last_sleep"] = sample["at"]
                 state["last_consolidation"] = dict(sample["consolidation"], at=sample["at"])
-            await advance_outlook(self.db, state, sample, self.core._brain.profile.night_hours)
+            await advance_outlook(self.db, state, sample, self.core._brain.profile.night_hours, record, check)
             await self.db.log_tick(state["ticks"], sample)
             await self.db.save_runtime(state)
             return sample

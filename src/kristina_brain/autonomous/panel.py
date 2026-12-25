@@ -585,6 +585,82 @@ def _trust_table(item: dict[str, Any]) -> str:
     )
 
 
+def _condition_value(value: Any, choice: bool) -> str:
+    if type(value) not in (int, float) or not 0 <= value <= (1 if choice else 2):
+        return "—"
+    return _number(100 * value) + " %" if choice else _number(value)
+
+
+def _condition_rule(rule: Any, choice: bool) -> str:
+    labels = {"collecting": "Сбор данных", "ambiguous": "Нет однозначной связи",
+              "testing": "Идёт проверка без применения", "active": "Правило подтверждено",
+              "rejected": "Проверка не пройдена"}
+    features = {"observations": "Ночные события", "loneliness": "Одиночество вечером",
+                "v_cognitive": "Ресурс вечером"}
+    if not isinstance(rule, dict):
+        return "—"
+    status = rule.get("status")
+    if (not isinstance(status, str) or status not in labels
+            or not all(type(rule.get(k)) is int and rule[k] >= 0 for k in ("samples", "checks"))):
+        return "—"
+    text = f'{labels[status]} · наблюдений {rule["samples"]} · проверок {rule["checks"]}'
+    feature, threshold, estimates = (rule.get(k) for k in ("feature", "threshold", "estimates"))
+    if (status in ("collecting", "ambiguous") or not isinstance(feature, str) or feature not in features
+            or threshold is None or type(threshold) not in (int, float)
+            or not 0 <= threshold <= (2**63 if feature == "observations" else 1)
+            or not isinstance(estimates, list) or len(estimates) != 2):
+        return text
+    low, high = (_condition_value(v, choice) for v in estimates)
+    if "—" in (low, high):
+        return text
+    return f"{text}<br><small>{features[feature]} ≤ {_number(threshold)} → {low} · выше → {high}</small>"
+
+
+def _conditions_table(item: dict[str, Any]) -> str:
+    """The context was measured before the outcome. Never apply a rule learned that morning."""
+    prior = item.get("conditions")
+    if not isinstance(prior, dict):
+        return ""
+    rows = []
+
+    def add(label: str, snapshot: dict[str, Any]) -> None:
+        cells = "".join(f'<td>{_condition_rule(snapshot.get(key), key == "choice")}</td>'
+                        for key in ("state", "choice"))
+        rows.append(f'<tr><th scope="row">{label}</th>{cells}</tr>')
+
+    add("Вечером", prior)
+    context = item.get("context_check")
+    note = ""
+    if isinstance(context, dict) and type(context.get("observations")) is int and context["observations"] >= 0:
+        cells = ""
+        for key in ("state", "choice"):
+            pair = context.get(key)
+            values = ([_condition_value(pair.get(k), key == "choice") for k in ("estimate", "pooled")]
+                      if isinstance(pair, dict) else [])
+            if values and "—" not in values:
+                cells += f"<td>С учётом условия {values[0]} · без него {values[1]}</td>"
+            else:
+                cells += "<td>—</td>"
+        rows.append(f'<tr><th scope="row">До проверки · ночных событий {context["observations"]}</th>{cells}</tr>')
+        rule = prior.get("choice")
+        if isinstance(rule, dict) and rule.get("status") == "active":
+            if context.get("revisit") == "open":
+                note = "<aside>С учётом условий вопрос о контакте остался открытым.</aside>"
+            elif context.get("revisit") == "expected":
+                note = "<aside>С учётом условий ядро ожидало, что контакт стоит рассмотреть.</aside>"
+    elif item["status"] == "forecast":
+        note = "<p>Ожидаем данные о ночных событиях.</p>"
+    after = item.get("next_conditions")
+    if item["status"] == "reviewed" and isinstance(after, dict):
+        add("После проверки", after)
+    return (
+        '<h3>Условия ошибок</h3><div class="outlook"><table><thead><tr>'
+        '<th>Когда</th><th>Сумма ошибок двух шкал</th><th>Частота ошибок выбора</th>'
+        f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div>{note}'
+        '<p>Оценки показывают связь с условиями. Причина ошибки остаётся неизвестной.</p>'
+    )
+
+
 def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
     """Only compare snapshots saved with this forecast, never the latest tick."""
     item = state.get("outlook")
@@ -602,6 +678,7 @@ def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
         return unavailable
     if status == "collecting":
         heading += "<p>Доверие к прогнозу пока не оценено. Нужны утренние проверки.</p>"
+        heading += "<h3>Условия ошибок</h3><p>Для поиска закономерностей нужны проверенные прогнозы.</p>"
         if samples >= 3:
             return f"{heading}<p>Завершённых ночей — {samples}. Первый прогноз появится вечером.</p></section>"
         return (f"{heading}<p>Завершённых ночей — {samples}. "
@@ -657,7 +734,8 @@ def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
         f"{heading}<p>Вечер · {evening} · Утро · {morning}</p>"
         f"<p>Доступно прошлых ночей — {samples}</p>"
         '<div class="outlook"><table><thead><tr><th>Показатель</th><th>Вечер</th>'
-        f"<th>Прогноз</th>{fact}</tr></thead><tbody>{rows}</tbody></table></div>{note}{_trust_table(item)}</section>"
+        f"<th>Прогноз</th>{fact}</tr></thead><tbody>{rows}</tbody></table></div>{note}{_trust_table(item)}"
+        f"{_conditions_table(item)}</section>"
     )
 
 
