@@ -17,13 +17,13 @@ MAX_CHECKS = 8
 EPS = 1e-8
 
 
-def _fit(rows: list[Row]) -> Row:
+def _fit(rows: list[Row], candidates_for_split: tuple[str, ...] = FEATURES) -> Row:
     result = dict(status="collecting", samples=len(rows), checks=0)
     if len(rows) < TRAIN:
         return result
     pooled = mean(r["loss"] for r in rows)
     candidates = []
-    for feature in FEATURES:
+    for feature in candidates_for_split:
         values = sorted({r[feature] for r in rows})
         for lo, hi in zip(values, values[1:], strict=False):
             threshold = (lo + hi) / 2
@@ -84,18 +84,22 @@ async def before_wake(db: Journal, record: Row, now: datetime) -> Row | None:
     return context
 
 
-def _advance(model: Row, frozen: Row, features: Row, prediction: Row | None, loss: float) -> None:
+def _advance(model: Row, frozen: Row, features: Row, prediction: Row | None, loss: float,
+             *, candidates_for_split: tuple[str, ...] = FEATURES) -> None:
     if frozen["status"] not in ("testing", "active"):
         rows = [] if frozen["status"] == "rejected" else model.get("rows", [])
         rows = (rows + [dict(features, loss=loss)])[-TRAIN:]
-        model.update(rows=rows, rule=_fit(rows))
+        model.update(rows=rows, rule=_fit(rows, candidates_for_split))
         return
     if prediction is None:
         return
     # Create new counters so neither the evening nor the pre-wake snapshot can be revised.
     side = prediction["side"]
     counts, gains = list(frozen["counts"]), list(frozen["gains"])
-    gain = (loss - prediction["pooled"]) ** 2 - (loss - prediction["estimate"]) ** 2
+    baseline = (loss - prediction["pooled"]) ** 2
+    if "reference" in prediction:
+        baseline = min(baseline, (loss - prediction["reference"]) ** 2)
+    gain = baseline - (loss - prediction["estimate"]) ** 2
     counts[side] += 1
     gains[side] += gain
     rule = dict(frozen, counts=counts, gains=gains, checks=sum(counts))
