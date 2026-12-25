@@ -92,3 +92,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 13](brain-core-discovery.md) проверяет, какой признак помогает предсказывать ценность контакта внутри интервала. Команда `python3 run.py discovery` запускает две серии по три ветви.
 
 [Этап 14](brain-core-sleep-study.md) разделяет влияние тактов, консолидации и изменения когнитивного ресурса. Команда `python3 run.py sleep-study` выполняет две серии по десять ветвей.
+
+[Этап 15](brain-core-outlook.md) сохраняет прогноз до сна и сверяет его с утренним состоянием и оценкой контакта. Команда `python3 run.py outlook` проверяет шесть продолжений одного вечера.

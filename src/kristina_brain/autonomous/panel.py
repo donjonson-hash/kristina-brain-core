@@ -544,6 +544,77 @@ def _consolidation(state: dict[str, Any], local: Callable[[str], str]) -> str:
     )
 
 
+def _outlook(state: dict[str, Any], local: Callable[[str], str]) -> str:
+    """Only compare snapshots saved with this forecast, never the latest tick."""
+    item = state.get("outlook")
+    if item is None:
+        return ""
+    heading = '<section class="synaptic"><h2>Прогноз после сна</h2>'
+    unavailable = heading + '<p>Данные прогноза неполны.</p></section>'
+    if not isinstance(item, dict):
+        return unavailable
+    status = item.get("status")
+    if status == "skipped":
+        return heading + "<p>Нет подтверждённого цикла с утренним замером. Сравнение пропущено.</p></section>"
+    samples = item.get("samples")
+    if type(samples) is not int or samples < 0:
+        return unavailable
+    if status == "collecting":
+        if samples >= 3:
+            return f"{heading}<p>Завершённых ночей — {samples}. Первый прогноз появится вечером.</p></section>"
+        return (f"{heading}<p>Завершённых ночей — {samples}. "
+                "Для прогноза нужны как минимум 3 завершённые ночи.</p></section>")
+    if status not in ("forecast", "reviewed"):
+        return unavailable
+    try:
+        start, target = (datetime.fromisoformat(item[key]) for key in ("at", "target"))
+        if start.tzinfo is None or target.tzinfo is None or target <= start:
+            return unavailable
+        evening, morning = local(item["at"]), local(item["target"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return unavailable
+
+    keys = ["before", "predicted"]
+    if status == "reviewed":
+        keys.append("actual")
+    rows = ""
+    for metric, label in (("v_cognitive", "Когнитивный ресурс"), ("loneliness", "Одиночество")):
+        cells = ""
+        for key in keys:
+            point = item.get(key)
+            value = point.get(metric) if isinstance(point, dict) else None
+            if value is None or type(value) not in (int, float) or not 0 <= value <= 1:
+                return unavailable
+            cells += f"<td>{_number(value)}</td>"
+        rows += f'<tr><th scope="row">{label}</th>{cells}</tr>'
+
+    note = ""
+    choice = item.get("choice")
+    if isinstance(choice, dict) and type(choice.get("plan")) is bool:
+        decisions = [choice.get("evening"), choice.get("predicted")]
+        note = ("Вечером возникло намерение утром вернуться к оценке контакта."
+                if choice["plan"] else "Вечером намерения вернуться к оценке контакта не было.")
+        if status == "reviewed":
+            cancelled = choice.get("cancelled") is True
+            decisions.append(None if cancelled else choice.get("actual"))
+            if cancelled:
+                note += " Утренняя переоценка недоступна."
+        cells = "".join(
+            f"<td>{_contact_decision(value) if isinstance(value, str) else '—'}</td>"
+            for value in decisions
+        )
+        rows += f'<tr><th scope="row">Выбор</th>{cells}</tr>'
+        note = f"<aside>{note} Это внутренняя оценка без открытия письма и отправки сообщений.</aside>"
+
+    fact = "<th>Факт</th>" if status == "reviewed" else ""
+    return (
+        f"{heading}<p>Вечер · {evening} · Утро · {morning}</p>"
+        f"<p>Доступно прошлых ночей — {samples}</p>"
+        '<div class="outlook"><table><thead><tr><th>Показатель</th><th>Вечер</th>'
+        f"<th>Прогноз</th>{fact}</tr></thead><tbody>{rows}</tbody></table></div>{note}</section>"
+    )
+
+
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     """Render the latest contact measurement without exporting the source observation."""
     item = last.get("valuation")
@@ -609,6 +680,9 @@ svg{height:32px;flex:1;min-width:42px;color:#09877a}
 aside{padding:14px;background:#eef7f4;border-radius:12px;font-size:14px}
 .synaptic{margin-top:14px;overflow-wrap:anywhere}.synaptic .line{margin-bottom:8px}.synaptic h2{margin:0}
 .synaptic>p{font-size:14px;color:#536e70}.synaptic b{color:#066961}
+.outlook{overflow-x:auto}.outlook table{width:100%;border-collapse:collapse;text-align:left;overflow-wrap:normal}
+.outlook th,.outlook td{padding:10px 8px;border-bottom:1px solid #e5ecea}
+.outlook td{color:#066961;font-weight:600}
 footer{margin-top:18px;overflow-wrap:anywhere}
 @media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}
 main{padding:14px}article,section,header{padding:16px}.axis{width:114px}.metric{font-size:14px}}
@@ -678,7 +752,7 @@ def render(state: dict[str, Any]) -> str:
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}
-{_consolidation(state, local)}<div class="grid">
+{_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}

@@ -54,6 +54,8 @@ class Journal(AsyncSQLiteStateStore):
                 FOREIGN KEY(event_id) REFERENCES autonomous_events(id) DEFERRABLE INITIALLY DEFERRED)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_runtime(
                 id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, stop INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_outlook(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_ticks(
                 seq INTEGER PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_attention(
@@ -130,6 +132,26 @@ class Journal(AsyncSQLiteStateStore):
                 "sources": db.execute("SELECT count(*) FROM autonomous_sources").fetchone()[0],
             }
         )
+
+    async def outlook(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_outlook WHERE scope=?", (self.scope,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_outlook(self, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Outlook requires an atomic autonomous turn")
+        data = json.dumps(record, allow_nan=False)
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_outlook VALUES(?,?)", (self.scope, data)
+        ))
+
+    async def latest_scene_is(self, uid: str, revision: int) -> bool:
+        row = await self._run(lambda db: db.execute(
+            "SELECT event_id,revision FROM autonomous_object_scenes ORDER BY rowid DESC LIMIT 1"
+        ).fetchone())
+        return bool(row and row[0] == uid and row[1] == revision)
 
     async def runtime(self) -> dict[str, Any]:
         row = await self._run(lambda db: db.execute("SELECT data FROM autonomous_runtime WHERE id=1").fetchone())
