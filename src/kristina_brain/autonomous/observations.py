@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..appraisal import Appraisal
 from ..provenance import MemorySource
-from . import mock
+from . import affect_value, mock
 from .anticipation import anticipate, review
 from .significance import subject_of
 from .valuation import measure_contact
@@ -63,7 +63,8 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
                 fast = turn["fast_state"]
                 current = dict(loneliness=fast["state"]["loneliness"], v_cognitive=reserves.energy.v_cognitive)
                 extra["anticipation"] = await anticipate(core._db, event.id, event.objects[0], revision,
-                                                         at, current, fast["is_night"])
+                                                         at, current, fast["is_night"],
+                                                         presentation=(extra, fast["state"]))
         elif event.consequence_of and subject:
             await core._db.link_consequence(event.consequence_of, subject, event.id, revision)
     elif event.availability:
@@ -78,8 +79,9 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
         )
 
     after = turn["fast_state"]["state"]
-    if event.contact_turns is not None and subject:
+    if event.contact_turns is not None and subject and event.consequence_of:
         extra["valuation"] = await measure_contact(core, subject, event.id, event.contact_turns, at)
+        extra["affect_value"] = await affect_value.review(core._db, event.consequence_of, subject, extra["valuation"])
         after = (await brain.emotions.get_emotional_state(scope))["state"]
     if event.consequence_of:
         comparison = await review(core._db, event.consequence_of, event.id, at, extra.get("valuation"))

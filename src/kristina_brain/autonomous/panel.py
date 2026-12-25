@@ -7,6 +7,8 @@ from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ..emotions import FAST_STATE_KEYS
+
 _LABELS = {
     "energy": "Энергия",
     "happiness": "Радость",
@@ -591,7 +593,13 @@ def _condition_value(value: Any, choice: bool) -> str:
     return _number(100 * value) + " %" if choice else _number(value)
 
 
-def _condition_rule(rule: Any, choice: bool, *, timing: bool = False) -> str:
+def _affect_score(value: Any) -> str:
+    if type(value) not in (int, float) or not -2 <= value <= 2:
+        return "—"
+    return _number(value, signed=True)
+
+
+def _condition_rule(rule: Any, choice: bool, *, timing: bool = False, affect: str | None = None) -> str:
     labels = {"collecting": "Сбор данных", "ambiguous": "Нет однозначной связи",
               "testing": "Идёт проверка без применения", "active": "Правило подтверждено",
               "rejected": "Проверка не пройдена"}
@@ -599,6 +607,8 @@ def _condition_rule(rule: Any, choice: bool, *, timing: bool = False) -> str:
                 "v_cognitive": "Ресурс вечером"}
     if timing:
         features = {"after_fraction": "Доля событий после консолидации", "age_minutes": "Минут с последнего события"}
+    if affect:
+        features = {key: _label(key) for key in FAST_STATE_KEYS if affect != "residual" or key != "loneliness"}
     if not isinstance(rule, dict):
         return "—"
     status = rule.get("status")
@@ -612,7 +622,7 @@ def _condition_rule(rule: Any, choice: bool, *, timing: bool = False) -> str:
             or not 0 <= threshold <= (2**63 if feature in ("observations", "age_minutes") else 1)
             or not isinstance(estimates, list) or len(estimates) != 2):
         return text
-    low, high = (_condition_value(v, choice) for v in estimates)
+    low, high = (_affect_score(v) if affect else _condition_value(v, choice) for v in estimates)
     if "—" in (low, high):
         return text
     bound = _number(100 * threshold) + " %" if feature == "after_fraction" else _number(threshold)
@@ -803,6 +813,33 @@ def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
     )
 
 
+def _affect_value(last: dict[str, Any]) -> str:
+    """Display the current comparison without exporting the private evidence."""
+    item = last.get("affect_value")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Эмоции и ценность контакта</h2>'
+    if item.get("status") == "idle":
+        return heading + "<p>Для сравнения нужны измеренные контакты в разных эмоциональных состояниях.</p></section>"
+    baseline, actual = (_affect_score(item.get(key)) for key in ("baseline", "actual"))
+    if (item.get("status") != "reviewed" or "—" in (baseline, actual)
+            or not all(type(item.get(k)) is int and item[k] >= 0 for k in ("turns", "samples"))):
+        return heading + "<p>Проверенные данные для сравнения недоступны.</p></section>"
+    rows = "".join(
+        f'<tr><th scope="row">{label}</th><td>{_condition_rule(item.get(key), False, affect=key)}</td></tr>'
+        for key, label in (("direct", "Ценность контакта · 7 шкал"), ("residual", "Поправка к прогнозу · 6 шкал"))
+    )
+    return (
+        f'{heading}<p>Реплик — {item["turns"]} · сопоставимых контактов — {item["samples"]}</p>'
+        f'<aside>Базовый прогноз <b>{baseline}</b> · измеренная ценность <b>{actual}</b></aside>'
+        '<div class="outlook"><table><thead><tr><th>Что проверяем</th><th>Результат</th></tr></thead>'
+        f'<tbody>{rows}</tbody></table></div>'
+        '<p>Проверяем, помогает ли одна из семи шкал в момент появления объекта предсказать ценность '
+        'контакта точнее среднего. Базовый прогноз уже учитывает одиночество и ресурс. '
+        'Для остальных шести шкал сравниваем прогноз со средней поправкой и без поправки.</p></section>'
+    )
+
+
 def _trace(history: list[dict[str, Any]], key: str) -> str:
     """Use a fixed 0..1 scale even when fluctuations are small."""
     n = len(history)
@@ -913,7 +950,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>

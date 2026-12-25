@@ -380,6 +380,12 @@ class Journal(AsyncSQLiteStateStore):
         if count != 1:
             raise RuntimeError("Object scene already considered")
 
+    async def affect_event(self, uid: str) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT result FROM autonomous_events WHERE id=?", (uid,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
     async def contact_record(self, outcome: str | None = None) -> dict[str, Any] | None:
         """Use the existing atomic event result. No second cache of learned values."""
         key = ("WHERE c.outcome=?" if outcome else

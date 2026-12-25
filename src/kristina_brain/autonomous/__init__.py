@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import mock
+from . import affect_value, mock
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -158,6 +158,7 @@ class AutonomousCore:
         decision = await consider_wishes(self._db, memory, fast, now, seq)
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
+        valuation = await latest_valuation(self._db, now)
         if sleep.get("ran"):
             consolidation["consolidation"] = dict(
                 epoch=hm["sleep_epoch"], before=beat["homeostasis"]["rails"]["v_cognitive"],
@@ -176,7 +177,8 @@ class AutonomousCore:
             "working": len(memory.get("working", [])),
             "synaptic": memory["synaptic"],
             "anticipation": await latest_anticipation(self._db, now, night=fast["is_night"]),
-            "valuation": await latest_valuation(self._db, now),
+            "valuation": valuation,
+            "affect_value": await affect_value.latest(self._db, valuation),
             "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,
             "private_intention": decision,
