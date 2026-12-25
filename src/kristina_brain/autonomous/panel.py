@@ -90,6 +90,9 @@ _SIGNIFICANCE_STATUS = {
 _SIGNIFICANCE_REASON = {
     "no_objects": "нет объектов для сравнения",
     "experience": "выбор опирается на прошлый опыт",
+    "return_gain": "у одного предмета есть устойчивое преимущество перед остальными и паузой",
+    "return_overlap": "диапазоны изменений пересекаются",
+    "return_no_gain": "нет устойчивого преимущества перед паузой",
     "novelty": "общая любознательность",
     "tie": "равные оценки",
     "no_experience": "нет опыта с этими объектами",
@@ -256,6 +259,48 @@ def _significance(last: dict[str, Any]) -> str:
         f'<aside><b>{status}{selected}</b> · {reason}</aside>{"".join(rows)}'
         '<p>Этапы 04–06 отслеживают исход заданного ожидания. Сами по себе эти проверки '
         'не доказывают личную значимость объекта.</p></section>'
+    )
+
+
+def _return_choice(last: dict[str, Any]) -> str:
+    """Display the projection used for private attention, without the underlying episodes."""
+    item = last.get("significance")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Возврат к опыту</h2>'
+    view = item.get("return_choice")
+    if view is None:
+        return heading + "<p>Сравнение появится, когда одновременно доступны несколько предметов с сопоставимым опытом.</p></section>"
+    unavailable = heading + "<p>Данные для сравнения неполны.</p></section>"
+    if not isinstance(view, dict):
+        return unavailable
+    samples, turns, options = (view.get(k) for k in ("samples", "turns", "options"))
+    baseline, cost = view.get("baseline"), view.get("cost")
+    if (type(samples) is not int or samples < 1 or type(turns) is not int or turns < 1
+            or not isinstance(options, list) or len(options) < 2
+            or baseline is None or cost is None or type(baseline) not in (int, float)
+            or type(cost) not in (int, float) or not 0 <= baseline <= 1 or not 0 <= cost <= 1):
+        return unavailable
+    rows = []
+    for option in options:
+        if not isinstance(option, dict):
+            return unavailable
+        name, low, high = (option.get(k) for k in ("object_id", "low", "high"))
+        if (not isinstance(name, str) or low is None or high is None
+                or type(low) not in (int, float) or type(high) not in (int, float)
+                or not -1 <= low <= high <= 1):
+            return unavailable
+        bounds = _number(low, signed=True)
+        if low != high:
+            bounds = f"от {bounds} до {_number(high, signed=True)}"
+        rows.append(f'<div class="metric"><b>{escape(name)}</b><span>{bounds}</span></div>')
+    selected = item.get("selected")
+    result = f"В фокусе внимания · {escape(selected)}" if isinstance(selected, str) else "Пауза"
+    return (
+        f"{heading}<aside><b>{result}</b> · Только внутреннее внимание</aside>"
+        f"<p>Прогноз изменения относительно паузы. Исходное значение — {_number(baseline)}. "
+        f"Показатель равен произведению любопытства, энергии и (1 − тревога).</p>{''.join(rows)}"
+        f"<small>Пар на предмет — {samples} · Реплик за контакт — {turns} · Стоимость контакта — {_number(cost)}</small></section>"
     )
 
 
@@ -996,7 +1041,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>

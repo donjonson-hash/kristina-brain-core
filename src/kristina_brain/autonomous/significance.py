@@ -145,9 +145,18 @@ async def consider_objects(db: Journal, packet: Row, trace: Row, scene: Row, moo
             return
         options.append(candidate)
     status, reason, selected = choose(options, mood)
+    comparison = None
+    if status == "abstain" and reason != "low_readiness" and len(options) > 1:
+        from .return_choice import compare
+
+        comparison = await compare(db, options, mood, rev, now)
+        if comparison:
+            status, reason, selected = comparison["decision"]
     packet["significance"] = dict(status=status, reason=reason, selected=selected, event_id=uid,
                                   changed=True, candidates=options, at=now.isoformat(),
                                   inputs={k: mood[k] for k in ("curiosity", "energy", "anxiety")})
+    if comparison:
+        packet["significance"]["return_choice"] = comparison["view"]
     trace.update(status="idle", reason="object_abstention", candidates=len(options))
     if not selected:
         return
@@ -157,8 +166,9 @@ async def consider_objects(db: Journal, packet: Row, trace: Row, scene: Row, moo
     sid = entry["source"]["source_id"]
     choice = next(c for c in options if c["object_id"] == selected)
     agent = "experience" if status == "attend" else "short_term"
+    score = comparison["gain"] if comparison else choice["score"]
     lead = dict(source_id=sid, event_id=uid, revision=rev, agents=[agent], reasons=[reason],
-                score=choice["score"], object_id=selected)
+                score=score, object_id=selected)
     row = dict(zone="association", source="observed", source_id=sid, event_id=uid, revision=rev,
                reason=reason, original=original, object_id=selected, evidence=choice["evidence"], cues=[], facts=[])
     enrich(row, entry)
