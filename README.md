@@ -1,5 +1,11 @@
 # kristina-brain-core
 
+> Уникальность личности зарождается, когда собственное прошлое впервые становится причиной самостоятельно выбранного будущего.
+>
+> Общество — когда в будущем одной личности появляется место для будущего другой.
+
+**[Философия Brain Core](philosophy/VISION.md)** · [Манифест](philosophy/MANIFESTO.md) · [Проект Конституции](philosophy/CONSTITUTION.md) · [Эксперименты](philosophy/EXPERIMENTS.md) · [Сооснователям](philosophy/COFOUNDERS.md)
+
 **Dual-timescale affective state, cognitive appraisal, proactive silence policy, and PII-free shadow telemetry engine for autonomous AI agents.**
 
 Most AI agent frameworks solve *what an agent remembers* (passive RAG / context graphs). `kristina-brain-core` solves **when, why, and whether an autonomous agent should reach out or stay silent**:
