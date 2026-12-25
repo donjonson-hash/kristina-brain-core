@@ -113,6 +113,7 @@ class ExpectationMemory:
         *,
         clear: bool = False,
         plan_at: datetime | None = None,
+        reflect_outcome_at: datetime | None = None,
     ) -> dict[str, Any]:
         """Commit observations and derived goals together, including when writers race a reset."""
         if not isinstance(scope_id, str) or not scope_id.strip():
@@ -140,6 +141,14 @@ class ExpectationMemory:
                         continue  # A reset may have raced this plan.
                     if notes := plan_readings(entry, plan_at):
                         options.update(memory_notes=notes, memory_cues=["@prospective"])
+            detail = {}
+            if reflect_outcome_at is not None:
+                # Recompute after every CAS miss. A stale note must never outlive its evidence.
+                result, note = await self._reflect_outcome(scope_id, state, reflect_outcome_at)
+                detail["reflection"] = result
+                if note is not None:
+                    state["reflection_basis_revision"] = state["history"][-1]["outcome_revision"]
+                    options["memory_notes"] = [note]
             if await self.store.commit_expectation_state(
                 scope_id,
                 payload,
@@ -147,7 +156,7 @@ class ExpectationMemory:
                 expected_dialogue_revision=revision,
                 **options,
             ):
-                return {**payload, "applied": True}
+                return {**payload, "applied": True, **detail}
         raise ExpectationConflict("concurrent changes, read the current expectations and retry")
 
     async def _update(
@@ -238,6 +247,39 @@ class ExpectationMemory:
 
         return await self._update(scope_id, begin)
 
+    async def _reflect_outcome(
+        self, scope_id: str, state: dict[str, Any], at: datetime,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """A forecast can link two observations. Its error never determines emotional sign."""
+        from .reflection import plan_review
+
+        history = state["history"]
+        current = history[-1]
+        if current["outcome"] == "withdrawn":
+            return {"status": "defer", "reason": "withdrawn"}, None
+        if current["outcome_revision"] <= state.get("reflection_basis_revision", 0) or any(
+            item["outcome_event_id"] == current["outcome_event_id"] for item in history[:-1]
+        ):
+            return {"status": "defer", "reason": "shared_outcome"}, None
+        original = current.get("source_origin", {}).get("source_id")
+        observed = current["outcome_origin"].get("source_id")
+        if not original or not observed:
+            return {"status": "defer", "reason": "unlinked_outcome"}, None
+        strength = abs(current["prediction_error"])
+        if strength == 0.5:
+            return {"status": "defer", "reason": "uninformative_prediction"}, None
+        if strength < 0.5:
+            return {"status": "keep", "reason": "prediction_confirmed"}, None
+        entry = await self.store.get_memory_entry(scope_id, original)
+        basis = await self.store.get_memory_entry(scope_id, observed)
+        if not entry or not basis or any(
+            record["source"]["event_id"] != current[f"{prefix}_event_id"]
+            or record["source"]["revision"] != current[f"{prefix}_revision"]
+            for record, prefix in ((entry, "source"), (basis, "outcome"))
+        ):
+            return {"status": "defer", "reason": "unlinked_outcome"}, None
+        return plan_review(entry, basis, at, route="prediction", strength=strength)
+
     async def resolve(
         self,
         scope_id: str,
@@ -245,6 +287,7 @@ class ExpectationMemory:
         expectation_id: str,
         outcome_event_id: str,
         outcome: str,
+        reflect_at: datetime | None = None,
     ) -> dict[str, Any]:
         _validate_ids(expectation_id=expectation_id, outcome_event_id=outcome_event_id)
         if outcome not in _OUTCOMES:
@@ -306,4 +349,10 @@ class ExpectationMemory:
             state["history"] = history[-_HISTORY:]
             return True
 
-        return await self._update(scope_id, observe)
+        state = await self.transact(scope_id, observe, reflect_outcome_at=reflect_at)
+        result = {**_snapshot(state), "applied": state["applied"]}
+        if reflect_at is not None:
+            result["reflection"] = state.get("reflection") or {
+                "status": "defer", "reason": "unknown" if outcome == "unknown" else "already_resolved",
+            }
+        return result
