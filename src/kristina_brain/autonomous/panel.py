@@ -440,13 +440,73 @@ def _selection(last: dict[str, Any]) -> str:
     ):
         return summary + '<p>Оценка для этого интервала недоступна.</p></section>'
 
-    note = "Исходный прогноз сохранён." if closed else f'Текущий выбор · {_contact_decision(item["decision"])}'
+    note = "Исходный прогноз сохранён." if closed else f'Выбор по интервалу · {_contact_decision(item["decision"])}'
     return (
         f'{summary}<div class="metric"><span>Оценка для этого интервала</span>'
         f'<b>{_number(item["expected"], signed=True)}</b></div>'
         f'<div class="metric"><span>Применённая поправка</span><b>{_number(item["offset"], signed=True)}</b></div>'
         f'<p>{note}</p></section>'
     )
+
+
+def _discovery(last: dict[str, Any]) -> str:
+    """Expose only the checked feature label and the choice of an open encounter."""
+    if "anticipation" not in last:
+        return ""
+    heading = '<section class="synaptic"><h2>Значимые обстоятельства</h2>'
+    forecast = last["anticipation"] or {}
+    item = forecast.get("discovery")
+    if not item or forecast.get("status") in ("idle", "unavailable"):
+        return heading + '<p>Пока нет данных для сравнения обстоятельств.</p></section>'
+
+    messages = {
+        "collecting": "Ядро собирает наблюдения.",
+        "ambiguous": "Пока нельзя выделить один признак.",
+        "testing": "Гипотеза проходит проверку и пока не влияет на выбор.",
+        "active": "Гипотеза прошла проверку на новых встречах.",
+        "rejected": "Гипотеза отклонена.",
+    }
+    status = item.get("status")
+    if (
+        not isinstance(status, str) or status not in messages
+        or not all(type(item.get(k)) is int and item[k] >= 0 for k in ("samples", "checks"))
+        or (status == "active" and item["checks"] < 4)
+    ):
+        return heading + '<p>Данные для проверки недоступны.</p></section>'
+
+    body = (
+        f'<p>{messages[status]}</p>'
+        f'<small>Наблюдений — {item["samples"]} · Проверок на новых встречах — {item["checks"]}</small>'
+    )
+    if status in ("collecting", "ambiguous"):
+        return heading + body + '</section>'
+    features = {
+        "elapsed": "Длительность паузы",
+        "loneliness": "Одиночество при предъявлении",
+        "v_cognitive": "Когнитивный ресурс при предъявлении",
+        "night": "День или ночь при предъявлении",
+    }
+    key, threshold = item.get("feature"), item.get("threshold")
+    if (
+        not isinstance(key, str) or key not in features
+        or not isinstance(threshold, (int, float)) or isinstance(threshold, bool) or not isfinite(threshold)
+    ):
+        return heading + '<p>Признак не подтверждён.</p></section>'
+    limit = "" if key == "night" else f' · граница {_number(threshold)}{" с" if key == "elapsed" else ""}'
+    body += f'<aside><b>{features[key]}</b>{limit}</aside>'
+    if status == "testing":
+        body += '<p>Для применения нужны проверки как минимум на четырёх новых встречах.</p>'
+    expected, decision = item.get("expected"), item.get("decision")
+    if (
+        status == "active" and item.get("closed") is False and not forecast.get("review")
+        and isinstance(expected, (int, float)) and not isinstance(expected, bool) and isfinite(expected)
+        and isinstance(decision, str) and decision in ("wait", "consider", "decline")
+    ):
+        body += (
+            f'<p>Прогноз с учётом признака <b>{_number(expected, signed=True)}</b></p>'
+            f'<p>Текущий выбор · {_contact_decision(decision)}</p>'
+        )
+    return heading + body + '</section>'
 
 
 def _valuation(last: dict[str, Any], local: Callable[[str], str]) -> str:
@@ -582,7 +642,7 @@ def render(state: dict[str, Any]) -> str:
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
 {_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}
-{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_valuation(last, local)}<div class="grid">
+{_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
 <small>Шкала от 0 до 1 · Тактов на графике — {len(history)}</small>{axes}</section>
 <section><h2>Состояние и память</h2>{details}
