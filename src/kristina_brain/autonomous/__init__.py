@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, mock
+from . import affect_value, experience, mock
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -178,6 +178,7 @@ class AutonomousCore:
             "synaptic": memory["synaptic"],
             "anticipation": await latest_anticipation(self._db, now, night=fast["is_night"]),
             "valuation": valuation,
+            "experience": await experience.latest(self._db, now),
             "affect_value": await affect_value.latest(self._db, valuation),
             "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,

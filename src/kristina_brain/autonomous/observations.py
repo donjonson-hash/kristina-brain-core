@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..appraisal import Appraisal
 from ..provenance import MemorySource
-from . import affect_value, mock
+from . import affect_value, experience, mock
 from .anticipation import anticipate, review
 from .significance import subject_of
 from .valuation import measure_contact
@@ -82,7 +82,15 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     if event.contact_turns is not None and subject and event.consequence_of:
         extra["valuation"] = await measure_contact(core, subject, event.id, event.contact_turns, at)
         extra["affect_value"] = await affect_value.review(core._db, event.consequence_of, subject, extra["valuation"])
+        baseline = after
         after = (await brain.emotions.get_emotional_state(scope))["state"]
+        if event.contact_turns and extra["valuation"]["status"] == "measured":
+            extra["contact_scales"] = dict(baseline)
+            check = await experience.review(core._db, event.consequence_of, subject, at)
+            if check:
+                extra["experience"] = check
+    elif event.experience_of:
+        extra["experience"] = await experience.freeze(core._db, event.experience_of, event.id, before, after, at)
     if event.consequence_of:
         comparison = await review(core._db, event.consequence_of, event.id, at, extra.get("valuation"))
         if comparison:

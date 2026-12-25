@@ -71,11 +71,12 @@ class Observation(Input):
     objects: tuple[OpaqueId, ...] = Field(default=(), max_length=8)
     consequence_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
 
+    experience_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
     contact_turns: int | None = Field(default=None, ge=0, le=8, strict=True)
 
     def journal_json(self) -> str:
         # Keep replay requests from earlier releases byte-for-byte comparable.
-        skip = {k for k in ("availability", "objects", "consequence_of") if not getattr(self, k)}
+        skip = {k for k in ("availability", "objects", "consequence_of", "experience_of") if not getattr(self, k)}
         if self.contact_turns is None:
             skip.add("contact_turns")
         else:
@@ -95,10 +96,12 @@ class Observation(Input):
             raise ValueError("Specify a reaction and intensity for non-object observations")
         if self.consequence_of and (self.reaction in ("curiosity", "concern") or (self.reaction == "neutral") != (self.intensity == 0)):
             raise ValueError("An outcome needs a signed appraisal or explicit neutrality")
-        if (self.objects or self.consequence_of) and self.cues:
+        if self.experience_of and (self.reaction == "neutral") != (self.intensity == 0):
+            raise ValueError("Use a nonzero reaction or explicit neutrality for a linked response")
+        if (self.objects or self.consequence_of or self.experience_of) and self.cues:
             raise ValueError("Object learning does not accept additional cues")
         if bool(self.objects) + sum(x is not None for x in (
-            self.expectation, self.resolves, self.availability, self.consequence_of,
+            self.expectation, self.resolves, self.availability, self.consequence_of, self.experience_of,
         )) > 1:
             raise ValueError("Use a separate observation for each transition")
         return self
