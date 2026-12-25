@@ -7,6 +7,7 @@ from typing import Any
 from .memory_preference import preference_report
 from .memory_priority import MIN_LEAD, _rank, choose
 from .memory_timing import timing_report
+from .memory_values import values_report
 from .state_store import StateStore
 
 Row = dict[str, Any]
@@ -83,7 +84,7 @@ def prune_outcomes(payload: Row, records: list[Row]) -> None:
 
 async def calibrated_choice(
     store: StateStore, scope: str, state: Row, payload: Row, records: list[Row], revision: int, now: datetime,
-    *, pause: bool = False, timing: bool = False, habit: bool = False, preference: bool = False,
+    *, pause: bool = False, timing: bool = False, habit: bool = False, preference: bool = False, values: bool = False,
 ) -> Row:
     """Plan updates in the caller's payload. No writes outside the quiet transaction."""
     old = _last(state.get("private_desires", []))
@@ -96,7 +97,7 @@ async def calibrated_choice(
             significant = abs(sample["difference"]) > NOISE
             if significant:
                 # Do not expose the preference marker in the criteria report.
-                clean_trial = {k: v for k, v in trial.items() if k != "unassisted"}
+                clean_trial = {k: v for k, v in trial.items() if k not in {"unassisted", "value_basis"}}
                 history = [*history, {**sample, "choice": clean_trial}][-WINDOW:]
                 payload["private_outcomes"] = history
             if preference and "unassisted" in trial:
@@ -124,6 +125,8 @@ async def calibrated_choice(
         choice["preference"] = value
     if report is not None:
         choice["timing"] = report
+    if values:
+        choice["values"] = await values_report(store, scope, current, payload.get("private_preferences", []))
     pair = _contest(choice)
     if not pair:
         payload.pop("private_comparison", None)
@@ -131,6 +134,11 @@ async def calibrated_choice(
         comparison: Row = {"pair": pair, "at": now.isoformat(), "revision": revision}
         if value is not None and len(choice["scores"]) == 2:
             comparison["unassisted"] = value["without_preference"]["selected"] == pair[0]
+            if values and comparison["unassisted"]:
+                comparison["value_basis"] = {
+                    "scores": choice["scores"], "margin": value["without_preference"]["required_lead"],
+                    "experience": {key: current[key]["experience"] for key in pair},
+                }
         payload["private_comparison"] = comparison
     choice["criteria"] = {
         "required_lead": required, "favorable": favorable, "unfavorable": unfavorable,

@@ -62,3 +62,5 @@ above 0.06159664. Making the second difference −0.12 both changes the current 
 reduces the correction. The lead of 0.06065 then falls below 0.06180328. A subsequent
 observation can also make the rival win. This is relative appraisal, not evidence that
 the choice caused harm or that retaining it was beneficial.
+
+[Returning to a topic and coexistence](memory-values.md) describes the optional private observations.
