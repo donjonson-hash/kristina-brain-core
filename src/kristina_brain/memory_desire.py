@@ -27,7 +27,7 @@ def _choice(value: float) -> str:
     return "wish"
 
 
-def _decide(wish: Row, evidence: list[Row], mood: Row, now: datetime) -> Row:
+def _decide(wish: Row, evidence: list[Row], mood: Row, now: datetime, *, compare: bool) -> Row:
     # The signs belong to the observer's appraisals, never to the occurrence of a fact.
     experience = 0.5 * fsum(e["valence"] for e in evidence) / (1 + len(evidence))
     continuity = {"intend": 0.06, "wish": 0.0, "release": -0.06}[wish["status"]]
@@ -42,7 +42,7 @@ def _decide(wish: Row, evidence: list[Row], mood: Row, now: datetime) -> Row:
         "readiness": round(readiness, 8), "experience": round(experience, 8),
         "continuity": continuity, "score": score, "evidence": evidence,
         "compared_new_sources": [e["source_id"] for e in evidence if previous and e not in previous["evidence"]]
-        if wish.get("intention") else [],
+        if compare and wish.get("intention") else [],
         "without_experience": _choice(round(readiness + continuity, 8)),
         "without_previous_choice": _choice(round(readiness + experience, 8)),
     }
@@ -94,7 +94,8 @@ def _summary(record: Row, reason: str) -> Row:
 
 
 async def advance(
-    store: StateStore, scope: str, state: Row, note: Row | None, mood: Row, now: datetime,
+    store: StateStore, scope: str, state: Row, note: Row | None, mood: Row, now: datetime, *,
+    priority: bool = False,
 ) -> tuple[list[Row], Row]:
     """Plan inside the revisit CAS. Only a new independent experience can reopen a decision."""
     records: list[Row] = state.get("private_desires", [])
@@ -114,12 +115,16 @@ async def advance(
         }
         return [born, *records[:CAPACITY - 1]], _summary(born, "formed")
 
+    if priority and (state.get("revisit_focus") or {}).get("recorded_at") == now.isoformat():
+        return records, {"status": "defer", "reason": "review_in_progress"}
     updated = []
     reports: list[Row] = []
     for wish in records:
         previous = wish["decisions"][-1] if wish["decisions"] else None
         last_at = datetime.fromisoformat(previous["at"] if previous else wish["formed_at"])
         if now < last_at:
+            if priority:
+                return records, {"status": "defer", "reason": "clock_before_record"}
             updated.append(wish)
             reports.append({"status": "defer", "reason": "clock_before_record"})
             continue
@@ -145,11 +150,20 @@ async def advance(
             continue
 
         evidence = _evidence(rows, claim, now)
+        if priority and now == last_at and previous and previous["evidence"] != evidence:
+            return records, {"status": "defer", "reason": "simultaneous_change"}
         if now == last_at or (previous and previous["evidence"] == evidence):
             updated.append(wish)
             reports.append(_summary(wish, "unchanged"))
             continue
-        decision = _decide(wish, evidence, mood, now)
+        # Only the *previously* selected intention may use this comparison.
+        # Independent evidence still informs the next choice for every wish.
+        compare = not priority or state.get("private_priority") == wish["source_id"]
+        decision = _decide(wish, evidence, mood, now, compare=compare)
+        if priority and decision["compared_new_sources"] and previous:
+            # Compare the old and new signed evidence only on an intact baseline.
+            if all(item in evidence for item in previous["evidence"]):
+                decision["experience_change"] = round(decision["experience"] - previous["experience"], 8)
         record = {**wish, "status": decision["choice"], "decision_count": wish["decision_count"] + 1,
                   "decisions": [*wish["decisions"], decision][-CAPACITY:]}
         if decision["choice"] == "intend":
@@ -159,5 +173,10 @@ async def advance(
             record.pop("intention", None)
         updated.append(record)
         reports.append(_summary(record, "reconsidered" if previous else "considered"))
+    if priority:
+        for report in reports:
+            if report["status"] == "defer":
+                # A partial ranking could grant the single slot to the wrong wish.
+                return updated, report
     changed = next((r for r in reports if r["reason"] in {"reconsidered", "considered"}), None)
     return updated, changed or (reports[0] if reports else {"status": "none", "reason": "no_memory"})
