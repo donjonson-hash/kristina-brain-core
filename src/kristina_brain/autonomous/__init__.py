@@ -13,7 +13,7 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, experience, mock
+from . import affect_value, experience, mock, object_search
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
@@ -156,6 +156,10 @@ class AutonomousCore:
         impulse = await advance_interest(self._db, memory, fast, now, seq)
         previous = await self._db.private_intentions()
         decision = await consider_wishes(self._db, memory, fast, now, seq)
+        opportunity = await seek(self._db, previous, memory, fast, now)
+        search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
+        if search.get("debited"):
+            hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
         valuation = await latest_valuation(self._db, now)
@@ -183,7 +187,8 @@ class AutonomousCore:
             "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
             "impulse": impulse,
             "private_intention": decision,
-            "opportunity": await seek(self._db, previous, memory, fast, now),
+            "opportunity": opportunity,
+            "object_search": search,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }

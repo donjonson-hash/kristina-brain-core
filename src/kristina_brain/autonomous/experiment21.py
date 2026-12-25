@@ -25,7 +25,7 @@ CASES = {
 }
 
 
-async def prepare(core: AutonomousCore, clock: FixedClock, case: str) -> list[Row]:
+async def prepare(core: AutonomousCore, clock: FixedClock, case: str, *, curiosity_intensity: float = 1.0) -> list[Row]:
     start = clock.now_utc()
     for n in range(12):
         await _stimulus(core, f"initial21-{n}", "n", 0.0)
@@ -39,7 +39,7 @@ async def prepare(core: AutonomousCore, clock: FixedClock, case: str) -> list[Ro
         outcome = await _meet(core, uid, subject)
         value = outcome["valuation"]
         signal: Row = dict(id=uid + "-response", type="lab_observation", text="Отклик.",
-                           reaction=REACTIONS[key], intensity=1.0)
+                           reaction=REACTIONS[key], intensity=curiosity_intensity if key == "c" else 1.0)
         if case != "unlinked":
             signal["experience_of"] = outcome["id"]
         response = await core.process(signal)

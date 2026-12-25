@@ -67,6 +67,8 @@ class Journal(AsyncSQLiteStateStore):
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_availability(
                 scope TEXT NOT NULL, subject TEXT NOT NULL, source_id TEXT NOT NULL,
                 PRIMARY KEY(scope,subject))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_search(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_search(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_scenes(
@@ -342,6 +344,31 @@ class Journal(AsyncSQLiteStateStore):
         await self._run(lambda db: db.execute(
             "INSERT OR REPLACE INTO autonomous_search VALUES(?,?)", (self.scope, data),
         ))
+
+    async def object_search(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_object_search WHERE scope=?", (self.scope,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_object_search(self, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Search checkpoints require an atomic turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_object_search VALUES(?,?)",
+            (self.scope, json.dumps(record, allow_nan=False)),
+        ))
+
+    async def prior_place(self, subject: str, since: int, before: int) -> tuple[str, int] | None:
+        """Latest earlier place report, never a future observation or the removed scene."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT s.event_id, s.revision FROM autonomous_object_scenes s
+               JOIN autonomous_events e ON e.id=s.event_id
+               WHERE s.revision>? AND s.revision<? AND json_type(e.request,'$.place')='text'
+               AND EXISTS (SELECT 1 FROM json_each(s.objects) WHERE value=?)
+               ORDER BY s.revision DESC LIMIT 1""", (since, before, subject)
+        ).fetchone())
+        return (str(row[0]), int(row[1])) if row else None
 
     async def object_scene(self, uid: str) -> dict[str, Any] | None:
         row = await self._run(lambda db: db.execute(

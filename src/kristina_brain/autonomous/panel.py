@@ -330,6 +330,46 @@ def _return_choice(last: dict[str, Any]) -> str:
     )
 
 
+def _object_search(last: dict[str, Any]) -> str:
+    """Report only the private search and its total debit. A recalled place is not a sighting."""
+    item = last.get("object_search")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Поиск отсутствующего предмета</h2>'
+    status, reason = item.get("status"), item.get("reason")
+    if status == "idle":
+        return heading + "<p>Сейчас нет задачи поиска в памяти.</p></section>"
+    statuses = {
+        "waiting": "Пауза", "planned": "Поиск запланирован", "abstain": "Решено воздержаться",
+        "cancelled": "Поиск отменён", "searched": "Память проверена",
+    }
+    reasons = {
+        "rest": "идёт период покоя", "night": "ночной режим", "busy": "ядро занято",
+        "low_readiness": "готовность к поиску пока низкая", "pending": "ожидание следующей проверки",
+        "preference": "опыт указывает на устойчивое предпочтение", "no_preference": "нет устойчивого предпочтения",
+        "too_costly": "ожидаемый прирост не покрывает цену поиска", "insufficient_reserve": "недостаточно ресурса",
+        "incomplete": "данные неполны", "scene_changed": "сцена изменилась", "expired": "срок поиска истёк",
+        "remembered_place": "в памяти есть подсказка о месте", "no_trace": "в памяти нет подсказки о месте",
+    }
+    if not isinstance(status, str) or status not in statuses or not isinstance(reason, str) or reason not in reasons:
+        return heading + "<p>Данные поиска неполны.</p></section>"
+    subject, place = item.get("subject"), item.get("place")
+    detail = f"<p>Предмет · {escape(subject)}</p>" if isinstance(subject, str) else ""
+    if status == "searched" and reason == "remembered_place" and isinstance(place, str):
+        detail += f"<p>Место из памяти · {escape(place)}. Присутствие предмета там не подтверждено.</p>"
+    metrics = []
+    for key, label in (("gain", "Минимальный прирост готовности"), ("cost", "Цена по дефициту"),
+                       ("spent", "Расход за весь поиск")):
+        value = item.get(key)
+        if value is not None and type(value) in (float, int) and (-1 if key == "gain" else 0) <= value <= 1:
+            metrics.append(f"{label} {_number(value, signed=key == 'gain')}")
+    if item.get("changed") is False:
+        metrics.append("Без изменений на этом такте")
+    summary = f'<small>{" · ".join(metrics)}</small>' if metrics else ""
+    return (f"{heading}<aside><b>{statuses[status]}</b> · {reasons[reason]}</aside>"
+            f"{detail}{summary}<p>Поиск только в локальной памяти.</p></section>")
+
+
 def _number(value: float, *, signed: bool = False) -> str:
     fmt = "+.8f" if signed and value != 0 else ".8f"
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
@@ -1067,7 +1107,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>
