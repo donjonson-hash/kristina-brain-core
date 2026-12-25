@@ -14,6 +14,7 @@ from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import AutonomousCore
+from .outlook import advance_outlook
 from .panel import render
 
 Row = dict[str, Any]
@@ -144,6 +145,7 @@ class Scheduler:
                 state["sleeps"] += 1
                 state["last_sleep"] = sample["at"]
                 state["last_consolidation"] = dict(sample["consolidation"], at=sample["at"])
+            await advance_outlook(self.db, state, sample, self.core._brain.profile.night_hours)
             await self.db.log_tick(state["ticks"], sample)
             await self.db.save_runtime(state)
             return sample
