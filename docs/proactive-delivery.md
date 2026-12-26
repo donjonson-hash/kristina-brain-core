@@ -1,4 +1,4 @@
-# Learning from confirmed outreach
+# Contact without approval scoring
 
 [Roadmap 69](https://github.com/donjonson-hash/kristina-brain-core/issues/69) · A2 · Requires [atomic ingest](ingest-atomicity.md)
 
@@ -6,7 +6,35 @@ A reservation budgets an attempt. Only a host report of a successful transport
 operation can open a reply window. The core cannot independently verify the
 transport, prove that a person read a message or determine why they responded.
 
-For hypothetical decisions use [isolated previews](isolated-preview.md). The live heartbeat can still update learning and sleep when sending is disabled.
+For hypothetical decisions use [isolated previews](isolated-preview.md). The live heartbeat can still recall memories and run sleep when sending is disabled.
+
+## Independence from replies
+
+A person can be busy, offline or simply prefer to be quiet. A message can
+express a boundary or teach something important. Preserve those distinctions.
+
+- With `adaptive_learning=True` the latest confirmed delivery opens one
+  observation window. The first input within it yields `replied`. Expiry yields
+  `no_reply_in_window`. Neither is evidence of approval, rejection or intent.
+  For compatibility, new observations carry `reward=0.0` and `pending_rewards=0`.
+  They never contribute a sample to a training average.
+- The contact gap adds no loneliness or urge to ask or talk. The same rule
+  applies with learning off. Personal baselines, real experiences, appraisal,
+  sleep, explicit requests for space and delivery limits still apply.
+- A delivery receipt produces no training pulse. Live decisions and previews
+  ignore previously learned response multipliers. Graphs and historical
+  outcomes remain available. The learning endpoint returns a neutral
+  multiplier of 1 and zero pending scores. Any previously queued social scores
+  are skipped on read and cleared on the next successful learning-state write.
+  The old ledger code `ignored` remains internal for database compatibility.
+- Nightly consolidation still prepares dream material, adjusts mode baselines
+  and restores resources. Automatic sleep uses zero social samples. Explicit
+  `run_sleep_consolidation(reward_signal=...)` remains available to train
+  from a measured task outcome. A host should never derive that signal from
+  reply rate, tone or latency.
+- Internal work and rest need no receipt. Keep independent work scheduled
+  even when dialogue is paused. A free interval does not oblige the agent
+  to complete a task or send a follow-up.
 
 ## Host contract
 
@@ -19,7 +47,7 @@ For hypothetical decisions use [isolated previews](isolated-preview.md). The liv
    is unknown, reconcile with the transport. Retrying a receipt never requires
    resending the text. On a definite failure or an abandoned draft, cancel.
 4. Call `ingest_message` with a stable input event ID. The first subsequent
-   input within the reply window can earn credit when adaptive learning is on.
+   input within the reply window closes it when adaptive learning is on.
 
 ```python
 # Called from a durable outbox after the transport returned a message ID.
@@ -64,16 +92,12 @@ Recording a dialogue turn via `record_assistant_reply` cannot confirm transport.
   slot fails explicitly. Reconcile uncertain sends before requesting another slot.
 - The latest confirmed delivery wins attribution. An open reservation cannot
   replace it. The clock starts when the core accepts the receipt, including
-  delayed reports. Earlier inputs are never retrospectively rewarded.
-  If an input arrived between the reservation and its receipt, later silence is
-  not recorded as `ignored`: that input may have been the answer. Confirm right
-  after the transport succeeds to let such an answer earn credit.
-  When the window expires, the next heartbeat or late input can record
-  `ignored`. Coincident timestamps are ordered by transaction and contact
-  identity. A delivery confirmed with learning disabled remains ineligible.
-- A confirmation commits the receipt and eligibility pulse together. Reply
-  scoring commits with the incoming event. Timeouts use the same relationship
-  lock. The ledger records at most one outcome for a receipt, even if two
+  delayed reports. If an input arrived between the reservation and its
+  receipt, the timeout is ambiguous and does not create an observation.
+  Coincident timestamps are ordered by transaction and contact identity.
+  A delivery confirmed with learning disabled remains ineligible.
+- Receipt, observation and timeout writes use the relationship lock. The
+  ledger records at most one observation for a receipt, even if two
   workers race. The external network send remains the host's responsibility.
 - For an already delivered independent message use
   `record_external_proactive(scope, delivery_id=...)`. Include `reservation_id`
@@ -85,6 +109,6 @@ Recording a dialogue turn via `record_assistant_reply` cannot confirm transport.
 
 ## Verification
 
-Run `pytest -q tests/test_proactive_delivery.py tests/test_delivery_api.py`.
+Run `pytest -q tests/test_adaptive_learning.py tests/test_proactive_delivery.py tests/test_delivery_api.py`.
 Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to add the second
 backend. The transport tests use simulated receipts and webhooks.

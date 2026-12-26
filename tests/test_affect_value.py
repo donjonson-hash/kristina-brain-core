@@ -22,7 +22,8 @@ async def test_two_orders_and_equal_loneliness_controls():
             assert len({x["scales"][k] for x in matched}) > 1
         assert len({x["result"]["actual"] for x in matched}) == 1
         low, high = series["contrasts"]
-        assert low["result"]["actual"] < 0 < high["result"]["actual"]
+        # Without the old gap bonus, even the higher relief does not pay for three turns.
+        assert low["result"]["actual"] < high["result"]["actual"] < 0
         assert len({(x["reserve"], x["contact_reserve"]) for x in series["trace"] + matched + [low, high]}) == 1
         for step, row in enumerate(series["trace"], 1):
             result = row["result"]
@@ -32,11 +33,13 @@ async def test_two_orders_and_equal_loneliness_controls():
             if "direct" in result["issued"]:
                 assert result["issued"]["direct"]["rule"] == series["trace"][step - 2]["result"]["direct"]
     assert forward["trace"][7]["result"]["direct"]["status"] == "ambiguous"
-    first = reverse["trace"][7]["result"]
-    assert first["direct"]["status"] == "testing" and not first["issued"]
-    assert first["direct"]["feature"] == "loneliness" and first["direct"]["checks"] == 0
-    assert reverse["trace"][15]["result"]["direct"]["status"] == "active"
-    assert reverse["trace"][16]["result"]["direct"]["status"] == "rejected"
+    for series, step in ((forward, 16), (reverse, 9)):
+        first = series["trace"][step - 1]["result"]
+        assert first["direct"]["status"] == "testing" and not first["issued"]
+        assert first["direct"]["feature"] == "loneliness" and first["direct"]["checks"] == 0
+    assert forward["trace"][23]["result"]["direct"]["status"] == "rejected"
+    assert reverse["trace"][12]["result"]["direct"]["status"] == "active"
+    assert reverse["trace"][-1]["result"]["direct"]["status"] == "active"
 
 
 async def test_stratification_restart_duplicate_and_rollback(tmp_path):

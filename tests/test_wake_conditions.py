@@ -29,11 +29,13 @@ async def test_training_precedes_checks_and_a_new_timing_exposes_a_bad_split():
     assert "context_check" not in study["forecast"]
     trials = [t["result"] for t in study["trials"]]
     for wake in trials:
-        for field in ("at", "predicted", "revisit", "conditions", "trust"):
+        assert not wake["choice"]["plan"] and "revisit" not in wake
+        assert "revisit" not in wake["context_check"]
+        for field in ("at", "predicted", "conditions", "trust"):
             assert wake[field] == study["forecast"][field]
     quiet, busy = trials[0], trials[18]
-    assert quiet["context_check"]["revisit"] == "expected" and quiet["choice"]["actual"] == "consider"
-    assert busy["context_check"]["revisit"] == "open" and busy["choice"]["actual"] == "decline"
+    assert quiet["context_check"]["choice"]["estimate"] < 0.5 <= busy["context_check"]["choice"]["estimate"]
+    assert quiet["choice"]["actual"] == "wait" and busy["choice"]["actual"] == "decline"
     early, late = trials[-1], trials[8]
     assert early["context_check"] == late["context_check"]
     assert early["choice"]["actual"] != late["choice"]["actual"]

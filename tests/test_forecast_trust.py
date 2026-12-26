@@ -29,11 +29,16 @@ async def test_identical_states_diverge_only_after_verifiable_choice_errors():
     for a, b in zip(observed[:2], hidden[:2], strict=True):
         assert a["choice"]["actual"] == "decline" and b["choice"]["cancelled"]
         assert b["trust"]["choice"] == b["next_trust"]["choice"]
-    assert observed[1]["trust"]["choice"]["level"] == "supported"
-    assert observed[1]["next_trust"]["choice"]["level"] == "cautious"
-    assert observed[2]["revisit"] == "open" and hidden[2]["revisit"] == "expected"
+    # The second challenge now belongs to another forecast bucket.
+    assert observed[0]["next_trust"]["choice"]["misses"] == 1
+    assert observed[1]["choice"]["predicted"] == "decline"
+    assert observed[1]["trust"]["choice"]["samples"] == 0
+    assert observed[2]["trust"]["choice"]["hits"] == 1
+    assert hidden[2]["trust"]["choice"]["samples"] == 0
     assert observed[2]["choice"] == hidden[2]["choice"]
-    assert observed[2]["choice"]["plan"] and observed[2]["choice"]["actual"] == "consider"
+    assert not observed[2]["choice"]["plan"] and observed[2]["choice"]["actual"] == "consider"
+    assert observed[2]["next_trust"]["choice"]["level"] == "mixed"
+    assert hidden[2]["next_trust"]["choice"]["level"] == "unknown"
     assert observed[3]["next_trust"]["choice"]["level"] == "supported"
     assert observed[4]["revisit"] == "expected"
 
