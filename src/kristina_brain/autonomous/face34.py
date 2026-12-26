@@ -16,6 +16,7 @@ from typing import Any
 from .align341 import Pair
 from .align341 import landmarks as _landmarks
 from .camera33 import Box, _boxes, _detector, _overlap
+from .pose3421 import Pose, measure
 
 VERSION = "eyes-hog-ltp-v1"
 DIM = 8 * 8 * (8 + 16)
@@ -137,10 +138,13 @@ def _warp(cv: Any, gray: Any, x: int, y: int, eyes: Pair, diagnostics: dict[str,
 
 
 def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None,
-            native: list[float] | None = None, retry_empty: bool = True) -> list[float] | None:
+            native: list[float] | None = None, retry_empty: bool = True,
+            pose: list[Pose] | None = None) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
+    if pose is not None:
+        pose.clear()
     if native is not None:
         native.clear()
     if diagnostics is not None:
@@ -176,6 +180,11 @@ def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None
         eyes = _landmarks(cv, crop, eye_models, diagnostics=diagnostics)
         if eyes is None:
             return None
+        if pose is not None:
+            try:
+                pose.append(measure(cv, crop, eyes))
+            except (cv.error, ValueError, TypeError):
+                pass  # Optional measurements never veto a valid identity match.
         patch = _warp(cv, gray, x, y, eyes, diagnostics)
         if patch is None:
             return None
@@ -220,8 +229,15 @@ def identify(vector: list[float], profiles: dict[str, list[list[float]]]) -> str
 def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
           native: list[float] | None = None) -> tuple[str | None, str]:
     """Return the identity plus an aggregate diagnostic category, without exposing scores."""
+    who, reason, _ = compare(vector, profiles, native=native)
+    return who, reason
+
+
+def compare(vector: list[float], profiles: dict[str, list[list[float]]], *,
+            native: list[float] | None = None, current: str | None = None) -> tuple[str | None, str, bool]:
+    """A near match may keep tracking, but never identifies a person."""
     if not _valid(vector) or (native is not None and not _valid(native)):
-        return None, "invalid"
+        return None, "invalid", False
     ranked = []
     candidates = set()
     for name, samples in profiles.items():
@@ -229,7 +245,7 @@ def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
                 or len(samples) > MAX_VIEWS * VIEW_SIZE
                 or (len(samples) > VIEW_SIZE and len(samples) % VIEW_SIZE)
                 or not all(_valid(v) for v in samples)):
-            return None, "invalid"
+            return None, "invalid", False
         views = []
         for first in range(0, len(samples), VIEW_SIZE):
             scores = [_dot(vector, v) for v in samples[first:first + VIEW_SIZE]]
@@ -248,11 +264,13 @@ def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
             candidates.add(name)
         ranked.append((best_score, support, name, reason))
     if not ranked:
-        return None, "empty"
+        return None, "empty", False
     ranked.sort(reverse=True)
     score, support, best, reason = ranked[0]
+    separated = len(ranked) == 1 or score - ranked[1][0] >= _MARGIN
     if support < MIN_SAMPLES or score < _MIN_SCORE:
-        return None, "low" if score < .85 else "near"
-    if (native is not None and len(candidates) > 1) or (len(ranked) > 1 and score - ranked[1][0] < _MARGIN):
-        return None, "conflict"
-    return best, reason
+        near_current = .85 <= score < _MIN_SCORE and best == current and separated
+        return None, "low" if score < .85 else "near", near_current
+    if (native is not None and len(candidates) > 1) or not separated:
+        return None, "conflict", False
+    return best, reason, False

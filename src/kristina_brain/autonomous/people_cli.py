@@ -20,6 +20,7 @@ from .camera33 import Box, Camera
 from .live import is_active, owner
 from .people34 import (
     SAMPLES,
+    PersonalVision,
     Vector,
     forget,
     label,
@@ -28,9 +29,10 @@ from .people34 import (
     session,
     storage,
 )
+from .pose3421 import Pose
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.2"
+STAGE = "34.2.1"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -45,6 +47,20 @@ REASONS = {
     "conflict": "неоднозначное сходство", "invalid": "неверный формат", "empty": "нет профилей",
     "original": "исходные образцы", "additional": "дополнительные ракурсы",
 }
+
+
+CUES = {"motion": "движение лица", "possible_turn": "возможный поворот головы",
+        "brief_eye_change": "краткое изменение видимости глаз", "absence": "лицо не обнаружено",
+        "uncertain": "причина движения неясна"}
+BREAKS = {"timeout": "истёк интервал", "miss_limit": "слишком много пропусков",
+          "position": "смещение рамки", "profile_change": "смена профиля", "stream_gap": "пауза камеры",
+          "mixed_absence": "лицо пропало и не подтверждено", "confirmation_lost": "нет второго подтверждения",
+          "interrupted": "остановка", "exit": "уход", "no_box": "нет рамки",
+          "unconfirmed": "нет подтверждения", "matched_again": "профиль снова распознан"}
+
+
+def _explain(code: str) -> str:
+    return BREAKS.get(code) or REASONS.get(code) or QUALITY.get(code, code)
 
 
 def status(path: Path) -> None:
@@ -70,7 +86,7 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4", "34.2", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
         if "continuity" in info:
@@ -78,6 +94,16 @@ def status(path: Path) -> None:
             say(f"Коротких пропусков {track.get('gaps', 0)} · восстановлений {track.get('recovered', 0)} · "
                 f"разрывов {track.get('broken', 0)} · подтверждений благодаря восстановлению "
                 f"{track.get('assisted_checks', 0)}")
+        if info.get("blocked") and is_active(path):
+            say("После прерывания нужны 3 секунды без лица в кадре.")
+        for gap in info.get("recent_gaps", [])[-5:]:
+            result = "контакт восстановлен" if gap["outcome"] == "recovered" else _explain(gap["outcome"])
+            say(f"Пропуск · {_explain(gap['trigger'])} · {CUES[gap['cue']]} · "
+                f"{gap['duration_ms']} мс при лимите {gap['limit_ms']} мс · {result} за {gap['elapsed_ms']} мс")
+        if info.get("losses"):
+            loss = info["losses"][-1]
+            say(f"Последняя потеря совпадения · {_explain(loss['trigger'])} · "
+                f"{loss['duration_ms']} мс · {_explain(loss['outcome'])}")
 
 
 def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
@@ -110,37 +136,45 @@ def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
 
 
 def report_counts(path: Path, counts: Counter[str], reasons: Counter[str],
-                  continuity: Counter[str] | None = None) -> None:
+                  continuity: Counter[str] | None = None, visitor: PersonalVision | None = None) -> None:
     from datetime import UTC, datetime
     from tempfile import NamedTemporaryFile
 
     data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version=STAGE, reasons=dict(reasons),
                 quality=dict(counts), continuity=dict(continuity or {}),
                 matched=counts["matched"], unmatched=counts["unmatched"], unusable=counts["unusable"])
+    if visitor is not None:
+        data.update(blocked=visitor.blocked, recent_gaps=list(visitor.continuity.recent),
+                    losses=list(visitor.continuity.losses), pending=visitor.continuity.pending is not None)
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out)
     os.replace(out.name, path.with_name("people-sensor.json"))
 
 
 def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world: Path | None,
-          diagnostics: dict[str, str], native: Vector) -> None:
+          diagnostics: dict[str, str], native: Vector, pose: list[Pose] | None = None) -> None:
     enrolled = profiles(db)
     counts: Counter[str] = Counter()
     reasons: Counter[str] = Counter()
     last, announced = "", ""
     streak, failed, due, next_hint = 0, 0, 0., 0.
     with session(db, device, signal=say, world=world) as visitor:
-        say(f"Этап {STAGE} · непрерывность зрительной встречи · остановка Ctrl+C")
+        say(f"Этап {STAGE} · адаптивное восстановление контакта · остановка Ctrl+C")
         if visitor.blocked:
             say("Прерванная встреча. Оставьте кадр без лиц на 4 секунды.")
         while True:
             native.clear()
             diagnostics.clear()
+            if pose is not None:
+                pose.clear()
             sample = camera.sample()
             frame_at = time.monotonic()
             vector = camera.vector if sample.quality == "single" else None
-            who, reason = (face34.match(vector, enrolled, native=native or None) if vector is not None
-                           else (None, diagnostics.get("reason", "invalid")))
+            current = visitor.person if visitor.active is not None else None
+            if vector is not None:
+                who, reason, near_current = face34.compare(vector, enrolled, native=native or None, current=current)
+            else:
+                who, reason, near_current = None, diagnostics.get("reason", "invalid"), False
             native.clear()
             q = sample.quality
             if q == "single":
@@ -149,9 +183,18 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
             counts[q] += 1
             track = visitor.continuity.stats
             before = track["assisted_checks"]
-            events = visitor.feed(sample, frame_at, who, reason=reason, box=getattr(camera, "box", None))
-            if frame_at >= due or events:
-                report_counts(path, counts, reasons, track)
+            recovered = track["recovered"]
+            blocked = visitor.blocked
+            events = visitor.feed(sample, frame_at, who, reason=reason, box=getattr(camera, "box", None),
+                                  near_current=near_current, pose=pose[0] if pose else None)
+            if blocked and not visitor.blocked:
+                say("Кадр свободен. Можно вернуться.")
+            if track["recovered"] > recovered:
+                gap = visitor.continuity.recent[-1]
+                say(f"Контакт восстановлен · первое совпадение через {gap['duration_ms']} мс · "
+                    f"подтверждение через {gap['elapsed_ms']} мс · {CUES[gap['cue']]}")
+            if frame_at >= due or events or track["recovered"] > recovered or blocked != visitor.blocked:
+                report_counts(path, counts, reasons, track, visitor)
                 due = frame_at + 5
             # Debounce console hints only. The encounter logic receives every frame.
             state = reason if q == "unusable" else (who if who else q)
@@ -167,7 +210,8 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
                 elif q == "unmatched":
                     say("Оба глаза найдены. Нет уверенного совпадения с профилем.")
                 elif q == "matched":
-                    say("Оба глаза найдены. Есть совпадение с профилем.")
+                    say("Совпадение есть. Сначала оставьте кадр пустым на 3 секунды." if visitor.blocked
+                        else "Оба глаза найдены. Есть совпадение с профилем.")
                 else:
                     say("Датчик · " + QUALITY[q])
             for event in events:
@@ -197,6 +241,7 @@ def main(root: Path) -> None:
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
     group.add_argument("--status", action="store_true", help="показать историю без камеры")
     group.add_argument("--diagnose", action="store_true", help="проверить видеопоток и распознавание без записи встреч")
+    group.add_argument("--study-adaptive", action="store_true", help="проверить восстановление при движении без камеры")
     group.add_argument("--study-continuity", action="store_true", help="проверить пропуски, смену лица и возврат без камеры")
     group.add_argument("--study", action="store_true", help="сравнить две истории без камеры и профилей пользователя")
     parser.add_argument("--device", type=int, default=0)
@@ -206,9 +251,11 @@ def main(root: Path) -> None:
     world = Path.home() / "work/Brainengine/Brain-Core-Autonomous-0.1/runtime/world.db"
     guard = path.with_name("vision.db")
     try:
-        if args.study or args.study_continuity:
-            from . import experiment34, experiment342
-            for row in (experiment342.study() if args.study_continuity else experiment34.study()):
+        if args.study or args.study_continuity or args.study_adaptive:
+            from . import experiment34, experiment342, experiment3421
+            study = experiment3421.study if args.study_adaptive else (
+                experiment342.study if args.study_continuity else experiment34.study)
+            for row in study():
                 print(json.dumps(row, ensure_ascii=False))
             return
         if args.status:
@@ -247,9 +294,10 @@ def main(root: Path) -> None:
             signal.signal(signal.SIGTERM, signal.default_int_handler)
             diagnostics: dict[str, str] = {}
             native: Vector | None = None if args.enroll else []
+            pose: list[Pose] | None = None
 
             def describe(cv: Any, frame: Any, box: Box) -> Vector | None:
-                return face34.extract(cv, frame, box, diagnostics=diagnostics, native=native)
+                return face34.extract(cv, frame, box, diagnostics=diagnostics, native=native, pose=pose)
 
             with owner(guard), Camera(args.device, describe=describe) as camera:
                 if args.teach_front:
@@ -261,8 +309,9 @@ def main(root: Path) -> None:
                 if args.enroll:
                     enroll(camera, db, args.enroll)
                 native = []
+                pose = []
                 watch(path, camera, db, args.device, args.world or (world if world.is_file() else None),
-                      diagnostics, native)
+                      diagnostics, native, pose)
     except KeyboardInterrupt:
         say("Камера закрыта.")
     except (ValueError, RuntimeError, OSError, sqlite3.Error, ZoneInfoNotFoundError) as exc:
