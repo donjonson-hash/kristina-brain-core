@@ -26,10 +26,11 @@ class _Gap:
     turn: bool = False
     eye_change: bool = False
     first: float | None = None
+    eye_box: Box | None = None  # In memory only. Never replace the first match with this box.
     trace: list[Row] = field(default_factory=list)
 
     def observe(self, t: float, code: str) -> None:
-        # At most six tolerated misses and two verification frames.
+        # Up to six initial misses, two matches and one intervening eye miss.
         self.trace.append({"ms": round((t - self.start) * 1000), "code": code})
 
     def record(self, t: float, result: str) -> Row:
@@ -46,6 +47,7 @@ class _Gap:
         return {
             "trigger": self.reason, "cue": cue, "outcome": result, "misses": self.misses,
             "phase": "first" if self.first is None else "second", "trace": self.trace,
+            "eye_wait": self.eye_box is not None,
             "phase_ms": round((t - anchor) * 1000), "phase_limit_ms": round(budget * 1000),
             "duration_ms": round(lost * 1000), "elapsed_ms": round((t-self.start)*1000),
             "limit_ms": round(self.limit * 1000),
@@ -73,6 +75,8 @@ class Continuity:
             return
         record = self.pending.record(t, outcome)
         self.stats["recovered" if outcome == "recovered" else "broken"] += 1
+        if self.pending.eye_box is not None:
+            self.stats["eye_recovered" if outcome == "recovered" else "eye_broken"] += 1
         if outcome != "recovered":
             self.break_reasons[outcome] += 1
         self.recent.append(record)
@@ -156,7 +160,18 @@ class Continuity:
         gap = self.pending
         if gap is not None:
             if gap.first is not None:
-                if not same or t-gap.first > _CONFIRM + 1e-9:
+                elapsed = t - gap.first
+                if gap.eye_box is not None and _overlap(gap.eye_box, box) < .55:
+                    self.clear("position", t)
+                elif (not same and reason == "eyes_missing" and gap.eye_box is None
+                      and elapsed < _CONFIRM - 1e-9):
+                    # Keep both verified anchors, the original deadline and the
+                    # vote history unchanged. Only the next match can finish.
+                    gap.eye_box = box
+                    gap.misses += 1
+                    self.stats["eye_waits"] += 1
+                    return
+                elif not same or elapsed > _CONFIRM + 1e-9:
                     self.clear("confirmation_lost", t)
             elif t-gap.start > gap.limit + 1e-9:
                 self.clear("timeout", t)

@@ -33,7 +33,7 @@ from .pose3421 import Pose
 from .vision33 import Row
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.2.2"
+STAGE = "34.2.3"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -72,6 +72,9 @@ def _gap_summary(info: Row) -> None:
     say(f"Коротких пропусков {track.get('gaps', 0)} · восстановлений {track.get('recovered', 0)} · "
         f"разрывов {track.get('broken', 0)} · подтверждений благодаря восстановлению "
         f"{track.get('assisted_checks', 0)}")
+    if track.get("eye_waits"):
+        say(f"Пропуск детектора глаз между подтверждениями · ожиданий {track['eye_waits']} · "
+            f"восстановлений {track.get('eye_recovered', 0)} · разрывов {track.get('eye_broken', 0)}")
     if info.get("pending"):
         say("Одна попытка ещё не завершена.")
     recent = info.get("recent_gaps", [])
@@ -99,6 +102,8 @@ def _show_gap(gap: Row, *, detail: bool = False) -> None:
     if result in ("timeout", "confirmation_lost") and gap.get("trace"):
         final = gap["trace"][-1]["code"]
         timing += " · " + ("совпадение после срока" if final == "matched" else "последний кадр — " + _explain(final))
+    if gap.get("eye_wait"):
+        timing += " · один пропуск детектора глаз после первого совпадения"
     say(f"Пропуск · {_explain(gap['trigger'])} · {CUES[gap['cue']]} · {_explain(result)} · {timing}")
     if detail and gap.get("trace"):
         say("  " + " → ".join(f"{step['ms']} мс {step['code']}" for step in gap["trace"]))
@@ -142,7 +147,8 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4", "34.2", "34.2.1", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4",
+                                   "34.2", "34.2.1", "34.2.2", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
         if "continuity" in info:
@@ -215,7 +221,7 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
     with ExitStack() as flush, session(db, device, signal=say, world=world) as visitor:
         # Flush after session() has closed any pending attempt on Ctrl+C.
         flush.callback(report_counts, path, counts, reasons, visitor.continuity.stats, visitor)
-        say(f"Этап {STAGE} · диагностика восстановления контакта · остановка Ctrl+C")
+        say(f"Этап {STAGE} · устойчивое повторное подтверждение присутствия · остановка Ctrl+C")
         if visitor.blocked:
             say("Прерванная встреча. Оставьте кадр без лиц на 4 секунды.")
         while True:
@@ -239,7 +245,7 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
             counts[q] += 1
             track = visitor.continuity.stats
             before = track["assisted_checks"]
-            recovered, broken = track["recovered"], track["broken"]
+            recovered, broken, waits = track["recovered"], track["broken"], track["eye_waits"]
             blocked = visitor.blocked
             events = visitor.feed(sample, frame_at, who, reason=reason, box=getattr(camera, "box", None),
                                   near_current=near_current, pose=pose[0] if pose else None)
@@ -247,10 +253,11 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
                 say("Кадр свободен. Можно вернуться.")
             if track["recovered"] > recovered:
                 gap = visitor.continuity.recent[-1]
-                say(f"Контакт восстановлен · первое совпадение через {gap['duration_ms']} мс · "
+                note = " после пропуска детектора глаз" if gap["eye_wait"] else ""
+                say(f"Контакт восстановлен{note} · первое совпадение через {gap['duration_ms']} мс · "
                     f"подтверждение через {gap['elapsed_ms']} мс · {CUES[gap['cue']]}")
             if (frame_at >= due or events or track["recovered"] > recovered
-                    or track["broken"] > broken or blocked != visitor.blocked):
+                    or track["broken"] > broken or track["eye_waits"] > waits or blocked != visitor.blocked):
                 report_counts(path, counts, reasons, track, visitor)
                 due = frame_at + 5
             # Debounce console hints only. The encounter logic receives every frame.

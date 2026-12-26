@@ -23,6 +23,7 @@ class GapReportTests(TestCase):
         clock = FixedClock(datetime(2026, 1, 1, 8, tzinfo=UTC))
         # End before the periodic snapshot and the four-second follow-up.
         angles = [0] * 10 + [26, *trailing_angles]
+        diagnostics = {}
         frames = iter(angles)
         timer = SimpleNamespace(monotonic=iter(n / 5 for n in range(len(angles))).__next__, sleep=lambda _: None)
         messages = []
@@ -33,7 +34,11 @@ class GapReportTests(TestCase):
             if angle is None:
                 self.before_stop = json.loads(report.read_text())
                 raise KeyboardInterrupt
-            camera.vector = pose(angle)
+            if angle == "eyes_missing":
+                diagnostics["reason"] = angle
+                camera.vector = None
+            else:
+                camera.vector = pose(angle)
             return FACE
 
         camera.sample = capture
@@ -41,14 +46,14 @@ class GapReportTests(TestCase):
               patch.object(people_cli, "time", timer),
               patch.object(people_cli, "say", lambda msg: messages.append(msg) or "printed"),
               patch.object(people_cli, "show"), self.assertRaises(KeyboardInterrupt)):
-            people_cli.watch(path, camera, db, 0, None, {}, [])
+            people_cli.watch(path, camera, db, 0, None, diagnostics, [])
         self.assertEqual(messages.count(GREETING), 1)
         self.assertEqual(db.execute("SELECT count(*) FROM encounters").fetchone()[0], 1)
         raw = report.read_text()
         for term in (uid, alias, "vector", "box", "eye_detail"):
             self.assertNotIn(term, raw)
         data = json.loads(raw)
-        self.assertEqual(data["version"], "34.2.2")
+        self.assertEqual(data["version"], people_cli.STAGE)
         self.assertFalse(data["pending"])
         self.assertEqual(data["frames"], len(angles))
         return data
@@ -64,3 +69,20 @@ class GapReportTests(TestCase):
         self.assertEqual(self.before_stop["recent_gaps"][-1]["trigger"], "near")
         self.assertEqual(data["break_reasons"], {"low": 1})
         self.assertEqual(data["continuity"]["broken"], 1)
+
+    def test_eye_wait_is_not_a_match_and_has_a_separate_counter(self):
+        data = self.observe(0, "eyes_missing", 0)
+        gap = data["recent_gaps"][-1]
+        self.assertTrue(gap["eye_wait"])
+        self.assertEqual([s["code"] for s in gap["trace"]], ["near", "matched", "eyes_missing", "matched"])
+        self.assertEqual(data["quality"], {"matched": 12, "unmatched": 1, "unusable": 1})
+        self.assertEqual(data["continuity"]["eye_waits"], 1)
+        self.assertEqual(data["continuity"]["eye_recovered"], 1)
+        self.assertEqual(data["continuity"]["recovered"], 1)
+
+    def test_interruption_while_waiting_is_not_a_recovery(self):
+        data = self.observe(0, "eyes_missing")
+        self.assertTrue(self.before_stop["pending"])
+        self.assertEqual(self.before_stop["continuity"]["eye_waits"], 1)
+        self.assertEqual(data["continuity"]["eye_broken"], 1)
+        self.assertEqual(data["break_reasons"], {"interrupted": 1})
