@@ -29,7 +29,7 @@ from .people34 import (
 )
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.1.2"
+STAGE = "34.1.3"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -69,7 +69,7 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", "34.1.1", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", "34.1.2", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
 
@@ -178,6 +178,7 @@ def main(root: Path) -> None:
     parser = argparse.ArgumentParser(description=f"Brain Core {STAGE} · индивидуальная память встреч")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--enroll", type=label, metavar="ИМЯ", help="создать локальный профиль и начать наблюдение")
+    group.add_argument("--calibrate-front", type=label, metavar="ИМЯ", help="добавить подтверждённую серию анфас")
     group.add_argument("--calibrate", type=label, metavar="ИМЯ", help="добавить ракурсы существующему профилю")
     group.add_argument("--reset-views", type=label, metavar="ИМЯ", help="удалить только дополнительные ракурсы")
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
@@ -214,8 +215,9 @@ def main(root: Path) -> None:
                 reset_views(db, args.reset_views)
                 say("Оставлены исходные образцы и вся история встреч.")
                 return
-            if args.calibrate:
-                target(db, args.calibrate)
+            calibration = args.calibrate_front or args.calibrate
+            if calibration:
+                target(db, calibration)
             if args.forget:
                 forget(db, args.forget)
                 say("Профиль и его встречи удалены из локальной базы.")
@@ -226,17 +228,17 @@ def main(root: Path) -> None:
                 raise ValueError("Сначала выполните bash start34.sh --enroll Имя")
             signal.signal(signal.SIGTERM, signal.default_int_handler)
             diagnostics: dict[str, str] = {}
-            native: Vector | None = None
+            native: Vector | None = None if args.enroll else []
 
             def describe(cv: Any, frame: Any, box: Box) -> Vector | None:
                 return face34.extract(cv, frame, box, diagnostics=diagnostics, native=native)
 
             with owner(guard), Camera(args.device, describe=describe) as camera:
-                if args.calibrate:
-                    calibrate(camera, db, args.calibrate, say)
+                if calibration:
+                    calibrate(camera, db, calibration, say, native=native, front=bool(args.calibrate_front))
                 if args.enroll:
                     enroll(camera, db, args.enroll)
-                native = []  # Compatibility path only during observation, never during enrollment.
+                native = []
                 watch(path, camera, db, args.device, args.world or (world if world.is_file() else None),
                       diagnostics, native)
     except KeyboardInterrupt:
