@@ -13,6 +13,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from .align341 import Pair
 from .align341 import landmarks as _landmarks
 from .camera33 import Box, _boxes, _detector, _overlap
 
@@ -92,10 +93,56 @@ def _balance(cv: Any, patch: Any) -> Any:
     return np.clip(raw * np.exp(np.clip(field, -.45, .45)), 0, 255)
 
 
-def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None) -> list[float] | None:
+def _native_landmarks(crop: Any, detectors: list[Any]) -> Pair | None:
+    """Stage 34 alignment, for comparison with the initial enrollment only."""
+    h, w = crop.shape
+    unit = min(h, w)
+    roi = crop[:round(h * .60)]
+    for detector in detectors:
+        rects = detector.detectMultiScale(
+            roi, scaleFactor=1.08, minNeighbors=5,
+            minSize=(round(unit * .13),) * 2, maxSize=(round(unit * .39),) * 2,
+        )
+        points = sorted((float(x) + a / 2, float(y) + b / 2) for x, y, a, b in rects)
+        if len(points) != 2:
+            continue
+        (lx, ly), (rx, ry) = points
+        if (.12*w <= lx <= .43*w and .57*w <= rx <= .88*w and .27*w <= rx-lx <= .56*w
+                and .20*h <= min(ly, ry) <= max(ly, ry) <= .52*h and abs(ly-ry) <= .26*(rx-lx)):
+            return lx, ly, rx, ry
+    return None
+
+
+def _warp(cv: Any, gray: Any, x: int, y: int, eyes: Pair, diagnostics: dict[str, str] | None) -> Any:
+    np = import_module("numpy")
+    rows, cols = gray.shape
+    lx, ly, rx, ry = eyes
+    dx, dy = rx - lx, ry - ly
+    scale = 36 / (dx * dx + dy * dy)
+    a, b = dx * scale, dy * scale
+    u, v = x + lx, y + ly
+    transform = np.array([[a, b, 22-a*u-b*v], [-b, a, 26+b*u-a*v]])
+    bounds = np.array([[[0, 0], [79, 0], [0, 79], [79, 79]]], dtype=np.float32)
+    corners = cv.transform(bounds, cv.invertAffineTransform(transform))
+    if diagnostics is not None:
+        diagnostics["reason"] = "border"
+    if np.any(corners < 0) or np.any(corners >= [cols-1, rows-1]):
+        return None
+    patch = cv.warpAffine(gray, transform, (80, 80))
+    if diagnostics is not None:
+        diagnostics["reason"] = "blur"
+    if cv.Laplacian(patch, cv.CV_32F).var() < 12:
+        return None
+    return patch
+
+
+def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None,
+            native: list[float] | None = None) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
+    if native is not None:
+        native.clear()
     if diagnostics is not None:
         diagnostics["reason"] = "invalid"
     if not isinstance(frame, np.ndarray) or frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
@@ -120,31 +167,21 @@ def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None
             diagnostics["reason"] = "verification"
         if len(faces) != 1 or _overlap((x, y, w, h), faces[0]) < .55:
             return None
-        eyes = _landmarks(cv, crop, eye_models)
-        if diagnostics is not None:
-            diagnostics["reason"] = "eyes"
+        eyes = _landmarks(cv, crop, eye_models, diagnostics=diagnostics)
         if eyes is None:
             return None
-        lx, ly, rx, ry = eyes
-        dx, dy = rx - lx, ry - ly
-        scale = 36 / (dx * dx + dy * dy)
-        a, b = dx * scale, dy * scale
-        u, v = x + lx, y + ly
-        transform = np.array([[a, b, 22-a*u-b*v], [-b, a, 26+b*u-a*v]])
-        bounds = np.array([[[0, 0], [79, 0], [0, 79], [79, 79]]], dtype=np.float32)
-        corners = cv.transform(bounds, cv.invertAffineTransform(transform))
-        if diagnostics is not None:
-            diagnostics["reason"] = "border"
-        if np.any(corners < 0) or np.any(corners >= [cols-1, rows-1]):
-            return None
-        patch = cv.warpAffine(gray, transform, (80, 80))
-        if diagnostics is not None:
-            diagnostics["reason"] = "blur"
-        if cv.Laplacian(patch, cv.CV_32F).var() < 12:
+        patch = _warp(cv, gray, x, y, eyes, diagnostics)
+        if patch is None:
             return None
         if diagnostics is not None:
             diagnostics["reason"] = "texture"
         result = _descriptor(cv, _balance(cv, patch))
+        if result is not None and native is not None:
+            pair = _native_landmarks(crop, eye_models)
+            if pair is not None and all(abs(a-b) <= .055 * min(w, h) for a, b in zip(pair, eyes, strict=True)):
+                raw = _warp(cv, gray, x, y, pair, None)
+                if raw is not None:
+                    native.extend(_descriptor(cv, raw) or [])
         if result is not None and diagnostics is not None:
             diagnostics.clear()
         return result
@@ -174,11 +211,13 @@ def identify(vector: list[float], profiles: dict[str, list[list[float]]]) -> str
     return match(vector, profiles)[0]
 
 
-def match(vector: list[float], profiles: dict[str, list[list[float]]]) -> tuple[str | None, str]:
+def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
+          native: list[float] | None = None) -> tuple[str | None, str]:
     """Return the identity plus an aggregate diagnostic category, without exposing scores."""
-    if not _valid(vector):
+    if not _valid(vector) or (native is not None and not _valid(native)):
         return None, "invalid"
     ranked = []
+    candidates = set()
     for name, samples in profiles.items():
         if (not isinstance(name, str) or not name or not isinstance(samples, list) or not samples
                 or len(samples) > MAX_VIEWS * VIEW_SIZE
@@ -190,13 +229,24 @@ def match(vector: list[float], profiles: dict[str, list[list[float]]]) -> tuple[
             scores = [_dot(vector, v) for v in samples[first:first + VIEW_SIZE]]
             views.append((median(scores), sum(s >= _MIN_SCORE for s in scores), first == 0))
         best_score, support, original = max(views)
-        ranked.append((best_score, support, name, original))
+        reason = "original" if original else "additional"
+        if native is not None:
+            # Keep each route's votes independent. Competing identities still
+            # count toward the margin, even if only one route accepts them.
+            scores = [_dot(native, v) for v in samples[:VIEW_SIZE]]
+            legacy = median(scores), sum(s >= _MIN_SCORE for s in scores)
+            if legacy[0] >= _MIN_SCORE and legacy[1] >= MIN_SAMPLES:
+                reason = "both" if best_score >= _MIN_SCORE and support >= MIN_SAMPLES else "native_only"
+            best_score, support = max((best_score, support), legacy)
+        if best_score >= _MIN_SCORE and support >= MIN_SAMPLES:
+            candidates.add(name)
+        ranked.append((best_score, support, name, reason))
     if not ranked:
         return None, "empty"
     ranked.sort(reverse=True)
-    score, support, best, original = ranked[0]
+    score, support, best, reason = ranked[0]
     if support < MIN_SAMPLES or score < _MIN_SCORE:
         return None, "low" if score < .85 else "near"
-    if len(ranked) > 1 and score - ranked[1][0] < _MARGIN:
+    if (native is not None and len(candidates) > 1) or (len(ranked) > 1 and score - ranked[1][0] < _MARGIN):
         return None, "conflict"
-    return best, "original" if original else "additional"
+    return best, reason

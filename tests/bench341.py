@@ -45,6 +45,16 @@ def benchmark(matcher=face34, enrollment=None, *, series="uniform"):
     describe = matcher.extract
     if "diagnostics" in signature(describe).parameters:
         describe = partial(describe, diagnostics=diagnostics)
+    native = []
+    compatibility = "native" in signature(matcher.extract).parameters
+    if compatibility:
+        describe = partial(describe, native=native)
+
+    def identify(vector, profiles):
+        if compatibility:
+            return matcher.match(vector, profiles, native=native or None)[0]
+        return matcher.identify(vector, profiles)
+
     enrolled = {}
     with patch.object(cv2, "VideoCapture") as capture:
         with Camera(describe=(enrollment or matcher).extract) as cam:
@@ -68,6 +78,7 @@ def benchmark(matcher=face34, enrollment=None, *, series="uniform"):
                     frame = np.uint8(np.clip((frame * illumination + noise).round(), 0, 255))
                 capture.return_value.read.return_value = True, cv2.convertScaleAbs(frame, alpha=gain, beta=offset)
                 diagnostics.clear()
+                native.clear()
                 quality = cam.sample().quality
                 vector = cam.vector
                 if quality != "single" or vector is None:
@@ -77,10 +88,10 @@ def benchmark(matcher=face34, enrollment=None, *, series="uniform"):
                         counts["unusable"] += 1
                 else:
                     stranger = "B" if name == "A" else "A"
-                    other = matcher.identify(vector, {stranger: enrolled[stranger]})
+                    other = identify(vector, {stranger: enrolled[stranger]})
                     protocols["stranger_single"]["rejected" if other is None else "false_accept"] += 1
-                    own = matcher.identify(vector, {name: enrolled[name]})
-                    pair = matcher.identify(vector, enrolled)
+                    own = identify(vector, {name: enrolled[name]})
+                    pair = identify(vector, enrolled)
                     for key, result in (("known_single", own), ("known_pair", pair)):
                         protocols[key]["rejected" if result is None else "correct" if result == name else "wrong"] += 1
                     if pair is None:
