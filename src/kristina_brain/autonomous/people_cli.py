@@ -1,0 +1,181 @@
+"""Stage 34 CLI. Camera access and biometric enrollment are explicit local operations."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sqlite3
+import time
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from zoneinfo import ZoneInfoNotFoundError
+
+from . import face34
+from .camera33 import Camera
+from .live import is_active, owner
+from .people34 import (
+    SAMPLES,
+    Vector,
+    forget,
+    label,
+    profiles,
+    register,
+    session,
+    storage,
+)
+from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
+
+
+def status(path: Path) -> None:
+    if not path.is_file():
+        say("Профилей ещё нет. Первый запуск — bash start34.sh --enroll Имя")
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        people = db.execute("SELECT id,name FROM people ORDER BY key").fetchall()
+        say(f"Индивидуальная память · профилей {len(people)}")
+        for p in people:
+            rows = db.execute("SELECT * FROM encounters WHERE person=? ORDER BY id DESC", (p["id"],)).fetchall()
+            known = sum(r["outcome"] in ("visible", "not_detected") for r in rows)
+            say(f"{p['name']} · встреч {len(rows)} · известных исходов {known}")
+            for r in rows[:5]:
+                prior = json.loads(r["context"])["prior"]["effective"]
+                say(f"  {r['started'][:19]} UTC · № {r['id']} · до встречи {prior:.1%} · "
+                    f"{RECEIPT[r['receipt']]} · {OUTCOMES[r['outcome']]}")
+    report = path.with_name("people-sensor.json")
+    if report.is_file():
+        info = json.loads(report.read_text())
+        say(f"Последний запуск · {info['at'][:19]} UTC · {info['frames']} кадров · "
+            f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
+            f"без пригодного образца {info['unusable']}")
+
+
+def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
+    say(f"Регистрация · {name}. Один человек, лицо прямо, оба глаза видны. Смотрите в камеру.")
+    say("Сохраню только числовые признаки в локальной базе. Для отмены нажмите Ctrl+C.")
+    started = time.monotonic()
+    samples: list[Vector] = []
+    last = started - 1
+    while time.monotonic() - started < 60:
+        sample = camera.sample()
+        now = time.monotonic()
+        vector = camera.vector
+        if sample.quality == "unavailable":
+            raise RuntimeError("Нет сигнала камеры. Профиль не записан.")
+        if sample.quality != "single" or vector is None:
+            if now - last > 1.2 or sample.quality == "ambiguous":
+                samples.clear()
+        elif now - last >= .35:
+            if now - last > 1.2 or any(not face34.similar(vector, v) for v in samples):
+                samples.clear()
+            samples.append(vector)
+            last = now
+            say(f"Совместимые образцы · {len(samples)} из {SAMPLES}")
+            if len(samples) == SAMPLES:
+                register(db, name, samples)
+                say(f"Профиль {name} создан. Регистрация не засчитана как встреча.")
+                return
+        time.sleep(.12)
+    raise RuntimeError("За минуту не удалось собрать серию. Подойдите ближе, проверьте свет и фон.")
+
+
+def report_counts(path: Path, counts: Counter[str]) -> None:
+    from datetime import UTC, datetime
+    from tempfile import NamedTemporaryFile
+
+    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(),
+                matched=counts["matched"], unmatched=counts["unmatched"], unusable=counts["unusable"])
+    with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
+        json.dump(data, out)
+    os.replace(out.name, path.with_name("people-sensor.json"))
+
+
+def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world: Path | None) -> None:
+    enrolled = profiles(db)
+    counts: Counter[str] = Counter()
+    last, failed, due = "", 0, 0.
+    with session(db, device, signal=say, world=world) as visitor:
+        say("Этап 34 · индивидуальная память · остановка Ctrl+C")
+        if visitor.blocked:
+            say("Прерванная встреча. Оставьте кадр без лиц на 4 секунды.")
+        while True:
+            sample = camera.sample()
+            frame_at = time.monotonic()
+            vector = camera.vector
+            who = face34.identify(vector, enrolled) if vector is not None else None
+            q = sample.quality
+            if q == "single":
+                q = "matched" if who else ("unusable" if vector is None else "unmatched")
+            counts[q] += 1
+            events = visitor.feed(sample, frame_at, who)
+            if frame_at >= due or events:
+                report_counts(path, counts)
+                due = frame_at + 5
+            if q != last and q != "matched" and not events:
+                if q == "unusable":
+                    say("Нет чёткого образца. Посмотрите прямо в камеру.")
+                elif q == "unmatched":
+                    say("Нет уверенного совпадения. История профилей не меняется.")
+                else:
+                    say("Датчик · " + QUALITY[q])
+            last = q
+            for event in events:
+                if event["event"] == "change":
+                    say("Смена лица. Встреча прервана. Нужны 3 секунды без лица в кадре.")
+                else:
+                    if event["event"] == "arrival":
+                        say(f"Профиль · {event['name']}")
+                    show(event)
+            failed = failed + 1 if q == "unavailable" else 0
+            if failed >= 20:
+                raise RuntimeError("Нет сигнала камеры. Проверьте устройство.")
+            time.sleep(.15)
+
+
+def main(root: Path) -> None:
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description="Brain Core 34 · индивидуальная память встреч")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--enroll", type=label, metavar="ИМЯ", help="создать локальный профиль и начать наблюдение")
+    group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
+    group.add_argument("--status", action="store_true", help="показать историю без камеры")
+    group.add_argument("--study", action="store_true", help="сравнить две истории без камеры и профилей пользователя")
+    parser.add_argument("--device", type=int, default=0)
+    parser.add_argument("--world", type=Path)
+    args = parser.parse_args()
+    path = root / "runtime" / "people.db"
+    world = Path.home() / "work/Brainengine/Brain-Core-Autonomous-0.1/runtime/world.db"
+    guard = path.with_name("vision.db")
+    try:
+        if args.study:
+            from .experiment34 import study
+            for row in study():
+                print(json.dumps(row, ensure_ascii=False))
+            return
+        if args.status:
+            status(path)
+            return
+        if is_active(path):
+            raise ValueError("Сначала остановите этап 34 клавишами Ctrl+C.")
+        if not args.forget and is_active(guard):
+            raise ValueError("Этап 33 использует камеру. Нажмите Ctrl+C в его терминале.")
+        with storage(path) as db:
+            if args.forget:
+                forget(db, args.forget)
+                say("Профиль и его встречи удалены из локальной базы.")
+                return
+            if args.enroll and db.execute("SELECT 1 FROM people WHERE key=?", (args.enroll.casefold(),)).fetchone():
+                raise ValueError("Имя занято. Для наблюдения выполните bash start34.sh без параметров.")
+            if not args.enroll and not profiles(db):
+                raise ValueError("Сначала выполните bash start34.sh --enroll Имя")
+            signal.signal(signal.SIGTERM, signal.default_int_handler)
+            with owner(guard), Camera(args.device, describe=face34.extract) as camera:
+                if args.enroll:
+                    enroll(camera, db, args.enroll)
+                watch(path, camera, db, args.device, args.world or (world if world.is_file() else None))
+    except KeyboardInterrupt:
+        say("Камера закрыта.")
+    except (ValueError, RuntimeError, OSError, sqlite3.Error, ZoneInfoNotFoundError) as exc:
+        parser.exit(1, f"Индивидуальная память · {exc}\n")
