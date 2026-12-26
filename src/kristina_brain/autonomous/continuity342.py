@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from statistics import median
 
 from .camera33 import Box, _overlap
@@ -10,6 +10,7 @@ from .pose3421 import Pose
 from .vision33 import ENTER, GAP, Row
 
 _BASE = .9
+_CONFIRM = .6
 _WINDOW = 1.6
 _TECHNICAL = {"eyes_missing", "blur", "texture", "light", "border", "size", "verify_empty"}
 
@@ -25,6 +26,11 @@ class _Gap:
     turn: bool = False
     eye_change: bool = False
     first: float | None = None
+    trace: list[Row] = field(default_factory=list)
+
+    def observe(self, t: float, code: str) -> None:
+        # At most six tolerated misses and two verification frames.
+        self.trace.append({"ms": round((t - self.start) * 1000), "code": code})
 
     def record(self, t: float, result: str) -> Row:
         lost = (self.first if self.first is not None else t) - self.start
@@ -35,14 +41,21 @@ class _Gap:
             cue = "motion"
         elif (self.eye_change or self.reason == "eyes_missing") and lost <= .65:
             cue = "brief_eye_change"
-        return dict(trigger=self.reason, cue=cue, outcome=result, misses=self.misses,
-                    duration_ms=round(lost * 1000), elapsed_ms=round((t-self.start)*1000),
-                    limit_ms=round(self.limit * 1000))
+        anchor = self.start if self.first is None else self.first
+        budget = self.limit if self.first is None else _CONFIRM
+        return {
+            "trigger": self.reason, "cue": cue, "outcome": result, "misses": self.misses,
+            "phase": "first" if self.first is None else "second", "trace": self.trace,
+            "phase_ms": round((t - anchor) * 1000), "phase_limit_ms": round(budget * 1000),
+            "duration_ms": round(lost * 1000), "elapsed_ms": round((t-self.start)*1000),
+            "limit_ms": round(self.limit * 1000),
+        }
 
 
 class Continuity:
     def __init__(self) -> None:
         self.stats: Counter[str] = Counter()
+        self.break_reasons: Counter[str] = Counter()
         self.matches: deque[float] = deque(maxlen=64)
         self.periods: deque[float] = deque(maxlen=6)
         self.recent: deque[Row] = deque(maxlen=32)
@@ -60,6 +73,8 @@ class Continuity:
             return
         record = self.pending.record(t, outcome)
         self.stats["recovered" if outcome == "recovered" else "broken"] += 1
+        if outcome != "recovered":
+            self.break_reasons[outcome] += 1
         self.recent.append(record)
         self.pending = None
 
@@ -87,8 +102,8 @@ class Continuity:
 
     def _end_loss(self, t: float, result: str) -> None:
         if self._verified_at is not None and self._loss_reason:
-            self.losses.append(dict(trigger=self._loss_reason, outcome=result,
-                                    duration_ms=round((t - self._verified_at)*1000)))
+            self.losses.append({"trigger": self._loss_reason, "outcome": result,
+                                    "duration_ms": round((t - self._verified_at)*1000)})
         self._loss_reason = None
 
     def end(self, reason: str, t: float | None) -> None:
@@ -99,6 +114,11 @@ class Continuity:
 
     def update(self, t: float, quality: str, same: bool, reason: str | None, box: Box | None,
                *, near_current: bool = False, pose: Pose | None = None) -> None:
+        # Preserve the observation even if a deadline or geometry check takes
+        # precedence. A late match is evidence for diagnostics only.
+        if self.pending is not None:
+            code = quality if quality != "single" else ("matched" if same else reason or "unconfirmed")
+            self.pending.observe(t, code)
         # Time until another positive identification separately from the
         # shorter decision on whether it is safe to bridge a gap.
         if self._verified_at is not None and not self._loss_reason:
@@ -118,6 +138,7 @@ class Continuity:
         if quality == "no_detection":
             if self.matches and self.pending is None and t-self.matches[-1] <= _BASE:
                 self.pending = _Gap(self.matches[-1], "no_detection", _BASE, misses=1)
+                self.pending.observe(t, "no_detection")
                 self.stats["gaps"] += 1
             else:
                 self.clear("no_detection", t)
@@ -135,7 +156,7 @@ class Continuity:
         gap = self.pending
         if gap is not None:
             if gap.first is not None:
-                if not same or t-gap.first > .6 + 1e-9:
+                if not same or t-gap.first > _CONFIRM + 1e-9:
                     self.clear("confirmation_lost", t)
             elif t-gap.start > gap.limit + 1e-9:
                 self.clear("timeout", t)
@@ -153,6 +174,7 @@ class Continuity:
             adaptive = weak or reason == "eyes_missing"
             if self.pending is None:
                 self.pending = _Gap(self.matches[-1], reason or "unknown", self._limit(adaptive))
+                self.pending.observe(t, self.pending.reason)
                 self.stats["gaps"] += 1
             gap = self.pending
             if gap.reason == "no_detection":
