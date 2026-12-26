@@ -14,6 +14,9 @@ class CameraTest(TestCase):
         self.capture = self.cv.VideoCapture.return_value
         self.capture.isOpened.return_value = True
         detector = self.cv.CascadeClassifier.return_value
+        self.verifier = MagicMock()
+        self.verifier.empty.return_value = False
+        self.cv.CascadeClassifier.side_effect = lambda path: self.verifier if "alt2" in path else detector
         detector.empty.return_value = False
         self.detect = detector.detectMultiScale
         self.frame = SimpleNamespace(shape=(480, 640, 3), dtype=SimpleNamespace(name="uint8"))
@@ -69,6 +72,7 @@ class CameraTest(TestCase):
 
     def test_only_single_face_reveals_region_without_coordinates(self):
         left, middle, right = [(x, 30, 60, 60) for x in (20, 280, 540)]
+        self.verifier.detectMultiScale.return_value = (left, right)
         self.detect.side_effect = [(), (left, right), (left,), (middle,), (right,), ((630, 0, 60, 60),)]
         with Camera(1) as cam:
             self.assertEqual(cam.sample(), Sample(quality="no_detection"))
@@ -78,3 +82,26 @@ class CameraTest(TestCase):
             self.assertEqual(cam.sample().quality, "unknown")
         self.cv.VideoCapture.assert_called_once_with(1)
         self.capture.release.assert_called_once()
+
+    def test_second_cascade_matches_geometry_and_does_not_prefer_largest(self):
+        face, other = (40, 100, 70, 70), (330, 50, 220, 220)
+        self.detect.return_value = (other, face)
+        self.verifier.detectMultiScale.side_effect = [
+            ((42, 99, 69, 69),), (face, other), (), ((245, 20, 50, 50),),
+        ]
+        with Camera() as cam:
+            self.assertEqual(cam.sample(), Sample(Region.LEFT, "single"))
+            self.assertEqual(cam.sample().quality, "ambiguous")
+            self.assertEqual(cam.sample().quality, "unknown")
+            self.assertEqual(cam.sample().quality, "unknown")
+            self.assertEqual(cam.stats, dict(multi_raw=4, one_verified=1, multi_verified=1, inconclusive=2))
+
+    def test_near_duplicate_is_merged_but_distinct_overlapping_faces_remain(self):
+        first, second = (25, 50, 100, 100), (97, 50, 100, 100)
+        self.detect.side_effect = [(first, (27, 53, 101, 101)), (first, second)]
+        self.verifier.detectMultiScale.return_value = (first, second)
+        with Camera() as cam:
+            self.assertEqual(cam.sample(), Sample(Region.LEFT, "single"))
+            self.assertEqual(cam.sample().quality, "ambiguous")
+            self.assertEqual(cam.stats["duplicate"], 1)
+            self.verifier.detectMultiScale.assert_called_once()

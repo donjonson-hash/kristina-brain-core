@@ -1,6 +1,7 @@
 """Optional local camera. Only the quality and horizontal third leave the adapter."""
 from __future__ import annotations
 
+from collections import Counter
 from importlib import import_module
 from pathlib import Path
 from types import TracebackType
@@ -11,7 +12,7 @@ from .mock import Region, Sample
 _INSTALL = "Установите 'opencv-python-headless>=4.8,<5' либо системные python3-opencv 4.x и opencv-data."
 
 
-def _detector(cv: Any) -> Any:
+def _detector(cv: Any, name: str = "default") -> Any:
     if not callable(getattr(cv, "CascadeClassifier", None)):
         raise RuntimeError(f"В этой сборке OpenCV нет CascadeClassifier. {_INSTALL}")
     roots = [Path("/usr/share/opencv4/haarcascades"), Path("/usr/share/opencv/haarcascades")]
@@ -19,7 +20,7 @@ def _detector(cv: Any) -> Any:
     if bundled:
         roots.insert(0, Path(bundled))
     for root in roots:
-        path = root / "haarcascade_frontalface_default.xml"
+        path = root / f"haarcascade_frontalface_{name}.xml"
         if path.is_file():
             try:
                 cascade = cv.CascadeClassifier(str(path))
@@ -28,6 +29,30 @@ def _detector(cv: Any) -> Any:
             except cv.error:
                 continue
     raise RuntimeError(f"Не найден рабочий каскад OpenCV для лиц. {_INSTALL}")
+
+
+Box = tuple[int, int, int, int]
+
+
+def _overlap(a: Box, b: Box) -> float:
+    x, y, w, h = a
+    i, j, u, v = b
+    width = max(0, min(x + w, i + u) - max(x, i))
+    height = max(0, min(y + h, j + v) - max(y, j))
+    intersection = width * height
+    return intersection / (w * h + u * v - intersection)
+
+
+def _boxes(raw: Any, rows: int, cols: int) -> list[Box]:
+    result: list[Box] = []
+    for rect in raw:
+        x, y, w, h = map(int, rect)
+        if min(x, y) < 0 or min(w, h) <= 0 or x + w > cols or y + h > rows:
+            raise ValueError("Invalid face rectangle")
+        box = x, y, w, h
+        if not any(_overlap(box, previous) >= .80 for previous in result):
+            result.append(box)
+    return result
 
 
 class Camera:
@@ -40,6 +65,8 @@ class Camera:
         self._capture: Any = None
         self._cv: Any = None
         self._detector: Any = None
+        self._verifier: Any = None
+        self.stats: Counter[str] = Counter()
 
     def __enter__(self) -> Self:
         if self._capture is not None:
@@ -50,6 +77,8 @@ class Camera:
             raise RuntimeError(f"Для камеры нужен OpenCV. {_INSTALL}") from exc
         self._cv = cv
         self._detector = _detector(cv)
+        self._verifier = _detector(cv, "alt2")
+        self.stats.clear()
         message = f"Камера {self._index} недоступна. Проверьте индекс, разрешения и другие приложения."
         try:
             capture = cv.VideoCapture(self._index)
@@ -91,17 +120,34 @@ class Camera:
             # A covered lens or a blank image is not evidence of an empty scene.
             if not 15 <= gray.mean() <= 240 or gray.std() < 4:
                 return Sample(quality="unknown")
-            faces = self._detector.detectMultiScale(
+            raw = self._detector.detectMultiScale(
                 cv.equalizeHist(gray), scaleFactor=1.1, minNeighbors=5, minSize=(36, 36),
             )
-            if not len(faces):
-                return Sample(quality="no_detection")
-            if len(faces) != 1:
-                return Sample(quality="ambiguous")
-            x, y, w, h = map(int, faces[0])
             rows, cols = gray.shape
-            if min(x, y) < 0 or min(w, h) <= 0 or x + w > cols or y + h > rows:
-                return Sample(quality="unknown")
+            faces = _boxes(raw, rows, cols)
+            if not faces:
+                return Sample(quality="no_detection")
+            if len(raw) > 1:
+                self.stats["multi_raw"] += 1
+                if len(faces) == 1:
+                    self.stats["duplicate"] += 1
+                else:
+                    # Verify the entire unenhanced frame with a different cascade.
+                    # Never choose a face just because it is larger or more central.
+                    other = self._verifier.detectMultiScale(
+                        gray, scaleFactor=1.08, minNeighbors=4, minSize=(36, 36),
+                    )
+                    checks = _boxes(other, rows, cols)
+                    if len(checks) >= 2:
+                        self.stats["multi_verified"] += 1
+                        return Sample(quality="ambiguous")
+                    matches = [box for box in faces if checks and _overlap(box, checks[0]) >= .40]
+                    if len(matches) != 1:
+                        self.stats["inconclusive"] += 1
+                        return Sample(quality="unknown")
+                    self.stats["one_verified"] += 1
+                    faces = matches
+            x, _, w, _ = faces[0]
             center = (x + w / 2) / cols
             region = Region.LEFT if center < 1 / 3 else Region.RIGHT if center >= 2 / 3 else Region.CENTER
             return Sample(region=region, quality="single")
