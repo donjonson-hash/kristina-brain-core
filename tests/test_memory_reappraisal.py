@@ -17,7 +17,9 @@ from kristina_brain.appraisal import Appraisal
 from kristina_brain.autonomy import AutonomousDecision, ShadowDecisionReport
 from kristina_brain.reappraisal import reconsider
 
+# Put the proposal near the reflection boundary through intrinsic curiosity.
 PROFILE = replace(DEFAULT_PROFILE, timezone="UTC", memory_routing=True, memory_coordinator=True,
+                  traits=replace(DEFAULT_PROFILE.traits, openness=0.76),
                   memory_reappraisal=True, proactive_threshold=0.35)
 SCOPE = "observer:peer"
 

@@ -62,12 +62,7 @@ from .governor import (
 )
 from .homeostasis import SOMA_SCOPE, CognitiveRegime, PersistentHomeostasisManager, ScopeHomeostasisState
 from .intentions import DurableIntentionEngine
-from .learning import (
-    IGNORED_REWARD,
-    LearningState,
-    outreach_multiplier,
-    reply_reward,
-)
+from .learning import LearningState
 from .llm_provider import LLMProvider
 from .memory import UnifiedMemory, validate_tick
 from .memory_pause import register_decline
@@ -123,11 +118,6 @@ def _gate_active(last_fired: datetime | None, now: datetime, window: timedelta) 
 
 def _latest(known: datetime | None, at: datetime) -> datetime:
     return at if known is None else max(known, at)
-
-
-def _contact_gap(schedule: ProactiveScheduleRecord, at: datetime) -> float:
-    last = schedule.last_user_activity
-    return max(0.0, (at - last).total_seconds() / 3600) if last else 4.0
 
 
 def _dual_clock(anchor: WorldStateAnchor, profile: PersonaProfile, at: datetime) -> dict[str, Any]:
@@ -725,18 +715,8 @@ class BrainEngine:
             reflection = appraisal.reflection if appraisal else None
 
             schedule = await self.store.get_proactive_schedule(scope_id)
-            hours_since = (
-                max(0.0, (utc_now - schedule.last_user_activity).total_seconds() / 3600.0)
-                if schedule.last_user_activity
-                else 0.0
-            )
-
-            if affect != scope_id:
-                # Одиночество души считается от последнего контакта с кем угодно.
-                hours_since = await self._hours_since_any_contact(affect, utc_now)
             fast_state = await self.emotions.evolve(
                 affect,
-                context={"hours_since_contact": hours_since},
                 reaction=reaction,
                 intensity=intensity,
                 reflection=reflection,
@@ -784,8 +764,8 @@ class BrainEngine:
 
             learning_outcome: dict[str, Any] | None = None
             if profile.adaptive_learning and fast_state.get("event_applied", False):
-                learning_outcome = await self._evaluate_contact(
-                    scope_id, schedule, utc_now, profile=profile, reply=(reaction, intensity),
+                learning_outcome = await self._observe_contact(
+                    scope_id, schedule, utc_now, profile=profile, has_input=True,
                 )
 
             if fast_state.get("event_applied", False) and affect != scope_id:
@@ -960,7 +940,6 @@ class BrainEngine:
                 # All variants reconsider the same evidence known now, including future projections.
                 fast = reader.emotions.project_state(
                     affect, frame.fast, at=as_of, profile=frame.profile,
-                    hours_since_contact=_contact_gap(frame.affect_schedule, as_of),
                 )
                 modes = reader.modes.project_states(frame.modes, at=as_of, custom_specs=frame.profile.custom_modes)
                 field = NeuromodulatorField.from_brain_state(
@@ -988,25 +967,18 @@ class BrainEngine:
     ) -> PolicySnapshot:
         profile = await self.profile_for(scope_id, affect_scope=affect)
         schedule = await self.store.get_proactive_schedule(scope_id)
-        shared = schedule if scope_id == affect else await self.store.get_proactive_schedule(affect)
         fast = await self.store.load_fast_state(affect)
         if game_hour is not None and profile.clock == "game":
             fast = {**(fast or {}), "game_clock": {"hour": game_hour, "at": as_of.isoformat()}}
-        multiplier = None
         fired: dict[str, datetime | None] = {}
-        if profile.adaptive_learning or profile.neural_gates_in_decisions:
-            neurons, synapses, _ = await self.synapses._load_circuit(scope_id, at=as_of)
-            if profile.adaptive_learning:
-                multiplier = outreach_multiplier(
-                    {k: v.weight for k, v in synapses.items()}, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
-                )
-            if profile.neural_gates_in_decisions:
-                fired = {k: v.last_fired_at for k, v in neurons.items() if v.kind == "motor_gate"}
+        if profile.neural_gates_in_decisions:
+            neurons, _, _ = await self.synapses._load_circuit(scope_id, at=as_of)
+            fired = {k: v.last_fired_at for k, v in neurons.items() if v.kind == "motor_gate"}
         return PolicySnapshot(
-            as_of=as_of, profile=profile, schedule=schedule, affect_schedule=shared,
+            as_of=as_of, profile=profile, schedule=schedule,
             anchor=await self.store.get_world_anchor(scope_id),
             dialogue=await self.store.get_dialogue_state(scope_id),
-            fast=fast, modes=await self.store.load_modes(affect), fired=fired, multiplier=multiplier,
+            fast=fast, modes=await self.store.load_modes(affect), fired=fired,
             homeostasis=await self.store.get_homeostasis_state(scope_id) if profile.homeostasis_in_decisions else None,
             governor=await self.store.get_governor_state(affect) if profile.governor_in_decisions else None,
         )
@@ -1018,9 +990,8 @@ class BrainEngine:
         profile = dataclasses.replace(
             frame.profile, **variant.model_dump(exclude={"name", "hours_ahead"}, exclude_none=True),
         )
-        hours = _contact_gap(frame.schedule, at)
         fast = self.emotions.project_state(
-            affect, frame.fast, at=at, profile=profile, hours_since_contact=_contact_gap(frame.affect_schedule, at),
+            affect, frame.fast, at=at, profile=profile,
         )
         modes = self.modes.project_states(frame.modes, at=at, custom_specs=profile.custom_modes)
         projection = self.modes.projection_from(modes)
@@ -1031,7 +1002,7 @@ class BrainEngine:
             state = ScopeHomeostasisState.from_dict(frame.homeostasis) if frame.homeostasis else ScopeHomeostasisState()
             signals = self.homeostasis.signals_from_state(state, chem.to_dict())
         report, gates, drive = self._policy_report(
-            profile, frame.schedule, fast, projection, dual, at, hours, frame.multiplier, frame.fired, signals,
+            profile, frame.schedule, fast, projection, dual, at, frame.fired, signals,
         )
         governor = None
         if profile.governor_in_decisions:
@@ -1039,7 +1010,7 @@ class BrainEngine:
             if frame.governor is not None:
                 governor.import_state(frame.governor)
         decision, silence, _, intervention = self._govern_outreach(
-            profile, affect, report, fast, projection, dual, at, hours,
+            profile, affect, report, fast, projection, dual, at,
             dialogue_proactive_block_reason(frame.dialogue, at), gates, drive, governor,
         )
         detail = None
@@ -1060,20 +1031,16 @@ class BrainEngine:
     def _policy_report(
         self, profile: PersonaProfile, schedule: ProactiveScheduleRecord, fast_state: dict[str, Any],
         projection: OrganismProjection, dual_clock: dict[str, Any], utc_now: datetime,
-        hours_since_contact: float, multiplier: float | None, fired: Mapping[str, datetime | None],
+        fired: Mapping[str, datetime | None],
         signals: dict[str, Any] | None,
     ) -> tuple[ShadowDecisionReport, dict[str, Any], dict[str, Any]]:
         """Shared, side-effect free policy for both the live tick and a projected decision."""
         ctx = {
-            "hours_since_contact": hours_since_contact,
             "last_proactive": schedule.last_proactive_at,
             "proactive_count_24h": outreach.attempts(schedule, utc_now),
             "is_night": fast_state["is_night"],
             "counterparty_is_night": dual_clock["counterparty_is_night"],
         }
-
-        if multiplier is not None:
-            ctx["learned_outreach_multiplier"] = multiplier
 
         neural_gates: dict[str, Any] = {"enabled": bool(profile.neural_gates_in_decisions)}
         if profile.neural_gates_in_decisions:
@@ -1122,7 +1089,7 @@ class BrainEngine:
 
     def _govern_outreach(
         self, profile: PersonaProfile, affect: str, report: ShadowDecisionReport, fast_state: dict[str, Any],
-        projection: OrganismProjection, dual_clock: dict[str, Any], utc_now: datetime, hours_since_contact: float,
+        projection: OrganismProjection, dual_clock: dict[str, Any], utc_now: datetime,
         dialogue_block: str | None, neural_gates: dict[str, Any], homeostatic_drive: dict[str, Any],
         governor: Governor | None,
     ) -> tuple[AutonomousDecision, str, BrakeSummary, dict[str, Any] | None]:
@@ -1135,7 +1102,6 @@ class BrainEngine:
             decision_reason=effective.reason,
             fast_state=fast_state,
             counterparty_is_night=bool(dual_clock["counterparty_is_night"]),
-            hours_since_contact=hours_since_contact,
             projection=projection,
             now=utc_now,
         )
@@ -1221,28 +1187,13 @@ class BrainEngine:
         dialogue_state = await self.store.get_dialogue_state(scope_id)
         dialogue_block = dialogue_proactive_block_reason(dialogue_state, utc_now)
 
-        hours_since_contact = _contact_gap(schedule, utc_now)
-        affect_hours = (
-            hours_since_contact
-            if affect == scope_id
-            else await self._hours_since_any_contact(affect, utc_now)
-        )
-        fast_state = await self.emotions.evolve(
-            affect,
-            context={"hours_since_contact": affect_hours},
-            profile=profile,
-        )
+        fast_state = await self.emotions.evolve(affect, profile=profile)
         projection = await self.modes.project(affect, at=utc_now, custom_specs=profile.custom_modes)
         dual_clock = _dual_clock(anchor, profile, utc_now)
-        multiplier = None
         learning: dict[str, Any] = {"enabled": bool(profile.adaptive_learning)}
         if profile.adaptive_learning:
-            learning["outcome"] = await self._evaluate_ignored_outcome(scope_id, utc_now, profile=profile)
-            weights = await self.synapses.synapse_weights(scope_id)
-            multiplier = outreach_multiplier(
-                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
-            )
-            learning["outreach_multiplier"] = multiplier
+            learning["outcome"] = await self._observe_timeout(scope_id, utc_now, profile=profile)
+            learning["outreach_multiplier"] = 1.0
 
         fired = await self.synapses.gate_last_fired(scope_id) if profile.neural_gates_in_decisions else {}
         signals = None
@@ -1296,7 +1247,7 @@ class BrainEngine:
                 await quiet_attention(memory, fast_state, utc_now)
 
         report, neural_gates, homeostatic_drive = self._policy_report(
-            profile, schedule, fast_state, projection, dual_clock, utc_now, hours_since_contact, multiplier, fired, signals,
+            profile, schedule, fast_state, projection, dual_clock, utc_now, fired, signals,
         )
 
         await self.shadow_telemetry.record_once(
@@ -1310,7 +1261,7 @@ class BrainEngine:
 
         governor = await self._governor_for(affect, profile) if profile.governor_in_decisions else None
         effective, silence, _gov_summary, governor_decision = self._govern_outreach(
-            profile, affect, report, fast_state, projection, dual_clock, utc_now, hours_since_contact,
+            profile, affect, report, fast_state, projection, dual_clock, utc_now,
             dialogue_block, neural_gates, homeostatic_drive, governor,
         )
         if governor is not None:
@@ -1530,20 +1481,7 @@ class BrainEngine:
                 outcome=None if profile.adaptive_learning else "disabled",
             )
             await contacts.save_proactive_contact(contact)
-            if profile.adaptive_learning:
-                hours = (
-                    max(0.0, (now - schedule.last_user_activity).total_seconds() / 3600.0)
-                    if schedule.last_user_activity else 4.0
-                )
-                fast = await self.emotions.get_emotional_state(affect, profile=profile)
-                vec = fast.get("state", fast)
-                await self.pulse_synapses(
-                    scope_id, affect_scope=affect,
-                    stimuli={
-                        "sensor_silence_window": min(1.0, 0.5 + hours / 24.0),
-                        "sensor_warmth": float(vec.get("happiness", 0.5)),
-                    },
-                )
+            # Transport confirmation alone supplies no stimulus or eligibility trace.
             return outreach.receipt_result(contact, schedule, applied=True)
 
     # --- Общая душа (affect_scope) -------------------------------------------------
@@ -1553,20 +1491,13 @@ class BrainEngine:
         cleaned = (affect_scope or "").strip()
         return cleaned or scope_id
 
-    async def _hours_since_any_contact(self, affect: str, at: datetime) -> float:
-        """Часы с последнего сообщения кого угодно (журнал контактов души)."""
-        rec = await self.store.get_proactive_schedule(affect)
-        if rec.last_user_activity is None:
-            return 4.0
-        return max(0.0, (at - rec.last_user_activity).total_seconds() / 3600.0)
-
     async def _touch_affect_contact(self, affect: str, at: datetime) -> None:
         rec = await self.store.get_proactive_schedule(affect)
         await self.store.upsert_proactive_schedule(
             dataclasses.replace(rec, scope_id=affect, last_user_activity=_latest(rec.last_user_activity, at))
         )
 
-    # --- Замкнутая петля самообучения (learning.py) -------------------------------
+    # --- Наблюдение за контактом и независимая консолидация -------------------------------
 
     async def _update_learning_state(
         self, scope_id: str, mutate: Callable[[LearningState], bool]
@@ -1583,9 +1514,9 @@ class BrainEngine:
         logger.warning("learning state for %s: CAS contention, update skipped", scope_id)
         return None
 
-    async def _evaluate_contact(
+    async def _observe_contact(
         self, scope_id: str, schedule: ProactiveScheduleRecord, at: datetime, *,
-        profile: PersonaProfile, reply: tuple[str, float] | None,
+        profile: PersonaProfile, has_input: bool,
     ) -> dict[str, Any] | None:
         """Called inside the ingest or timeout transaction, never from a schedule alone."""
         if not isinstance(self.store, ProactiveContactStore):
@@ -1600,82 +1531,72 @@ class BrainEngine:
         window = profile.learning_reply_window_hours
         if elapsed >= timedelta(hours=window):
             if schedule.last_user_activity and schedule.last_user_activity > contact.reserved_at:
-                # The person wrote between the send and its receipt. That may have been the
-                # answer, so calling this contact ignored would teach a false experience.
+                # The input may predate its receipt. Attribution is ambiguous.
                 await self.store.save_proactive_contact(dataclasses.replace(contact, outcome="disabled"))
                 return None
-            outcome, reward = "ignored", IGNORED_REWARD
-        elif reply is not None:
-            outcome, reward = "replied", reply_reward(*reply, elapsed.total_seconds() / 3600, window)
+            outcome = "no_reply_in_window"
+        elif has_input:
+            outcome = "replied"
         else:
             return None
 
         def mutate(st: LearningState) -> bool:
-            st.record(delivered_at, outcome, reward, at)
+            st.record(delivered_at, outcome, at)
             return True
 
-        state = await self._update_learning_state(scope_id, mutate)
-        if state is None:
+        if await self._update_learning_state(scope_id, mutate) is None:
             raise RuntimeError("could not commit proactive outcome")
-        await self.store.save_proactive_contact(dataclasses.replace(contact, outcome=outcome))
-        return {"outcome": outcome, "reward": reward, "pending_rewards": state.reward_count}
+        # The original SQLite/PostgreSQL CHECK uses 'ignored' for a closed window.
+        # Keep that storage code local to the ledger, without inferring intent.
+        code = "ignored" if outcome == "no_reply_in_window" else outcome
+        await self.store.save_proactive_contact(dataclasses.replace(contact, outcome=code))
+        return {"outcome": outcome, "reward": 0.0, "pending_rewards": 0}
 
-    async def _evaluate_ignored_outcome(
+    async def _observe_timeout(
         self, scope_id: str, at: datetime, *, profile: PersonaProfile,
     ) -> dict[str, Any] | None:
         if not isinstance(self.store, ProactiveContactStore):
             return None
         async with self.store.ingest_transaction(scope_id, scope_id):
             schedule = await self.store.get_proactive_schedule(scope_id)
-            return await self._evaluate_contact(scope_id, schedule, at, profile=profile, reply=None)
+            return await self._observe_contact(scope_id, schedule, at, profile=profile, has_input=False)
 
     async def _maybe_auto_sleep(
         self, scope_id: str, at: datetime, *, affect_scope: str | None = None, profile: PersonaProfile
     ) -> dict[str, Any] | None:
-        """Сон в тихие часы агента не чаще раза в learning_auto_sleep_interval_hours.
-
-        Слот сна захватывается CAS-записью, поэтому из параллельных heartbeat'ов
-        (в том числе разных воркеров) спит ровно один. Награда — средняя по исходам
-        с прошлого сна; при сбое консолидации она возвращается в копилку.
-        """
+        """Reserve one sleep across workers. Contact observations never score it."""
         interval = timedelta(hours=profile.learning_auto_sleep_interval_hours)
-        claimed: dict[str, Any] = {}
+        previous_sleep_at: str | None = None
 
         def claim(st: LearningState) -> bool:
+            nonlocal previous_sleep_at
             if st.last_auto_sleep_at is not None and at - datetime.fromisoformat(st.last_auto_sleep_at) < interval:
                 return False
-            claimed.update(
-                previous_sleep_at=st.last_auto_sleep_at,
-                reward=st.mean_reward,
-                reward_sum=st.reward_sum,
-                reward_count=st.reward_count,
-            )
+            previous_sleep_at = st.last_auto_sleep_at
             st.last_auto_sleep_at = at.isoformat()
-            st.reward_sum = 0.0
-            st.reward_count = 0
             return True
 
         if await self._update_learning_state(scope_id, claim) is None:
             return None
         try:
             report = await self.run_sleep_consolidation(
-                scope_id, reward_signal=float(claimed["reward"]), affect_scope=affect_scope
+                scope_id, reward_signal=0.0, affect_scope=affect_scope
             )
         except Exception:
-            logger.exception("auto sleep consolidation failed for %s; rewards restored", scope_id)
+            logger.exception("auto sleep consolidation failed for %s", scope_id)
 
             def restore(st: LearningState) -> bool:
-                st.reward_sum += float(claimed["reward_sum"])
-                st.reward_count += int(claimed["reward_count"])
-                st.last_auto_sleep_at = claimed["previous_sleep_at"]
+                if st.last_auto_sleep_at != at.isoformat():
+                    return False
+                st.last_auto_sleep_at = previous_sleep_at
                 return True
 
             await self._update_learning_state(scope_id, restore)
             return {"ran": False, "error": "consolidation_failed"}
         return {
             "ran": True,
-            "reward_signal": claimed["reward"],
-            "outcomes_used": claimed["reward_count"],
+            "reward_signal": 0.0,
+            "outcomes_used": 0,
             "synapses_adjusted": report["synapses_adjusted"],
             "synapse_deltas": report["synapse_deltas"],
             "modes_drifted": report["modes_drifted"],
@@ -1685,21 +1606,18 @@ class BrainEngine:
         }
 
     async def get_learning_status(self, scope_id: str) -> dict[str, Any]:
-        """Наблюдаемость петли: копилка наград, последние исходы, текущий множитель."""
+        """Contact history and sleep status. Legacy numeric fields stay neutral."""
         profile = await self.profile_for(scope_id)
         raw = await self.store.get_learning_state(scope_id)
         state = LearningState.from_dict(raw)
-        weights = await self.synapses.synapse_weights(scope_id)
         return {
             "scope_id": scope_id,
             "enabled": bool(profile.adaptive_learning),
-            "pending_reward_mean": state.mean_reward,
-            "pending_outcomes": state.reward_count,
+            "pending_reward_mean": 0.0,
+            "pending_outcomes": 0,
             "last_auto_sleep_at": state.last_auto_sleep_at,
             "recent_outcomes": state.recent_outcomes,
-            "outreach_multiplier": outreach_multiplier(
-                weights, DEFAULT_SYNAPSE_WEIGHTS, profile.learning_max_outreach_shift
-            ),
+            "outreach_multiplier": 1.0,
         }
 
     async def expectations(self, scope_id: str) -> dict[str, Any]:
@@ -2029,7 +1947,6 @@ class BrainEngine:
         decision_reason: str | None,
         fast_state: Mapping[str, Any],
         counterparty_is_night: bool,
-        hours_since_contact: float,
         projection: Any,
         now: datetime,
     ) -> str:
@@ -2048,7 +1965,7 @@ class BrainEngine:
             return "quiet_hours"
         if counterparty_is_night:
             return "counterparty_quiet_hours"
-        clean: dict[str, Any] = {"hours_since_contact": hours_since_contact}
+        clean: dict[str, Any] = {}
         if profile.enable_slow_modes_in_decisions:
             clean["organism_projection"] = projection
         desires = self.desire_engine.calculate(fast_state, clean)
@@ -2121,10 +2038,8 @@ class BrainEngine:
                     )
                 await self.store.upsert_modes_atomic(scope_id, rows)
                 changed = list(deltas)
-        # hours_since_contact=0: an event in the character's own life is not a pause in a conversation.
         fast_state = await self.emotions.evolve(
             scope_id,
-            context={"hours_since_contact": 0.0},
             reaction=reaction,
             intensity=intensity,
             reflection=(reflection or "").strip()[:300] or None,

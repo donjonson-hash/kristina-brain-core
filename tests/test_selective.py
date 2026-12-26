@@ -113,7 +113,7 @@ async def test_only_the_failed_period_loses_its_correction():
     assert late["ticks"] == no_turns["ticks"]
     assert brief["ticks"] == late["ticks"][:1]
     assert unknown["ticks"] == late["ticks"][:2]
-    assert [step["decision"] for step in late["ticks"]] == ["wait", "wait", "consider"]
+    assert [step["decision"] for step in late["ticks"]] == ["decline", "wait", "wait"]
     assert "expected" not in unknown["review"]["period_score"]
     for branch in (brief, unknown, late, no_turns):
         assert branch["returned"]["period"] == "m0"

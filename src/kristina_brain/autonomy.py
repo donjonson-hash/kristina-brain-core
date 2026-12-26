@@ -54,14 +54,10 @@ class DesireEngine:
 
         happiness = float(vec.get("happiness", 0.5))
         ctx = context or {}
-        hours_since = float(ctx.get("hours_since_contact", 0.0))
-        # Пауза усиливает желание написать ТОЛЬКО при хорошем раппорте/вовлечённости (happiness/curiosity > 0.55)
-        rapport_gate = max(0.25, min(1.0, (happiness - 0.35) * 1.4))
-        contact_factor = min(0.22, max(0.0, (hours_since - 2.0) * 0.015)) * rapport_gate
-
-        talk = 0.38 * loneliness + 0.22 * energy + 0.18 * max(0.0, happiness - 0.5) + contact_factor - 0.45 * irritation
+        # Time away from a conversation says nothing about the person's intent.
+        talk = 0.38 * loneliness + 0.22 * energy + 0.18 * max(0.0, happiness - 0.5) - 0.45 * irritation
         share = 0.46 * creativity + 0.20 * energy + 0.12 * loneliness - 0.30 * anxiety
-        ask = 0.52 * curiosity + 0.18 * energy + 0.6 * contact_factor - 0.35 * irritation
+        ask = 0.52 * curiosity + 0.18 * energy - 0.35 * irritation
         be_alone = 0.55 * irritation + 0.38 * anxiety + 0.25 * (1.0 - energy)
 
         proj: OrganismProjection | None = ctx.get("organism_projection")
@@ -73,13 +69,6 @@ class DesireEngine:
 
         # Сработавший гейт творческого воображения (нервная сеть) — тяга поделиться.
         share += float(ctx.get("creative_gate_share_boost", 0.0))
-
-        # Выученная синаптическая тяга к проактивности (learning.py); 1.0 — без изменений.
-        outreach_mult = float(ctx.get("learned_outreach_multiplier", 1.0))
-        if outreach_mult != 1.0:
-            talk *= outreach_mult
-            share *= outreach_mult
-            ask *= outreach_mult
 
         return {
             "talk": _clamp01(talk),

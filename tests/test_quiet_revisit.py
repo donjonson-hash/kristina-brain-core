@@ -17,7 +17,9 @@ from kristina_brain.postgres_store import create_state_store
 FIRST = "Мы отменили вечернее чтение."
 LATER = "Мы не отменили вечернее чтение."
 NOW = datetime(2026, 1, 10, 9, tzinfo=UTC)
+# Put the proposal near the reflection boundary through intrinsic curiosity.
 PROFILE = replace(DEFAULT_PROFILE, timezone="UTC", memory_routing=True, memory_coordinator=True,
+                  traits=replace(DEFAULT_PROFILE.traits, openness=0.65),
                   memory_reappraisal=True, memory_reflection=True, memory_revisit=True)
 
 

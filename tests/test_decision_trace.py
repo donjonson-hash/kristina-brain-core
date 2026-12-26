@@ -4,7 +4,7 @@ Regression-oriented: the governance block is purely additive, so these tests ass
 it is well-formed and deterministic AND that the pre-existing result keys are still
 present (behavior unchanged). The decision pins in the "before/after" section were
 captured from the engine BEFORE the collect_brakes wiring and must stay identical
-after it -- the wiring is reporting only, never a decision change.
+after it. The two heartbeat scores reflect the later removal of the contact-gap bonus.
 """
 
 from __future__ import annotations
@@ -210,7 +210,7 @@ async def test_heartbeat_decision_pinned_baseline(tmp_path: Path) -> None:
         "effective_decision": {
             "action": "none",
             "intention": "ask",
-            "score": 0.4246,
+            "score": 0.4198,
             "reason": "impulse_too_weak",
             "policy_mode": "baseline_fast_only",
         },
@@ -224,7 +224,7 @@ async def test_heartbeat_decision_pinned_low_threshold_message(tmp_path: Path) -
         "effective_decision": {
             "action": "message",
             "intention": "ask",
-            "score": 0.4246,
+            "score": 0.4198,
             "reason": "strong_internal_impulse",
             "policy_mode": "baseline_fast_only",
         },

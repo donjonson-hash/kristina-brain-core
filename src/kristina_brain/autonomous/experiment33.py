@@ -16,8 +16,10 @@ async def experiment() -> list[Row]:
         for name in ("visible", "brief", "interrupted", "rapid"):
             clock = FixedClock(datetime(2026, 1, 1, 8, tzinfo=UTC))
             path = Path(tmp) / (name + ".db")
-            events, signals = [], []
-            def simulate(text: str) -> str:
+            events = []
+            signals: list[str] = []
+
+            def simulate(text: str, signals: list[str] = signals) -> str:
                 signals.append(text)
                 return "simulated"
 
