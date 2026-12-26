@@ -167,6 +167,9 @@ class Vision:
     def repeated_multiple(self) -> bool:
         return sum(self._multiple) >= 3
 
+    def _visible_at_check(self, t: float, stable: bool) -> bool:
+        return stable
+
     def feed(self, sample: Sample, t: float) -> list[Row]:
         """t is monotonic capture time. A poor frame or scheduling gap breaks evidence."""
         if not math.isfinite(t) or (self.last is not None and t <= self.last):
@@ -201,7 +204,7 @@ class Vision:
             if q == "no_detection" and stable:
                 events.append(self._observe("not_detected"))
             elif t >= self.due:
-                events.append(self._observe("visible" if q == "single" and stable else "unknown"))
+                events.append(self._observe("visible" if q == "single" and self._visible_at_check(t, stable) else "unknown"))
         if q == "no_detection" and stable:
             self.blocked = False
             if self.active is not None:

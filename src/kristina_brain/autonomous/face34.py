@@ -16,6 +16,7 @@ from typing import Any
 from .align341 import Pair
 from .align341 import landmarks as _landmarks
 from .camera33 import Box, _boxes, _detector, _overlap
+from .pose3421 import Pose, measure
 
 VERSION = "eyes-hog-ltp-v1"
 DIM = 8 * 8 * (8 + 16)
@@ -137,10 +138,15 @@ def _warp(cv: Any, gray: Any, x: int, y: int, eyes: Pair, diagnostics: dict[str,
 
 
 def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None,
-            native: list[float] | None = None, retry_empty: bool = True) -> list[float] | None:
+            native: list[float] | None = None, retry_empty: bool = True,
+            pose: list[Pose] | None = None, checks: dict[str, bool] | None = None) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
+    if checks is not None:
+        checks.clear()
+    if pose is not None:
+        pose.clear()
     if native is not None:
         native.clear()
     if diagnostics is not None:
@@ -169,13 +175,24 @@ def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None
             raw = verify.detectMultiScale(gray, scaleFactor=1.04, minNeighbors=4, minSize=(36, 36))
             faces = _boxes(raw, rows, cols)
         if len(faces) != 1 or _overlap((x, y, w, h), faces[0]) < .55:
+            if checks is not None:
+                checks["verification"] = False
             if diagnostics is not None:
                 diagnostics["reason"] = ("verify_empty" if not faces else
                                          "verify_multiple" if len(faces) > 1 else "verify_offset")
             return None
+        if checks is not None:
+            checks["verification"] = True
         eyes = _landmarks(cv, crop, eye_models, diagnostics=diagnostics)
+        if checks is not None:
+            checks["eyes"] = eyes is not None
         if eyes is None:
             return None
+        if pose is not None:
+            try:
+                pose.append(measure(cv, crop, eyes))
+            except (cv.error, ValueError, TypeError):
+                pass  # Optional measurements never veto a valid identity match.
         patch = _warp(cv, gray, x, y, eyes, diagnostics)
         if patch is None:
             return None
@@ -220,8 +237,19 @@ def identify(vector: list[float], profiles: dict[str, list[list[float]]]) -> str
 def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
           native: list[float] | None = None) -> tuple[str | None, str]:
     """Return the identity plus an aggregate diagnostic category, without exposing scores."""
+    who, reason, _ = compare(vector, profiles, native=native)
+    return who, reason
+
+
+def compare(vector: list[float], profiles: dict[str, list[list[float]]], *,
+            native: list[float] | None = None, current: str | None = None,
+            measurements: dict[str, float] | None = None) -> tuple[str | None, str, bool]:
+    """Optionally measure the requested profile without changing the competition."""
+    if measurements is not None:
+        measurements.clear()
     if not _valid(vector) or (native is not None and not _valid(native)):
-        return None, "invalid"
+        return None, "invalid", False
+    measured: dict[str, float] | None = None
     ranked = []
     candidates = set()
     for name, samples in profiles.items():
@@ -229,30 +257,44 @@ def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
                 or len(samples) > MAX_VIEWS * VIEW_SIZE
                 or (len(samples) > VIEW_SIZE and len(samples) % VIEW_SIZE)
                 or not all(_valid(v) for v in samples)):
-            return None, "invalid"
+            return None, "invalid", False
         views = []
         for first in range(0, len(samples), VIEW_SIZE):
             scores = [_dot(vector, v) for v in samples[first:first + VIEW_SIZE]]
             views.append((median(scores), sum(s >= _MIN_SCORE for s in scores), first == 0))
         best_score, support, original = max(views)
+        original_score = views[0][0]
         reason = "original" if original else "additional"
         if native is not None:
             # Keep each route's votes independent. Competing identities still
             # count toward the margin, even if only one route accepts them.
             scores = [_dot(native, v) for v in samples[:VIEW_SIZE]]
             legacy = median(scores), sum(s >= _MIN_SCORE for s in scores)
+            original_score = max(original_score, legacy[0])
             if legacy[0] >= _MIN_SCORE and legacy[1] >= MIN_SAMPLES:
                 reason = "both" if best_score >= _MIN_SCORE and support >= MIN_SAMPLES else "native_only"
             best_score, support = max((best_score, support), legacy)
         if best_score >= _MIN_SCORE and support >= MIN_SAMPLES:
             candidates.add(name)
         ranked.append((best_score, support, name, reason))
+        if measurements is not None and name == current:
+            # The original view alone has a second alignment route.
+            measured = {"score": best_score, "original": original_score}
+            if len(views) > 1:
+                measured["additional"] = max(view[0] for view in views[1:])
     if not ranked:
-        return None, "empty"
+        return None, "empty", False
     ranked.sort(reverse=True)
+    if measurements is not None and measured is not None:
+        measurements.update(measured)
+        if len(ranked) > 1:
+            runner = ranked[1] if ranked[0][2] == current else ranked[0]
+            measurements["margin"] = measured["score"] - runner[0]
     score, support, best, reason = ranked[0]
+    separated = len(ranked) == 1 or score - ranked[1][0] >= _MARGIN
     if support < MIN_SAMPLES or score < _MIN_SCORE:
-        return None, "low" if score < .85 else "near"
-    if (native is not None and len(candidates) > 1) or (len(ranked) > 1 and score - ranked[1][0] < _MARGIN):
-        return None, "conflict"
-    return best, reason
+        near_current = .85 <= score < _MIN_SCORE and best == current and separated
+        return None, "low" if score < .85 else "near", near_current
+    if (native is not None and len(candidates) > 1) or not separated:
+        return None, "conflict", False
+    return best, reason, False
