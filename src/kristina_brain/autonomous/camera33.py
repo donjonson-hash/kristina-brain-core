@@ -1,7 +1,8 @@
-"""Optional local camera. Only the quality and horizontal third leave the adapter."""
+"""Local camera. Stage 34 optionally extracts a descriptor from a single frame in memory."""
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from types import TracebackType
@@ -58,10 +59,13 @@ def _boxes(raw: Any, rows: int, cols: int) -> list[Box]:
 class Camera:
     """One explicitly opened device. No identity, previews, frame history or files."""
 
-    def __init__(self, index: int = 0) -> None:
+    def __init__(self, index: int = 0, *,
+                 describe: Callable[[Any, Any, Box], list[float] | None] | None = None) -> None:
         if type(index) is not int or not 0 <= index < 2**31:
             raise ValueError("Индекс локальной камеры должен быть целым неотрицательным числом.")
         self._index = index
+        self._describe = describe
+        self.vector: list[float] | None = None
         self._capture: Any = None
         self._cv: Any = None
         self._detector: Any = None
@@ -96,11 +100,13 @@ class Camera:
         return self
 
     def __exit__(self, typ: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+        self.vector = None
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.release()
 
     def sample(self) -> Sample:
+        self.vector = None
         if self._capture is None:
             raise RuntimeError("Сначала откройте камеру через with Camera(...).")
         cv = self._cv
@@ -159,6 +165,8 @@ class Camera:
             x, _, w, _ = faces[0]
             center = (x + w / 2) / cols
             region = Region.LEFT if center < 1 / 3 else Region.RIGHT if center >= 2 / 3 else Region.CENTER
+            if self._describe is not None:
+                self.vector = self._describe(cv, frame, faces[0])
             return Sample(region=region, quality="single")
         except (cv.error, AttributeError, ValueError, TypeError, OverflowError):
             return Sample(quality="unknown")
