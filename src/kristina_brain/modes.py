@@ -81,7 +81,6 @@ EVENT_KIND_DELTAS: Mapping[str, Mapping[str, float]] = {
     "curiosity": {"creativity_357": 0.05, "agency_exec": 0.04, "aesthetic_drive": 0.03},
     "concern": {"empathy_963": 0.05, "crisis_957": 0.04, "self_critique": 0.03},
     "frustration": {"social_overload": 0.12, "withdrawal_147": 0.14, "crisis_957": 0.12, "abandonment_wound": 0.10},
-    "ignored_outreach": {"invisibility_wound": 0.08, "withdrawal_147": 0.06, "validation_need": 0.04},
     "dense_burst": {"social_overload": 0.10, "withdrawal_147": 0.05},
     "neutral": {"social_overload": 0.01},
 }

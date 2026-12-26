@@ -692,6 +692,12 @@ async def act_dawn(scene: Scene, dawn_tick: int) -> None:
     assert held is None, "a plan should not outrank an unanswered line"
     say("      her own night line is still unanswered, so even a ready plan waits for a turn")
 
+    # Preparing the rooms gave Mirel an idea for breakfast. A long pause
+    # alone no longer supplies an urge to talk to the traveller.
+    if scene.world.rooms_ready:
+        await scene.brain.apply_experience(
+            scope_id=mirel.soul, reaction="curiosity", reflection="What could I make for our guests?",
+        )
     calls: dict[str, dict[str, Any]] = {}
     spoken: dict[str, str | None] = {}
     for npc in (mirel, bran):
@@ -700,7 +706,7 @@ async def act_dawn(scene: Scene, dawn_tick: int) -> None:
         calls[npc.npc_id] = {**decision, "reservation": beat.get("reservation_id")}
         say(f"      {npc.name:<6} decision={decision['action']}/{decision['reason']} score={decision['score']:.2f}")
         spoken[npc.npc_id] = await scene.speak(npc, beat)
-    # Same world, same hour, same silence so far: only the history of the relationship differs.
+    # Same hour and pause, different experiences and work.
     assert calls["mirel"]["action"] == "message", calls["mirel"]
     assert calls["bran"]["action"] == "none" and calls["bran"]["reason"] == "wants_space", calls["bran"]
     # An attempt was budgeted, the line reached the screen, and the receipt closed the reservation.
