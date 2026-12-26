@@ -112,7 +112,12 @@ class AsyncEmotionalCore:
         self.clock: ClockProvider = clock or SystemClock(profile.timezone)
 
     def _default_baseline_state(self, profile: PersonaProfile | None = None) -> dict[str, float]:
-        t = (profile or self.profile).traits
+        return self.baseline_for(profile or self.profile)
+
+    @staticmethod
+    def baseline_for(profile: PersonaProfile) -> dict[str, float]:
+        """Read the profile baseline without opening a state store."""
+        t = profile.traits
         return {
             "energy": _clamp01(0.55 + 0.15 * t.extraversion),
             "happiness": _clamp01(0.50 + 0.12 * t.agreeableness - 0.08 * t.neuroticism),
