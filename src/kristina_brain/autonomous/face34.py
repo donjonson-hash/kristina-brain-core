@@ -139,10 +139,12 @@ def _warp(cv: Any, gray: Any, x: int, y: int, eyes: Pair, diagnostics: dict[str,
 
 def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None,
             native: list[float] | None = None, retry_empty: bool = True,
-            pose: list[Pose] | None = None) -> list[float] | None:
+            pose: list[Pose] | None = None, checks: dict[str, bool] | None = None) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
+    if checks is not None:
+        checks.clear()
     if pose is not None:
         pose.clear()
     if native is not None:
@@ -173,11 +175,17 @@ def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None
             raw = verify.detectMultiScale(gray, scaleFactor=1.04, minNeighbors=4, minSize=(36, 36))
             faces = _boxes(raw, rows, cols)
         if len(faces) != 1 or _overlap((x, y, w, h), faces[0]) < .55:
+            if checks is not None:
+                checks["verification"] = False
             if diagnostics is not None:
                 diagnostics["reason"] = ("verify_empty" if not faces else
                                          "verify_multiple" if len(faces) > 1 else "verify_offset")
             return None
+        if checks is not None:
+            checks["verification"] = True
         eyes = _landmarks(cv, crop, eye_models, diagnostics=diagnostics)
+        if checks is not None:
+            checks["eyes"] = eyes is not None
         if eyes is None:
             return None
         if pose is not None:

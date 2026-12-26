@@ -47,6 +47,8 @@ def _distribution(values: list[float]) -> Row:
 
 class _Phase:
     def __init__(self) -> None:
+        self.checks: dict[str, Counter[bool]] = defaultdict(Counter)
+        self.usable_sizes: list[float] = []
         self.quality: Counter[str] = Counter()
         self.decisions: Counter[str] = Counter()
         self.scores: dict[str, list[float]] = defaultdict(list)
@@ -67,6 +69,8 @@ class _Phase:
                                          current=key, measurements=values)
         if not values:
             raise ValueError("Невозможно проверить образцы профиля. Отчёт не изменён.")
+        if "face_px" in metrics:
+            self.usable_sizes.append(metrics["face_px"])
         for field, value in values.items():
             self.scores[field].append(value)
         if who == key:
@@ -116,13 +120,20 @@ def show(data: Row, say: Callable[[str], str]) -> None:
         say("В исходном замере профиль не подтверждён. Проверьте выбранное имя и условия съёмки.")
 
 
-def study(path: Path, device: int, name: str, say: Callable[[str], str]) -> None:
+Guide = Callable[[str, float, float | None], bool]
+
+
+def collect(path: Path, device: int, name: str, say: Callable[[str], str], *,
+            version: str, instructions: dict[str, str], prep: float,
+            guide: Guide | None = None) -> list[_Phase]:
+    """Share the camera, read-only profile access and measurement path across studies."""
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         key = target(db, name)
         enrolled = profiles(db)
 
     diagnostics: dict[str, str] = {}
+    checks: dict[str, bool] = {}
     native: Vector = []
     metrics: dict[str, float] = {}
     pose: list[Pose] = []
@@ -132,24 +143,26 @@ def study(path: Path, device: int, name: str, say: Callable[[str], str]) -> None
         crop = cv.cvtColor(frame[y:y+h, x:x+w], cv.COLOR_BGR2GRAY)
         metrics.update(face_px=min(w, h), brightness=float(crop.mean()), contrast=float(crop.std()),
                        side_delta=abs(float(crop[:, :w//2].mean() - crop[:, w//2:].mean())))
-        vector = face34.extract(cv, frame, box, diagnostics=diagnostics, native=native, pose=pose)
+        vector = face34.extract(cv, frame, box, diagnostics=diagnostics, native=native, pose=pose, checks=checks)
         if pose:
             metrics.update(asymmetry_pct=100 * pose[0].offset, tilt_deg=pose[0].roll)
         return vector
 
-    phases: list[Row] = []
+    phases: list[_Phase] = []
     unavailable = 0
     with Camera(device, describe=describe) as cam:
-        say(f"Этап {VERSION} · один человек в кадре · профиль и встречи доступны только для чтения.")
-        for index, (condition, (_, instruction)) in enumerate(PHASES.items(), 1):
-            say(f"{index}/{len(PHASES)} · {instruction} Подготовка {PREP_SECONDS:g} с.")
+        say(f"Этап {version} · один человек в кадре · профиль и встречи доступны только для чтения.")
+        for index, (condition, instruction) in enumerate(instructions.items(), 1):
+            say(f"{index}/{len(instructions)} · {instruction} Подготовка до {prep:g} с.")
             phase = _Phase()
             # Keep draining the stream during transitions, excluding those frames.
-            for measuring, seconds in ((False, PREP_SECONDS), (True, SAMPLE_SECONDS)):
+            for measuring, seconds in ((False, prep), (True, SAMPLE_SECONDS)):
                 if measuring:
                     say(f"Замер {SAMPLE_SECONDS:g} с. Сохраняйте положение до следующей подсказки.")
-                stop = time.monotonic() + seconds
+                start = time.monotonic()
+                stop = start + seconds
                 while time.monotonic() < stop:
+                    checks.clear()
                     native.clear()
                     diagnostics.clear()
                     metrics.clear()
@@ -160,17 +173,36 @@ def study(path: Path, device: int, name: str, say: Callable[[str], str]) -> None
                     if measuring:
                         phase.observe(sample.quality, cam.vector, native, diagnostics.get("reason", "invalid"),
                                       metrics, enrolled, key)
+                        if sample.quality == "single":
+                            for stage, passed in checks.items():
+                                phase.checks[stage][passed] += 1
+                    elif guide is not None:
+                        size = metrics.get("face_px") if sample.quality == "single" else None
+                        if guide(condition, time.monotonic() - start, size):
+                            break
                     time.sleep(.15)
-            summary = phase.summary(condition)
-            phases.append(summary)
-            baseline = phases[0]
-            summary["delta"] = (round(summary["score"]["median"] - baseline["score"]["median"], 4)
-                                if min(baseline["usable"], summary["usable"]) >= MIN_USABLE else None)
+            phases.append(phase)
+    return phases
 
-    data = {"version": VERSION, "at": datetime.now(UTC).isoformat(), "phases": phases,
-            "threshold": face34._MIN_SCORE, "margin_required": face34._MARGIN, "min_usable": MIN_USABLE}
+
+def save(path: Path, version: str, phases: list[Row], **extra: Any) -> Row:
+    data = {"version": version, "at": datetime.now(UTC).isoformat(), "phases": phases,
+            "threshold": face34._MIN_SCORE, "margin_required": face34._MARGIN, "min_usable": MIN_USABLE,
+            **extra}
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out, allow_nan=False)
-    Path(out.name).replace(path.with_name(REPORT))
+    Path(out.name).replace(path)
+    return data
+
+
+def study(path: Path, device: int, name: str, say: Callable[[str], str]) -> None:
+    samples = collect(path, device, name, say, version=VERSION, prep=PREP_SECONDS,
+                      instructions={k: v[1] for k, v in PHASES.items()})
+    phases = [phase.summary(key) for key, phase in zip(PHASES, samples, strict=True)]
+    baseline = phases[0]
+    for summary in phases:
+        summary["delta"] = (round(summary["score"]["median"] - baseline["score"]["median"], 4)
+                            if min(baseline["usable"], summary["usable"]) >= MIN_USABLE else None)
+    data = save(path.with_name(REPORT), VERSION, phases)
     say(f"Камера закрыта. Отчёт сохранён в runtime/{REPORT}.")
     show(data, say)
