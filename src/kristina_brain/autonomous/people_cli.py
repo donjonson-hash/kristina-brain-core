@@ -29,8 +29,11 @@ from .people34 import (
 )
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.1.1"
+STAGE = "34.1.2"
 REASONS = {
+    "verify_empty": "второй детектор не нашёл лицо",
+    "verify_multiple": "второй детектор нашёл несколько рамок",
+    "verify_offset": "детекторы расходятся в положении лица",
     "eyes_missing": "не удалось найти оба глаза. Посмотрите прямо в камеру при свете спереди",
     "eyes_multiple": "несколько возможных положений глаз. Проверьте блики и тени",
     "eyes_conflict": "оценки положения глаз расходятся. На секунду удержите голову прямо",
@@ -66,7 +69,7 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
 
@@ -104,7 +107,7 @@ def report_counts(path: Path, counts: Counter[str], reasons: Counter[str]) -> No
     from datetime import UTC, datetime
     from tempfile import NamedTemporaryFile
 
-    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version=STAGE, reasons=dict(reasons),
+    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version=STAGE, reasons=dict(reasons), quality=dict(counts),
                 matched=counts["matched"], unmatched=counts["unmatched"], unusable=counts["unusable"])
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out)
@@ -179,6 +182,7 @@ def main(root: Path) -> None:
     group.add_argument("--reset-views", type=label, metavar="ИМЯ", help="удалить только дополнительные ракурсы")
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
     group.add_argument("--status", action="store_true", help="показать историю без камеры")
+    group.add_argument("--diagnose", action="store_true", help="проверить видеопоток и распознавание без записи встреч")
     group.add_argument("--study", action="store_true", help="сравнить две истории без камеры и профилей пользователя")
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--world", type=Path)
@@ -199,6 +203,12 @@ def main(root: Path) -> None:
             raise ValueError("Сначала остановите этап 34 клавишами Ctrl+C.")
         if not (args.forget or args.reset_views) and is_active(guard):
             raise ValueError("Этап 33 использует камеру. Нажмите Ctrl+C в его терминале.")
+        if args.diagnose:
+            from .diagnose34 import diagnose
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with owner(path), owner(guard):
+                diagnose(path, args.device, say)
+            return
         with storage(path) as db:
             if args.reset_views:
                 reset_views(db, args.reset_views)

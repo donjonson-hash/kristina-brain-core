@@ -137,7 +137,7 @@ def _warp(cv: Any, gray: Any, x: int, y: int, eyes: Pair, diagnostics: dict[str,
 
 
 def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None,
-            native: list[float] | None = None) -> list[float] | None:
+            native: list[float] | None = None, retry_empty: bool = True) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
@@ -163,9 +163,15 @@ def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None
         verify, eye_models = _cascades(cv)
         raw = verify.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=4, minSize=(36, 36))
         faces = _boxes(raw, rows, cols)
-        if diagnostics is not None:
-            diagnostics["reason"] = "verification"
+        if not faces and retry_empty:
+            # Search the full frame at a finer scale only on a complete miss.
+            # Never use a second pass to overrule a different or additional face.
+            raw = verify.detectMultiScale(gray, scaleFactor=1.04, minNeighbors=4, minSize=(36, 36))
+            faces = _boxes(raw, rows, cols)
         if len(faces) != 1 or _overlap((x, y, w, h), faces[0]) < .55:
+            if diagnostics is not None:
+                diagnostics["reason"] = ("verify_empty" if not faces else
+                                         "verify_multiple" if len(faces) > 1 else "verify_offset")
             return None
         eyes = _landmarks(cv, crop, eye_models, diagnostics=diagnostics)
         if eyes is None:
