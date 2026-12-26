@@ -53,10 +53,21 @@ def add_views(db: sqlite3.Connection, key: str, views: list[list[Vector]], *,
             raise ValueError("Ракурс не подтверждён исходным профилем.")
         if any(face34.similar(v, u) for uid, others in existing.items() if uid != key for u in others for v in view):
             raise ValueError("Ракурс похож на другой профиль. Запись отменена.")
-    candidates = {**existing, key: initial + [v for view in views for v in view]}
+    _append_checked(db, key, existing, views)
+
+
+def _append_checked(db: sqlite3.Connection, key: str, existing: dict[str, list[Vector]],
+                    views: list[list[Vector]]) -> None:
+    """Shared final checks after automatic verification or explicit enrollment."""
+    if not views or any(len(view) != SAMPLES for view in views):
+        raise ValueError("Неполная серия. Профиль не изменён.")
+    candidates = {**existing, key: existing[key] + [v for view in views for v in view]}
     if any(face34.identify(v, candidates) != uid for uid, samples in candidates.items() for v in samples):
         raise ValueError("Недостаточный отрыв от другого профиля. Изменений нет.")
     with db:
+        db.execute("BEGIN IMMEDIATE")
+        if profiles(db) != existing:
+            raise ValueError("Профили изменились во время сбора. Запись отменена.")
         db.execute("UPDATE people SET vectors=? WHERE id=?", (json.dumps(candidates[key], allow_nan=False), key))
 
 

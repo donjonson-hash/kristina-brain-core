@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import sqlite3
+import sys
 import time
 from collections import Counter
 from contextlib import closing
@@ -29,7 +30,7 @@ from .people34 import (
 )
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.1.3"
+STAGE = "34.1.4"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -52,12 +53,12 @@ def status(path: Path) -> None:
         return
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        people = db.execute("SELECT id,name FROM people ORDER BY key").fetchall()
+        people = db.execute("SELECT id,name,json_array_length(vectors) AS samples FROM people ORDER BY key").fetchall()
         say(f"Индивидуальная память · профилей {len(people)}")
         for p in people:
             rows = db.execute("SELECT * FROM encounters WHERE person=? ORDER BY id DESC", (p["id"],)).fetchall()
             known = sum(r["outcome"] in ("visible", "not_detected") for r in rows)
-            say(f"{p['name']} · встреч {len(rows)} · известных исходов {known}")
+            say(f"{p['name']} · встреч {len(rows)} · известных исходов {known} · образцов {p['samples']}")
             for r in rows[:5]:
                 prior = json.loads(r["context"])["prior"]["effective"]
                 say(f"  {r['started'][:19]} UTC · № {r['id']} · до встречи {prior:.1%} · "
@@ -69,7 +70,7 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", "34.1.1", "34.1.2", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
 
@@ -178,6 +179,7 @@ def main(root: Path) -> None:
     parser = argparse.ArgumentParser(description=f"Brain Core {STAGE} · индивидуальная память встреч")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--enroll", type=label, metavar="ИМЯ", help="создать локальный профиль и начать наблюдение")
+    group.add_argument("--teach-front", type=label, metavar="ИМЯ", help="добавить серию анфас с ручным подтверждением имени")
     group.add_argument("--calibrate-front", type=label, metavar="ИМЯ", help="добавить подтверждённую серию анфас")
     group.add_argument("--calibrate", type=label, metavar="ИМЯ", help="добавить ракурсы существующему профилю")
     group.add_argument("--reset-views", type=label, metavar="ИМЯ", help="удалить только дополнительные ракурсы")
@@ -215,6 +217,10 @@ def main(root: Path) -> None:
                 reset_views(db, args.reset_views)
                 say("Оставлены исходные образцы и вся история встреч.")
                 return
+            if args.teach_front:
+                if not sys.stdin.isatty():
+                    raise ValueError("Ручная привязка доступна только в интерактивном терминале.")
+                target(db, args.teach_front)
             calibration = args.calibrate_front or args.calibrate
             if calibration:
                 target(db, calibration)
@@ -234,6 +240,10 @@ def main(root: Path) -> None:
                 return face34.extract(cv, frame, box, diagnostics=diagnostics, native=native)
 
             with owner(guard), Camera(args.device, describe=describe) as camera:
+                if args.teach_front:
+                    from .guided34 import guided
+                    native = []
+                    guided(camera, db, args.teach_front, say, native=native, ask=input)
                 if calibration:
                     calibrate(camera, db, calibration, say, native=native, front=bool(args.calibrate_front))
                 if args.enroll:
