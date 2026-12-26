@@ -37,7 +37,9 @@ async def test_sixth_letter_changes_decision_only_with_checked_history():
     assert low["trace"][-1]["status"] == "confirmed"
     recovery = cases["recovery"]
     assert [r["after"]["probability"] for r in recovery["history"]] == pytest.approx([1/3, 1/2, 3/5, 2/3, 5/7])
-    assert recovery["sixth"]["before"] == high["before"]
+    for key in ("confirmed", "absent", "probability"):
+        assert recovery["sixth"]["before"][key] == high["before"][key]
+    assert recovery["sixth"]["before"]["effective"] > high["before"]["effective"]
     other = cases["new_source"]["sixth"]
     assert other["before"]["probability"] == 0.5 and other["after"]["confirmed"] == 1
     assert other["original"] == high["before"]
