@@ -105,3 +105,17 @@ class CameraTest(TestCase):
             self.assertEqual(cam.sample().quality, "ambiguous")
             self.assertEqual(cam.stats["duplicate"], 1)
             self.verifier.detectMultiScale.assert_called_once()
+
+    def test_match_boxes_across_cascades_not_just_counts(self):
+        left, right, middle = (20, 40, 90, 90), (470, 40, 80, 80), (260, 70, 90, 90)
+        self.detect.return_value = (left, right)
+        self.verifier.detectMultiScale.side_effect = [
+            (middle, left), (right, left), (middle, (130, 90, 60, 60)),
+            ((5, 40, 90, 90), (35, 40, 90, 90)),
+        ]
+        with Camera() as cam:
+            self.assertEqual(cam.sample(), Sample(Region.LEFT, "single"))
+            self.assertEqual(cam.sample().quality, "ambiguous")
+            self.assertEqual(cam.sample().quality, "unknown")
+            self.assertEqual(cam.sample().quality, "unknown")
+            self.assertEqual(cam.stats["different_locations"], 1)

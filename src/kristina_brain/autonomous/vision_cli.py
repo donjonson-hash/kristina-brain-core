@@ -23,7 +23,7 @@ REASONS = {"night": "ночное время", "cooldown": "после прив�
 OUTCOMES = {"visible": "лицо видно", "not_detected": "лицо перестало определяться",
             "unknown": "недостаточно данных", None: "ожидается наблюдение"}
 QUALITY = {"single": "устойчиво видно одно лицо",
-           "ambiguous": "оба детектора нашли несколько рамок", "unavailable": "нет сигнала",
+           "ambiguous": "несколько совпадающих рамок в серии кадров", "unavailable": "нет сигнала",
            "unknown": "кадр неразборчив или детекторы не согласны", "no_detection": "лицо не обнаружено"}
 RECEIPT = {"printed": "текст выведен", "pending": "вывод не подтверждён", "silent": "тишина"}
 
@@ -47,7 +47,7 @@ def show(row: Row) -> None:
 
 def save_counts(path: Path, device: int, readings: Counter[str], stats: Counter[str]) -> None:
     """One replaceable diagnostic summary per run. Never persist images or face locations."""
-    data = dict(at=datetime.now(UTC).isoformat(), device=device, frames=readings.total(),
+    data = dict(at=datetime.now(UTC).isoformat(), geometry=True, device=device, frames=readings.total(),
                 readings=dict(readings), checks=dict(stats))
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as stream:
         json.dump(data, stream)
@@ -66,6 +66,8 @@ def status(path: Path) -> None:
             f"несколько рамок {checks['multi_raw']} · дубли {checks['duplicate']} · "
             f"подтверждена одна {checks['one_verified']} · несколько {checks['multi_verified']} · "
             f"неясно {checks['inconclusive']}")
+        if report.get("geometry"):
+            say(f"Разное положение дополнительных рамок · {checks['different_locations']}")
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
         say(f"Всего встреч · {db.execute('SELECT count(*) FROM encounters').fetchone()[0]}")
@@ -78,7 +80,9 @@ def status(path: Path) -> None:
 
 
 def displayed_quality(session: Vision, quality: str, previous: str) -> str:
-    """Show uncertainty immediately. Wait for a stable reading before clearing it."""
+    """Show sustained multiple matches, and report camera failures immediately."""
+    if quality == "ambiguous" and not session.repeated_multiple:
+        return previous
     if quality in ("single", "no_detection"):
         if session.last is None or session.count < 3 or session.last - session.since + 1e-9 < ENTER:
             return previous
@@ -95,7 +99,7 @@ def run(path: Path, device: int, world: Path | None) -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
     with Camera(device) as camera, journal(path, device, world=world, signal=say) as session:
-        say(f"Камера {device} · двойная проверка рамок · остановка Ctrl+C · журнал {path}")
+        say(f"Камера {device} · сверка положения рамок · остановка Ctrl+C · журнал {path}")
         if session.blocked:
             say("Предыдущая встреча прервалась. Для новой встречи оставьте кадр без лица на 3 секунды.")
         readings: Counter[str] = Counter()
@@ -119,6 +123,8 @@ def run(path: Path, device: int, world: Path | None) -> None:
                 show(event)
                 if event["event"] == "followup" and event["outcome"] == "unknown":
                     reason = QUALITY[sample.quality] if sample.quality not in ("single", "no_detection") else "нет устойчивой серии кадров"
+                    if sample.quality == "ambiguous" and not session.repeated_multiple:
+                        reason = "неоднозначный кадр в момент проверки"
                     say(f"Причина неопределённости · {reason}. Оценка видимости не изменилась.")
             failed = failed + 1 if sample.quality == "unavailable" else 0
             if failed >= 20:

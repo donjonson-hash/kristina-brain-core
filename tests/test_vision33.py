@@ -137,3 +137,26 @@ class VisionTest(TestCase):
                     self.fail("allowed two writers")
             self.assertEqual(self.feed(v, [FACE] * 4)[0]["reason"], "night")
             self.assertFalse(self.writes)
+
+    def test_one_extra_box_allows_recovery_only_before_the_deadline(self):
+        multiple = Sample(quality="ambiguous")
+        with self.open() as v:
+            self.feed(v, [FACE] * 4)
+            self.assertFalse(self.feed(v, [multiple]))
+            self.assertEqual(displayed_quality(v, "ambiguous", "single"), "single")
+            self.assertFalse(self.feed(v, [FACE] * 14))
+            self.assertEqual(self.feed(v, [FACE])[0]["outcome"], "visible")
+            self.feed(v, [CLEAR] * 14 + [FACE] * 4)
+            self.assertFalse(self.feed(v, [FACE] * 15))
+            self.assertEqual(self.feed(v, [multiple])[0]["outcome"], "unknown")
+            self.assertFalse(self.feed(v, [FACE] * 20))
+
+    def test_persistent_multiple_blocks_entry_and_cannot_become_positive(self):
+        multiple = Sample(quality="ambiguous")
+        with self.open() as v:
+            self.assertFalse(self.feed(v, [multiple] * 10))
+            self.assertFalse(self.writes)
+            self.feed(v, [FACE] * 4)
+            self.assertFalse(self.feed(v, [multiple, multiple]))
+            self.assertEqual(self.feed(v, [multiple])[0]["outcome"], "unknown")
+            self.assertFalse(self.feed(v, [FACE] * 20))

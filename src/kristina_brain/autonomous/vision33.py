@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
+from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import datetime
@@ -92,6 +93,7 @@ class Vision:
         self.due: float | None = None
         self.last: float | None = None
         self.candidate, self.since, self.count = "", 0., 0
+        self._multiple: deque[bool] = deque(maxlen=5)
         # A restart with an open scene is not another arrival. Wait for a clear interval.
         self.blocked = False
         last = db.execute("SELECT * FROM encounters WHERE device=? ORDER BY id DESC LIMIT 1", (device,)).fetchone()
@@ -148,6 +150,10 @@ class Vision:
         self.due = None
         return dict(event="followup", id=self.active, outcome=outcome)
 
+    @property
+    def repeated_multiple(self) -> bool:
+        return sum(self._multiple) >= 3
+
     def feed(self, sample: Sample, t: float) -> list[Row]:
         """t is monotonic capture time. A poor frame or scheduling gap breaks evidence."""
         if not math.isfinite(t) or (self.last is not None and t <= self.last):
@@ -157,9 +163,16 @@ class Vision:
         q = sample.quality
         uncertain = q not in ("single", "no_detection")
         events: list[Row] = []
+        if gap or q in ("unknown", "unavailable"):
+            self._multiple.clear()
+        self._multiple.append(q == "ambiguous")
         if gap or uncertain:
             self.candidate = ""
-            if self.due is not None:
+            # A stray extra box cannot create an arrival, exit, or positive outcome.
+            # Reacquire a stable face before the original deadline. Never extend it.
+            if self.due is not None and (
+                gap or q != "ambiguous" or self.repeated_multiple or t >= self.due
+            ):
                 events.append(self._observe("unknown"))
             if uncertain:
                 return events
@@ -167,6 +180,8 @@ class Vision:
             self.candidate, self.since, self.count = q, t, 0
         self.count += 1
         stable = self.count >= 3 and t - self.since + 1e-9 >= (ENTER if q == "single" else EXIT)
+        if stable:
+            self._multiple.clear()
         if q == "single" and stable and not self.blocked and self.active is None:
             events.append(self._enter(sample, t))
         if self.due is not None:

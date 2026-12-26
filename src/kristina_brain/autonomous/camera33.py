@@ -138,15 +138,24 @@ class Camera:
                         gray, scaleFactor=1.08, minNeighbors=4, minSize=(36, 36),
                     )
                     checks = _boxes(other, rows, cols)
-                    if len(checks) >= 2:
+                    # Each claimed face needs a different rectangle in BOTH passes.
+                    # Two disjoint edges exist iff both sets of endpoints have size >= 2.
+                    primary, secondary = set(), set()
+                    for i, first in enumerate(faces):
+                        for j, second in enumerate(checks):
+                            if _overlap(first, second) >= .40:
+                                primary.add(i)
+                                secondary.add(j)
+                    if len(primary) >= 2 and len(secondary) >= 2:
                         self.stats["multi_verified"] += 1
                         return Sample(quality="ambiguous")
-                    matches = [box for box in faces if checks and _overlap(box, checks[0]) >= .40]
-                    if len(matches) != 1:
+                    if len(primary) != 1 or len(secondary) != 1:
                         self.stats["inconclusive"] += 1
                         return Sample(quality="unknown")
+                    if len(checks) >= 2:
+                        self.stats["different_locations"] += 1
                     self.stats["one_verified"] += 1
-                    faces = matches
+                    faces = [faces[primary.pop()]]
             x, _, w, _ = faces[0]
             center = (x + w / 2) / cols
             region = Region.LEFT if center < 1 / 3 else Region.RIGHT if center >= 2 / 3 else Region.CENTER
