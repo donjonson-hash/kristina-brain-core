@@ -878,7 +878,7 @@ def create_control_plane_app(
 
     @app.get("/v1/learning/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def learning_status(scope_id: str) -> dict[str, Any]:
-        """Состояние петли самообучения скоупа: награды, исходы, множитель проактивности."""
+        """История контактов и время сна. Числовые поля оценки отклика остаются нейтральными."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.get_learning_status(scope_id)
 

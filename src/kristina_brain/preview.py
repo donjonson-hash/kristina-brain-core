@@ -48,12 +48,10 @@ class PolicySnapshot:
     as_of: datetime
     profile: PersonaProfile
     schedule: ProactiveScheduleRecord
-    affect_schedule: ProactiveScheduleRecord
     anchor: WorldStateAnchor
     dialogue: dict[str, Any] | None
     fast: dict[str, Any] | None
     modes: dict[str, dict[str, Any]]
     fired: dict[str, datetime | None]
-    multiplier: float | None
     homeostasis: dict[str, Any] | None
     governor: dict[str, Any] | None

@@ -1,7 +1,7 @@
 """record_external_proactive: a message the product delivered on its own decision.
 
 In shadow mode the legacy brain decides and sends; the engine must still learn that
-a proactive message went out (cooldown, daily cap, reply outcome, credit assignment),
+a proactive message went out (cooldown, daily cap, reply window),
 otherwise its decisions right after a delivery are biased.
 """
 
@@ -77,7 +77,7 @@ async def test_daily_count_accumulates_and_resets_after_24h(tmp_path: Path) -> N
 
 
 @pytest.mark.asyncio
-async def test_reply_to_an_external_message_feeds_the_learning_loop(tmp_path: Path) -> None:
+async def test_reply_to_an_external_message_is_observed_without_scoring(tmp_path: Path) -> None:
     eng, clock = await _engine(tmp_path, adaptive_learning=True)
     try:
         await eng.record_external_proactive("person:1", affect_scope=CORE)
@@ -93,10 +93,8 @@ async def test_reply_to_an_external_message_feeds_the_learning_loop(tmp_path: Pa
             affect_scope=CORE,
         )
         assert res["learning_outcome"] is not None and res["learning_outcome"]["outcome"] == "replied"
-        assert res["learning_outcome"]["reward"] > 0.5
-        graph = await eng.synapses.inspect_graph("person:1")
-        traced = {f"{s['source_id']}->{s['target_id']}" for s in graph["synapses"] if s["eligibility_trace"] > 0.1}
-        assert "inter_rapport_drive->gate_proactive_outreach" in traced  # credit assignment ran
+        assert res["learning_outcome"]["reward"] == 0
+        assert (await eng.get_learning_status("person:1"))["pending_outcomes"] == 0
     finally:
         await eng.shutdown()
 
