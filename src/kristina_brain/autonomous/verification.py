@@ -154,5 +154,5 @@ async def advance(core: AutonomousCore, original: Row, record: Row, memory: Row,
         reading = action["reading"]
         receipt.update(source_id=reading["source_id"], message_id=reading["message_id"])
         result = reliability.updated(state["trust"], found)
-        state["trust"] = dict(state["trust"], after=result["probability"])
+        state["trust"] = reliability.checked(state["trust"], result)
     return await save("confirmed" if found else "absent", "observed", spent=debit, receipt=receipt, gain=gain, cost=cost)

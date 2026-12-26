@@ -126,3 +126,5 @@ PYTHONPATH=src python3 -m pytest --asyncio-mode=auto -q tests/test_autonomous*.p
 [Этап 30](brain-core-verification.md) проверяет расхождение между прочитанным и наблюдением. Команда `python3 run.py verification-study` воспроизводит десять сценариев.
 
 [Этап 31](brain-core-source.md) связывает историю подтверждений источника с решением о следующей проверке. Команда `python3 run.py source-study` воспроизводит восемь сценариев.
+
+[Этап 32](brain-core-sequence.md) учитывает порядок подтверждений. Команда `python3 run.py sequence-study` сравнивает шесть ветвей. Независимую серию запускает `python3 study_queue.py run`.
