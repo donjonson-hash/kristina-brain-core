@@ -9,10 +9,12 @@ import sqlite3
 import time
 from collections import Counter
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
 from . import face34
+from .calibrate341 import calibrate, reset_views, target
 from .camera33 import Camera
 from .live import is_active, owner
 from .people34 import (
@@ -26,6 +28,14 @@ from .people34 import (
     storage,
 )
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
+
+REASONS = {
+    "eyes": "не подтверждено положение глаз", "blur": "размытие", "size": "мелкое лицо",
+    "verification": "повторная проверка рамки", "light": "освещение", "border": "лицо у края",
+    "texture": "недостаток деталей", "low": "низкое сходство", "near": "ниже порога",
+    "conflict": "неоднозначное сходство", "invalid": "неверный формат", "empty": "нет профилей",
+    "original": "исходные образцы", "additional": "дополнительные ракурсы",
+}
 
 
 def status(path: Path) -> None:
@@ -50,6 +60,11 @@ def status(path: Path) -> None:
         say(f"Последний запуск · {info['at'][:19]} UTC · {info['frames']} кадров · "
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
+
+
+        if info.get("version") == "34.1":
+            breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
+            say(f"Этап 34.1 · {breakdown}")
 
 
 def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
@@ -81,41 +96,46 @@ def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
     raise RuntimeError("За минуту не удалось собрать серию. Подойдите ближе, проверьте свет и фон.")
 
 
-def report_counts(path: Path, counts: Counter[str]) -> None:
+def report_counts(path: Path, counts: Counter[str], reasons: Counter[str]) -> None:
     from datetime import UTC, datetime
     from tempfile import NamedTemporaryFile
 
-    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(),
+    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version="34.1", reasons=dict(reasons),
                 matched=counts["matched"], unmatched=counts["unmatched"], unusable=counts["unusable"])
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out)
     os.replace(out.name, path.with_name("people-sensor.json"))
 
 
-def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world: Path | None) -> None:
+def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world: Path | None,
+          diagnostics: dict[str, str]) -> None:
     enrolled = profiles(db)
     counts: Counter[str] = Counter()
-    last, failed, due = "", 0, 0.
+    reasons: Counter[str] = Counter()
+    last, failed, due, next_hint = "", 0, 0., 0.
     with session(db, device, signal=say, world=world) as visitor:
-        say("Этап 34 · индивидуальная память · остановка Ctrl+C")
+        say("Этап 34.1 · выравнивание лица и проверка ракурсов · остановка Ctrl+C")
         if visitor.blocked:
             say("Прерванная встреча. Оставьте кадр без лиц на 4 секунды.")
         while True:
             sample = camera.sample()
             frame_at = time.monotonic()
             vector = camera.vector
-            who = face34.identify(vector, enrolled) if vector is not None else None
+            who, reason = (face34.match(vector, enrolled) if vector is not None
+                           else (None, diagnostics.get("reason", "invalid")))
             q = sample.quality
             if q == "single":
+                reasons[reason] += 1
                 q = "matched" if who else ("unusable" if vector is None else "unmatched")
             counts[q] += 1
             events = visitor.feed(sample, frame_at, who)
             if frame_at >= due or events:
-                report_counts(path, counts)
+                report_counts(path, counts, reasons)
                 due = frame_at + 5
-            if q != last and q != "matched" and not events:
+            if q != last and q != "matched" and not events and frame_at >= next_hint:
+                next_hint = frame_at + 2
                 if q == "unusable":
-                    say("Нет чёткого образца. Посмотрите прямо в камеру.")
+                    say("Проверка лица · " + REASONS.get(reason, reason))
                 elif q == "unmatched":
                     say("Нет уверенного совпадения. История профилей не меняется.")
                 else:
@@ -136,9 +156,11 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
 
 def main(root: Path) -> None:
     os.umask(0o077)
-    parser = argparse.ArgumentParser(description="Brain Core 34 · индивидуальная память встреч")
+    parser = argparse.ArgumentParser(description="Brain Core 34.1 · индивидуальная память встреч")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--enroll", type=label, metavar="ИМЯ", help="создать локальный профиль и начать наблюдение")
+    group.add_argument("--calibrate", type=label, metavar="ИМЯ", help="добавить ракурсы существующему профилю")
+    group.add_argument("--reset-views", type=label, metavar="ИМЯ", help="удалить только дополнительные ракурсы")
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
     group.add_argument("--status", action="store_true", help="показать историю без камеры")
     group.add_argument("--study", action="store_true", help="сравнить две истории без камеры и профилей пользователя")
@@ -159,9 +181,15 @@ def main(root: Path) -> None:
             return
         if is_active(path):
             raise ValueError("Сначала остановите этап 34 клавишами Ctrl+C.")
-        if not args.forget and is_active(guard):
+        if not (args.forget or args.reset_views) and is_active(guard):
             raise ValueError("Этап 33 использует камеру. Нажмите Ctrl+C в его терминале.")
         with storage(path) as db:
+            if args.reset_views:
+                reset_views(db, args.reset_views)
+                say("Оставлены исходные образцы и вся история встреч.")
+                return
+            if args.calibrate:
+                target(db, args.calibrate)
             if args.forget:
                 forget(db, args.forget)
                 say("Профиль и его встречи удалены из локальной базы.")
@@ -171,10 +199,14 @@ def main(root: Path) -> None:
             if not args.enroll and not profiles(db):
                 raise ValueError("Сначала выполните bash start34.sh --enroll Имя")
             signal.signal(signal.SIGTERM, signal.default_int_handler)
-            with owner(guard), Camera(args.device, describe=face34.extract) as camera:
+            diagnostics: dict[str, str] = {}
+            describe = partial(face34.extract, diagnostics=diagnostics)
+            with owner(guard), Camera(args.device, describe=describe) as camera:
+                if args.calibrate:
+                    calibrate(camera, db, args.calibrate, say)
                 if args.enroll:
                     enroll(camera, db, args.enroll)
-                watch(path, camera, db, args.device, args.world or (world if world.is_file() else None))
+                watch(path, camera, db, args.device, args.world or (world if world.is_file() else None), diagnostics)
     except KeyboardInterrupt:
         say("Камера закрыта.")
     except (ValueError, RuntimeError, OSError, sqlite3.Error, ZoneInfoNotFoundError) as exc:

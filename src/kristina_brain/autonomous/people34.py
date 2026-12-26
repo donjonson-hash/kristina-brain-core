@@ -15,10 +15,10 @@ from ..clock import ClockProvider, SystemClock
 from . import face34
 from .live import owner
 from .mock import Sample
-from .vision33 import SCHEMA, Row, Vision
+from .vision33 import GAP, SCHEMA, Row, Vision
 
 Vector = list[float]
-SAMPLES = 6
+SAMPLES = face34.VIEW_SIZE
 
 
 def label(value: str) -> str:
@@ -65,7 +65,11 @@ def profiles(db: sqlite3.Connection) -> dict[str, list[Vector]]:
     for row in db.execute("SELECT id,version,vectors FROM people"):
         if row["version"] != face34.VERSION:
             raise ValueError("Профиль записан другим алгоритмом. Нужна повторная регистрация.")
-        result[row["id"]] = json.loads(row["vectors"])
+        samples = json.loads(row["vectors"])
+        if (not isinstance(samples, list) or len(samples) not in
+                range(SAMPLES, face34.MAX_VIEWS * SAMPLES + 1, SAMPLES)):
+            raise ValueError("Повреждена группа образцов профиля.")
+        result[row["id"]] = samples
     return result
 
 
@@ -129,8 +133,15 @@ class PersonalVision(Vision):
             self.candidate = ""
             self.person = who
         if sample.quality == "single" and who is None:
-            # Unknown is neither evidence of absence nor an invitation to borrow a profile.
-            sample = Sample(quality="ambiguous")
+            # No identity evidence. Never reuse the last match, attribute an exit,
+            # or treat a blurred face as several people. Keep the original deadline.
+            gap = self.last is not None and t - self.last > GAP
+            self.last = t
+            self.candidate, self.count = "", 0
+            self._multiple.append(False)
+            if self.due is not None and (gap or t >= self.due):
+                events.append(self._observe("unknown"))
+            return events
         for event in super().feed(sample, t):
             if event["event"] == "arrival":
                 event["name"] = self.names[self.person]

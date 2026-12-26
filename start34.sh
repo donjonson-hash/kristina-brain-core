@@ -4,7 +4,7 @@ umask 077
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 probe='import sys, httpx, fastapi, pydantic; assert sys.version_info >= (3,11) and pydantic.VERSION.startswith("2.")'
 case "${1:-}" in
-    --study|--status|--forget|-h|--help) ;;
+    --study|--status|--reset-views|--forget|-h|--help) ;;
     *) probe="$probe; import cv2,numpy; assert hasattr(cv2,'CascadeClassifier')" ;;
 esac
 for py in .venv33/bin/python .venv/bin/python "$(command -v python3 || true)"; do

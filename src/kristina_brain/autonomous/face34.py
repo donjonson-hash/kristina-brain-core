@@ -13,11 +13,14 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
+from .align341 import landmarks as _landmarks
 from .camera33 import Box, _boxes, _detector, _overlap
 
 VERSION = "eyes-hog-ltp-v1"
 DIM = 8 * 8 * (8 + 16)
 MIN_SAMPLES = 3
+VIEW_SIZE = 6
+MAX_VIEWS = 4
 # Engineering defaults for a frontal, close-range camera, not probabilities.
 _MIN_SCORE = .92
 _MARGIN = .07
@@ -41,25 +44,6 @@ def _cascades(cv: Any) -> tuple[Any, list[Any]]:
     if not eyes:
         raise RuntimeError("Не найден каскад OpenCV для глаз. Проверьте установку opencv-data.")
     return _detector(cv, "alt2"), eyes
-
-
-def _landmarks(cv: Any, crop: Any, detectors: list[Any]) -> tuple[float, float, float, float] | None:
-    h, w = crop.shape
-    unit = min(h, w)
-    roi = crop[:round(h * .60)]
-    for detector in detectors:
-        rects = detector.detectMultiScale(
-            roi, scaleFactor=1.08, minNeighbors=5,
-            minSize=(round(unit * .13),) * 2, maxSize=(round(unit * .39),) * 2,
-        )
-        points = sorted((float(x) + a / 2, float(y) + b / 2) for x, y, a, b in rects)
-        if len(points) != 2:
-            continue
-        (lx, ly), (rx, ry) = points
-        if (.12*w <= lx <= .43*w and .57*w <= rx <= .88*w and .27*w <= rx-lx <= .56*w
-                and .20*h <= min(ly, ry) <= max(ly, ry) <= .52*h and abs(ly-ry) <= .26*(rx-lx)):
-            return lx, ly, rx, ry
-    return None
 
 
 def _descriptor(cv: Any, patch: Any) -> list[float] | None:
@@ -97,27 +81,48 @@ def _descriptor(cv: Any, patch: Any) -> list[float] | None:
     return [float(value) for value in np.concatenate(parts)]
 
 
-def extract(cv: Any, frame: Any, box: Box) -> list[float] | None:
+def _balance(cv: Any, patch: Any) -> Any:
+    """Attenuate broad side illumination only. Keep high-frequency facial texture."""
+    np = import_module("numpy")
+    raw = patch.astype(np.float32)
+    intensity = np.log(raw + 3)
+    field = cv.GaussianBlur((intensity[:, ::-1] - intensity) * .5, (0, 0), 5.)
+    if np.percentile(np.abs(field[12:66, 10:70]), 75) < .064:
+        return patch
+    return np.clip(raw * np.exp(np.clip(field, -.45, .45)), 0, 255)
+
+
+def extract(cv: Any, frame: Any, box: Box, *, diagnostics: dict[str, str] | None = None) -> list[float] | None:
     """Recheck the single frontal face and align both eyes to (22,26) and (58,26)."""
     np = import_module("numpy")
 
+    if diagnostics is not None:
+        diagnostics["reason"] = "invalid"
     if not isinstance(frame, np.ndarray) or frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
         return None
     try:
         rows, cols = frame.shape[:2]
         x, y, w, h = map(int, box)
+        if diagnostics is not None:
+            diagnostics["reason"] = "size"
         if min(x, y) < 0 or x+w > cols or y+h > rows or min(w, h) < 88:
             return None
         gray = cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
         crop = gray[y:y+h, x:x+w]
+        if diagnostics is not None:
+            diagnostics["reason"] = "light"
         if not 35 <= crop.mean() <= 224 or crop.std() < 14 or np.mean((crop < 4) | (crop > 251)) > .18:
             return None
         verify, eye_models = _cascades(cv)
         raw = verify.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=4, minSize=(36, 36))
         faces = _boxes(raw, rows, cols)
+        if diagnostics is not None:
+            diagnostics["reason"] = "verification"
         if len(faces) != 1 or _overlap((x, y, w, h), faces[0]) < .55:
             return None
         eyes = _landmarks(cv, crop, eye_models)
+        if diagnostics is not None:
+            diagnostics["reason"] = "eyes"
         if eyes is None:
             return None
         lx, ly, rx, ry = eyes
@@ -128,12 +133,21 @@ def extract(cv: Any, frame: Any, box: Box) -> list[float] | None:
         transform = np.array([[a, b, 22-a*u-b*v], [-b, a, 26+b*u-a*v]])
         bounds = np.array([[[0, 0], [79, 0], [0, 79], [79, 79]]], dtype=np.float32)
         corners = cv.transform(bounds, cv.invertAffineTransform(transform))
+        if diagnostics is not None:
+            diagnostics["reason"] = "border"
         if np.any(corners < 0) or np.any(corners >= [cols-1, rows-1]):
             return None
         patch = cv.warpAffine(gray, transform, (80, 80))
+        if diagnostics is not None:
+            diagnostics["reason"] = "blur"
         if cv.Laplacian(patch, cv.CV_32F).var() < 12:
             return None
-        return _descriptor(cv, patch)
+        if diagnostics is not None:
+            diagnostics["reason"] = "texture"
+        result = _descriptor(cv, _balance(cv, patch))
+        if result is not None and diagnostics is not None:
+            diagnostics.clear()
+        return result
     except (cv.error, ValueError, TypeError, OverflowError):
         return None
 
@@ -156,24 +170,33 @@ def similar(a: list[float], b: list[float]) -> bool:
 
 
 def identify(vector: list[float], profiles: dict[str, list[list[float]]]) -> str | None:
-    """Require absolute similarity, multiple votes, and separation from every competitor."""
+    """Old API. Never pool votes across views or compete against a second view of oneself."""
+    return match(vector, profiles)[0]
+
+
+def match(vector: list[float], profiles: dict[str, list[list[float]]]) -> tuple[str | None, str]:
+    """Return the identity plus an aggregate diagnostic category, without exposing scores."""
     if not _valid(vector):
-        return None
+        return None, "invalid"
     ranked = []
     for name, samples in profiles.items():
-        if not isinstance(name, str) or not name or not isinstance(samples, list) or not samples:
-            return None
-        if not all(_valid(v) for v in samples):
-            return None
-        scores = [_dot(vector, v) for v in samples]
-        support = sum(s >= _MIN_SCORE for s in scores)
-        ranked.append((median(scores), support, name))
+        if (not isinstance(name, str) or not name or not isinstance(samples, list) or not samples
+                or len(samples) > MAX_VIEWS * VIEW_SIZE
+                or (len(samples) > VIEW_SIZE and len(samples) % VIEW_SIZE)
+                or not all(_valid(v) for v in samples)):
+            return None, "invalid"
+        views = []
+        for first in range(0, len(samples), VIEW_SIZE):
+            scores = [_dot(vector, v) for v in samples[first:first + VIEW_SIZE]]
+            views.append((median(scores), sum(s >= _MIN_SCORE for s in scores), first == 0))
+        best_score, support, original = max(views)
+        ranked.append((best_score, support, name, original))
     if not ranked:
-        return None
+        return None, "empty"
     ranked.sort(reverse=True)
-    score, support, best = ranked[0]
+    score, support, best, original = ranked[0]
     if support < MIN_SAMPLES or score < _MIN_SCORE:
-        return None
+        return None, "low" if score < .85 else "near"
     if len(ranked) > 1 and score - ranked[1][0] < _MARGIN:
-        return None
-    return best
+        return None, "conflict"
+    return best, "original" if original else "additional"
