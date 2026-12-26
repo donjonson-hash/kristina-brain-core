@@ -30,7 +30,7 @@ from .people34 import (
 )
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.1.4"
+STAGE = "34.2"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -70,9 +70,14 @@ def status(path: Path) -> None:
             f"совпадений {info['matched']} · без совпадения {info['unmatched']} · "
             f"без пригодного образца {info['unusable']}")
 
-        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", STAGE):
+        if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
+        if "continuity" in info:
+            track = info["continuity"]
+            say(f"Коротких пропусков {track.get('gaps', 0)} · восстановлений {track.get('recovered', 0)} · "
+                f"разрывов {track.get('broken', 0)} · подтверждений благодаря восстановлению "
+                f"{track.get('assisted_checks', 0)}")
 
 
 def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
@@ -104,11 +109,13 @@ def enroll(camera: Camera, db: sqlite3.Connection, name: str) -> None:
     raise RuntimeError("За минуту не удалось собрать серию. Подойдите ближе, проверьте свет и фон.")
 
 
-def report_counts(path: Path, counts: Counter[str], reasons: Counter[str]) -> None:
+def report_counts(path: Path, counts: Counter[str], reasons: Counter[str],
+                  continuity: Counter[str] | None = None) -> None:
     from datetime import UTC, datetime
     from tempfile import NamedTemporaryFile
 
-    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version=STAGE, reasons=dict(reasons), quality=dict(counts),
+    data = dict(at=datetime.now(UTC).isoformat(), frames=counts.total(), version=STAGE, reasons=dict(reasons),
+                quality=dict(counts), continuity=dict(continuity or {}),
                 matched=counts["matched"], unmatched=counts["unmatched"], unusable=counts["unusable"])
     with NamedTemporaryFile("w", dir=path.parent, delete=False) as out:
         json.dump(data, out)
@@ -123,7 +130,7 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
     last, announced = "", ""
     streak, failed, due, next_hint = 0, 0, 0., 0.
     with session(db, device, signal=say, world=world) as visitor:
-        say(f"Этап {STAGE} · проверка глаз и исходного профиля · остановка Ctrl+C")
+        say(f"Этап {STAGE} · непрерывность зрительной встречи · остановка Ctrl+C")
         if visitor.blocked:
             say("Прерванная встреча. Оставьте кадр без лиц на 4 секунды.")
         while True:
@@ -140,9 +147,11 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
                 reasons[reason] += 1
                 q = "matched" if who else ("unusable" if vector is None else "unmatched")
             counts[q] += 1
-            events = visitor.feed(sample, frame_at, who)
+            track = visitor.continuity.stats
+            before = track["assisted_checks"]
+            events = visitor.feed(sample, frame_at, who, reason=reason, box=getattr(camera, "box", None))
             if frame_at >= due or events:
-                report_counts(path, counts, reasons)
+                report_counts(path, counts, reasons, track)
                 due = frame_at + 5
             # Debounce console hints only. The encounter logic receives every frame.
             state = reason if q == "unusable" else (who if who else q)
@@ -168,6 +177,8 @@ def watch(path: Path, camera: Camera, db: sqlite3.Connection, device: int, world
                     if event["event"] == "arrival":
                         say(f"Профиль · {event['name']}")
                     show(event)
+                    if event["event"] == "followup" and track["assisted_checks"] > before:
+                        say("После короткого пропуска тот же профиль подтверждён заново.")
             failed = failed + 1 if q == "unavailable" else 0
             if failed >= 20:
                 raise RuntimeError("Нет сигнала камеры. Проверьте устройство.")
@@ -186,6 +197,7 @@ def main(root: Path) -> None:
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
     group.add_argument("--status", action="store_true", help="показать историю без камеры")
     group.add_argument("--diagnose", action="store_true", help="проверить видеопоток и распознавание без записи встреч")
+    group.add_argument("--study-continuity", action="store_true", help="проверить пропуски, смену лица и возврат без камеры")
     group.add_argument("--study", action="store_true", help="сравнить две истории без камеры и профилей пользователя")
     parser.add_argument("--device", type=int, default=0)
     parser.add_argument("--world", type=Path)
@@ -194,9 +206,9 @@ def main(root: Path) -> None:
     world = Path.home() / "work/Brainengine/Brain-Core-Autonomous-0.1/runtime/world.db"
     guard = path.with_name("vision.db")
     try:
-        if args.study:
-            from .experiment34 import study
-            for row in study():
+        if args.study or args.study_continuity:
+            from . import experiment34, experiment342
+            for row in (experiment342.study() if args.study_continuity else experiment34.study()):
                 print(json.dumps(row, ensure_ascii=False))
             return
         if args.status:
