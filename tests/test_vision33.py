@@ -11,6 +11,7 @@ from kristina_brain.autonomous.experiment33 import experiment
 from kristina_brain.autonomous.live import Scheduler
 from kristina_brain.autonomous.mock import Region, Sample
 from kristina_brain.autonomous.vision33 import context, journal
+from kristina_brain.autonomous.vision_cli import displayed_quality
 from kristina_brain.clock import FixedClock
 
 FACE = Sample(Region.LEFT, "single")
@@ -113,6 +114,20 @@ class VisionTest(TestCase):
                     self.fail("overwrote live world")
             self.assertEqual(list(db.iterdump()), before)
             self.assertFalse(self.writes)
+
+    def test_flicker_is_quiet_on_screen_but_still_reaches_observation(self):
+        multiple = Sample(quality="ambiguous")
+        with self.open() as v:
+            displayed, events = [""], []
+            for sample in [FACE] * 4 + [multiple, FACE] * 15 + [FACE] * 4:
+                events.extend(self.feed(v, [sample]))
+                q = displayed_quality(v, sample.quality, displayed[-1])
+                if q != displayed[-1]:
+                    displayed.append(q)
+            self.assertEqual(displayed, ["", "single", "ambiguous", "single"])
+            self.assertEqual([e["event"] for e in events], ["arrival", "followup"])
+            self.assertEqual(events[1]["outcome"], "unknown")
+            self.assertEqual(len(self.writes), 1)
 
     def test_night_and_single_writer(self):
         self.clock.advance(hours=12)

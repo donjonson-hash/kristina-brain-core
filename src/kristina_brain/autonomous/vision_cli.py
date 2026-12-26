@@ -12,14 +12,15 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
 from .camera33 import Camera
-from .vision33 import Row, journal
+from .vision33 import ENTER, Row, Vision, journal
 
 REASONS = {"night": "ночное время", "cooldown": "после приветствия прошло меньше минуты",
            "reserve": "текущее состояние ядра", "brief_scenes": "прежде лицо быстро исчезало",
            "ready": "условия для приветствия выполнены"}
 OUTCOMES = {"visible": "лицо видно", "not_detected": "лицо перестало определяться",
             "unknown": "недостаточно данных", None: "ожидается наблюдение"}
-QUALITY = {"single": "одно лицо", "ambiguous": "несколько лиц", "unavailable": "нет сигнала",
+QUALITY = {"single": "устойчиво видно одно лицо",
+           "ambiguous": "несколько возможных лиц. Проверьте фон и отражения", "unavailable": "нет сигнала",
            "unknown": "кадр неразборчив", "no_detection": "лицо не обнаружено"}
 RECEIPT = {"printed": "текст выведен", "pending": "вывод не подтверждён", "silent": "тишина"}
 
@@ -56,6 +57,14 @@ def status(path: Path) -> None:
                 f"{OUTCOMES[row['outcome']]} · {closure}")
 
 
+def displayed_quality(session: Vision, quality: str, previous: str) -> str:
+    """Show uncertainty immediately. Wait for a stable reading before clearing it."""
+    if quality in ("single", "no_detection"):
+        if session.last is None or session.count < 3 or session.last - session.since + 1e-9 < ENTER:
+            return previous
+    return quality
+
+
 def run(path: Path, device: int, world: Path | None) -> None:
     done = False
 
@@ -74,12 +83,17 @@ def run(path: Path, device: int, world: Path | None) -> None:
             sample = camera.sample()
             if done:
                 break
-            if sample.quality != last:
-                last = sample.quality
+            events = session.feed(sample, time.monotonic())
+            current = displayed_quality(session, sample.quality, last)
+            if current != last:
+                last = current
                 say("Датчик · " + QUALITY[last])
-            for event in session.feed(sample, time.monotonic()):
+            for event in events:
                 show(event)
-            failed = failed + 1 if last == "unavailable" else 0
+                if event["event"] == "followup" and event["outcome"] == "unknown":
+                    reason = QUALITY[sample.quality] if sample.quality not in ("single", "no_detection") else "нет устойчивой серии кадров"
+                    say(f"Причина неопределённости · {reason}. Оценка видимости не изменилась.")
+            failed = failed + 1 if sample.quality == "unavailable" else 0
             if failed >= 20:
                 raise RuntimeError("Камера не возвращает кадры. Проверьте её и повторите запуск.")
             time.sleep(.15)
