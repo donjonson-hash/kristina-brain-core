@@ -234,10 +234,14 @@ def match(vector: list[float], profiles: dict[str, list[list[float]]], *,
 
 
 def compare(vector: list[float], profiles: dict[str, list[list[float]]], *,
-            native: list[float] | None = None, current: str | None = None) -> tuple[str | None, str, bool]:
-    """A near match may keep tracking, but never identifies a person."""
+            native: list[float] | None = None, current: str | None = None,
+            measurements: dict[str, float] | None = None) -> tuple[str | None, str, bool]:
+    """Optionally measure the requested profile without changing the competition."""
+    if measurements is not None:
+        measurements.clear()
     if not _valid(vector) or (native is not None and not _valid(native)):
         return None, "invalid", False
+    measured: dict[str, float] | None = None
     ranked = []
     candidates = set()
     for name, samples in profiles.items():
@@ -251,21 +255,33 @@ def compare(vector: list[float], profiles: dict[str, list[list[float]]], *,
             scores = [_dot(vector, v) for v in samples[first:first + VIEW_SIZE]]
             views.append((median(scores), sum(s >= _MIN_SCORE for s in scores), first == 0))
         best_score, support, original = max(views)
+        original_score = views[0][0]
         reason = "original" if original else "additional"
         if native is not None:
             # Keep each route's votes independent. Competing identities still
             # count toward the margin, even if only one route accepts them.
             scores = [_dot(native, v) for v in samples[:VIEW_SIZE]]
             legacy = median(scores), sum(s >= _MIN_SCORE for s in scores)
+            original_score = max(original_score, legacy[0])
             if legacy[0] >= _MIN_SCORE and legacy[1] >= MIN_SAMPLES:
                 reason = "both" if best_score >= _MIN_SCORE and support >= MIN_SAMPLES else "native_only"
             best_score, support = max((best_score, support), legacy)
         if best_score >= _MIN_SCORE and support >= MIN_SAMPLES:
             candidates.add(name)
         ranked.append((best_score, support, name, reason))
+        if measurements is not None and name == current:
+            # The original view alone has a second alignment route.
+            measured = {"score": best_score, "original": original_score}
+            if len(views) > 1:
+                measured["additional"] = max(view[0] for view in views[1:])
     if not ranked:
         return None, "empty", False
     ranked.sort(reverse=True)
+    if measurements is not None and measured is not None:
+        measurements.update(measured)
+        if len(ranked) > 1:
+            runner = ranked[1] if ranked[0][2] == current else ranked[0]
+            measurements["margin"] = measured["score"] - runner[0]
     score, support, best, reason = ranked[0]
     separated = len(ranked) == 1 or score - ranked[1][0] >= _MARGIN
     if support < MIN_SAMPLES or score < _MIN_SCORE:

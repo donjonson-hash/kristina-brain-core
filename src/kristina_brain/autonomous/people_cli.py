@@ -33,7 +33,7 @@ from .pose3421 import Pose
 from .vision33 import Row
 from .vision_cli import OUTCOMES, QUALITY, RECEIPT, say, show
 
-STAGE = "34.2.3"
+STAGE = "34.2.4"
 REASONS = {
     "verify_empty": "второй детектор не нашёл лицо",
     "verify_multiple": "второй детектор нашёл несколько рамок",
@@ -148,7 +148,7 @@ def status(path: Path) -> None:
             f"без пригодного образца {info['unusable']}")
 
         if info.get("version") in ("34.1", "34.1.1", "34.1.2", "34.1.3", "34.1.4",
-                                   "34.2", "34.2.1", "34.2.2", STAGE):
+                                   "34.2", "34.2.1", "34.2.2", "34.2.3", STAGE):
             breakdown = " · ".join(f"{REASONS.get(k, k)} {n}" for k, n in info["reasons"].items())
             say(f"Этап {info['version']} · {breakdown}")
         if "continuity" in info:
@@ -305,6 +305,8 @@ def main(root: Path) -> None:
     group.add_argument("--forget", type=label, metavar="ИМЯ", help="удалить профиль вместе с его историей")
     group.add_argument("--gaps", action="store_true", help="разобрать пропуски по отчёту без камеры и базы")
     group.add_argument("--status", action="store_true", help="показать историю без камеры")
+    group.add_argument("--stability", type=label, metavar="ИМЯ", help="сравнить шесть условий без записи встреч")
+    group.add_argument("--stability-report", action="store_true", help="посмотреть замеры сходства без камеры")
     group.add_argument("--diagnose", action="store_true", help="проверить видеопоток и распознавание без записи встреч")
     group.add_argument("--study-adaptive", action="store_true", help="проверить восстановление при движении без камеры")
     group.add_argument("--study-continuity", action="store_true", help="проверить пропуски, смену лица и возврат без камеры")
@@ -323,6 +325,14 @@ def main(root: Path) -> None:
             for row in study():
                 print(json.dumps(row, ensure_ascii=False))
             return
+        if args.stability_report:
+            from .stability3424 import REPORT
+            from .stability3424 import show as show_stability
+            report = path.with_name(REPORT)
+            if not report.is_file():
+                raise ValueError("Нет отчёта. Сначала выполните bash start34.sh --stability Имя")
+            show_stability(json.loads(report.read_text()), say)
+            return
         if args.gaps:
             gap_report(path)
             return
@@ -333,6 +343,13 @@ def main(root: Path) -> None:
             raise ValueError("Сначала остановите этап 34 клавишами Ctrl+C.")
         if not (args.forget or args.reset_views) and is_active(guard):
             raise ValueError("Этап 33 использует камеру. Нажмите Ctrl+C в его терминале.")
+        if args.stability:
+            from .stability3424 import study as measure_stability
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("Для замеров нужен существующий локальный профиль.")
+            with owner(path), owner(guard):
+                measure_stability(path, args.device, args.stability, say)
+            return
         if args.diagnose:
             from .diagnose34 import diagnose
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
