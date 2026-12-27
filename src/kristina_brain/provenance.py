@@ -167,7 +167,9 @@ class MemoryJournal:
             raise ValueError("scope_id must be non-empty")
         return await self.store.get_expectation_state(scope_id) or {}
 
-    async def record(self, scope_id: str, source: MemorySource, *, reflect: bool = False) -> Row:
+    async def record(
+        self, scope_id: str, source: MemorySource, *, reflect: bool = False, revisit: bool = False,
+    ) -> Row:
         source = MemorySource.model_validate(source)
         request = source.model_dump(mode="json")
         for _ in range(8):
@@ -193,6 +195,10 @@ class MemoryJournal:
                         self.store, scope_id, {"source": record, "interpretations": notes}, cues, signal, now,
                     )
                     extra["reflection"] = review
+                    if revisit and review["reason"] == "indexed":
+                        from .revisit import remember_key
+
+                        state = remember_key(state, cues, now)
                     if note:
                         options["memory_review"] = note
                         state = {**state, "reflection_basis_revision": revision}

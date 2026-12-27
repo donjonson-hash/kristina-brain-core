@@ -1,4 +1,4 @@
-"""Only a confirmed proactive delivery opens a learning window."""
+"""Only a confirmed proactive delivery opens an observation window."""
 
 import asyncio
 import os
@@ -92,19 +92,19 @@ async def test_concurrent_receipts_and_replay_after_restart_apply_once(database)
             second.confirm_proactive_delivery(pair, **receipt),
         ), timeout=10)
         assert sorted((r["applied"], r["duplicate"]) for r in results) == [(False, True), (True, False)]
-        assert await pulses(second, pair) == 1
+        assert await pulses(second, pair) == 0
 
     async with session(database, delivered_at + timedelta(minutes=1)) as restarted:
         again = await restarted.confirm_proactive_delivery(pair, **receipt)
         assert again["duplicate"] and not again["applied"]
-        assert await pulses(restarted, pair) == 1
+        assert await pulses(restarted, pair) == 0
         assert (await restarted.store.get_proactive_schedule(pair)).proactive_count_24h == 1
         assert (await reply(restarted, pair))["learning_outcome"]["outcome"] == "replied"
         assert (await restarted.confirm_proactive_delivery(pair, **receipt))["duplicate"]
         restarted.clock.advance(minutes=1)
         assert (await reply(restarted, pair))["learning_outcome"] is None
         status = await restarted.get_learning_status(pair)
-        assert status["pending_outcomes"] == 1
+        assert status["pending_outcomes"] == 0
         assert datetime.fromisoformat(status["recent_outcomes"][0]["proactive_at"]) == delivered_at
 
 
@@ -133,27 +133,27 @@ async def test_cancel_and_receipt_are_terminal_and_scoped(database):
         assert (await reply(brain, other))["learning_outcome"] is None
 
 
-async def test_failed_confirmation_rolls_back_receipt_and_pulse(database):
+async def test_failed_confirmation_rolls_back_receipt(database):
     pair = uuid4().hex
     async with session(database) as brain:
         slot = (await brain.claim_proactive_slot(pair))["reservation_id"]
         receipt = dict(reservation_id=slot, delivery_id="transport-1")
-        pulse = brain.pulse_synapses
+        write = brain.store.save_proactive_contact
 
         async def fail_after_write(*args, **kwargs):
-            await pulse(*args, **kwargs)
-            raise RuntimeError("failure after pulse")
+            await write(*args, **kwargs)
+            raise RuntimeError("failure after receipt")
 
-        with patch.object(brain, "pulse_synapses", fail_after_write), pytest.raises(RuntimeError, match="after pulse"):
+        with patch.object(brain.store, "save_proactive_contact", fail_after_write), pytest.raises(RuntimeError, match="after receipt"):
             await brain.confirm_proactive_delivery(pair, **receipt)
     async with session(database) as restarted:
         assert await pulses(restarted, pair) == 0
         assert (await restarted.confirm_proactive_delivery(pair, **receipt))["applied"]
-        assert await pulses(restarted, pair) == 1
+        assert await pulses(restarted, pair) == 0
         assert (await restarted.store.get_proactive_schedule(pair)).proactive_count_24h == 1
 
 
-async def test_late_reply_and_timeout_race_yields_one_penalty(database):
+async def test_late_reply_and_timeout_race_records_one_observation(database):
     pair = uuid4().hex
     async with session(database) as first, session(database) as second:
         slot = (await first.claim_proactive_slot(pair))["reservation_id"]
@@ -164,9 +164,10 @@ async def test_late_reply_and_timeout_race_yields_one_penalty(database):
             reply(first, pair), second.heartbeat_tick(pair),
         ), timeout=10)
         outcomes = [turn["learning_outcome"], tick["learning"]["outcome"]]
-        assert [o["outcome"] for o in outcomes if o] == ["ignored"]
+        assert [o["outcome"] for o in outcomes if o] == ["no_reply_in_window"]
         status = await second.get_learning_status(pair)
-        assert status["pending_outcomes"] == 1 and status["pending_reward_mean"] < 0
+        assert status["pending_outcomes"] == 0 and status["pending_reward_mean"] == 0
+        assert len(status["recent_outcomes"]) == 1
 
 
 async def test_new_attempt_cannot_replace_a_confirmed_delivery(database):
@@ -196,7 +197,7 @@ async def test_superseded_reservation_cannot_consume_the_current_receipt(databas
             await brain.confirm_proactive_delivery(pair, reservation_id=old, delivery_id="transport-1")
         assert await pulses(brain, pair) == 0
         confirmed = await brain.confirm_proactive_delivery(pair, reservation_id=current, delivery_id="transport-1")
-        assert confirmed["applied"] and await pulses(brain, pair) == 1
+        assert confirmed["applied"] and await pulses(brain, pair) == 0
 
 
 async def test_external_report_and_confirmation_share_receipt_identity(database):
@@ -210,13 +211,14 @@ async def test_external_report_and_confirmation_share_receipt_identity(database)
         )
         assert result["applied"] and result["proactive_count_24h"] == 1
         assert (await brain.record_external_proactive(pair, delivery_id="receipt"))["duplicate"]
-        assert await pulses(brain, pair) == 1
+        assert await pulses(brain, pair) == 0
         # Different receipts can have the very same timestamp in a simulation.
         assert (await reply(brain, pair))["learning_outcome"]["outcome"] == "replied"
         before_second = await pulses(brain, pair)
         await brain.record_external_proactive(pair, delivery_id="second")
-        assert await pulses(brain, pair) == before_second + 1
-        assert (await reply(brain, pair))["learning_outcome"]["pending_rewards"] == 2
+        assert await pulses(brain, pair) == before_second
+        assert (await reply(brain, pair))["learning_outcome"]["pending_rewards"] == 0
+        assert len((await brain.get_learning_status(pair))["recent_outcomes"]) == 2
         before_replay = await pulses(brain, pair)
         for key in ("receipt", "second"):
             contact = await brain.store.get_proactive_contact(pair, delivery_id=key)
