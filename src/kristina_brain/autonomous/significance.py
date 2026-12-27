@@ -54,7 +54,7 @@ async def latest_valuation(db: Journal, now: datetime) -> Row:
 
 async def verified_pair(
     db: Journal, subject: str, start: str, end: str, first: int, last: int, now: datetime,
-) -> tuple[Row, Row] | None:
+) -> tuple[Row, Row, datetime] | None:
     """Validate both sources and their order before recall or forward projection."""
     a = await _verified(db, start, first, now)
     b = await _verified(db, end, last, now)
@@ -62,7 +62,7 @@ async def verified_pair(
             or b[1].get("consequence_of") != start
             or datetime.fromisoformat(a[0]["source"]["occurred_at"]) > datetime.fromisoformat(b[0]["source"]["occurred_at"])):
         return None
-    return b
+    return b[0], b[1], datetime.fromisoformat(a[0]["source"]["occurred_at"])
 
 
 async def _candidate(db: Journal, subject: str, since: int, before: int, now: datetime) -> Row | None:
@@ -145,9 +145,18 @@ async def consider_objects(db: Journal, packet: Row, trace: Row, scene: Row, moo
             return
         options.append(candidate)
     status, reason, selected = choose(options, mood)
+    comparison = None
+    if status == "abstain" and reason != "low_readiness" and len(options) > 1:
+        from .return_choice import compare
+
+        comparison = await compare(db, options, mood, rev, now)
+        if comparison:
+            status, reason, selected = comparison["decision"]
     packet["significance"] = dict(status=status, reason=reason, selected=selected, event_id=uid,
                                   changed=True, candidates=options, at=now.isoformat(),
                                   inputs={k: mood[k] for k in ("curiosity", "energy", "anxiety")})
+    if comparison:
+        packet["significance"]["return_choice"] = comparison["view"]
     trace.update(status="idle", reason="object_abstention", candidates=len(options))
     if not selected:
         return
@@ -157,8 +166,9 @@ async def consider_objects(db: Journal, packet: Row, trace: Row, scene: Row, moo
     sid = entry["source"]["source_id"]
     choice = next(c for c in options if c["object_id"] == selected)
     agent = "experience" if status == "attend" else "short_term"
+    score = comparison["gain"] if comparison else choice["score"]
     lead = dict(source_id=sid, event_id=uid, revision=rev, agents=[agent], reasons=[reason],
-                score=choice["score"], object_id=selected)
+                score=score, object_id=selected)
     row = dict(zone="association", source="observed", source_id=sid, event_id=uid, revision=rev,
                reason=reason, original=original, object_id=selected, evidence=choice["evidence"], cues=[], facts=[])
     enrich(row, entry)
