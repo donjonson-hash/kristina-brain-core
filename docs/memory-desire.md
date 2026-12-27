@@ -34,3 +34,5 @@ No public action, obligation, prompt hint, reservation, goal, learning update or
 ## Replay
 
 Run `python examples/memory_desire.py` with the package installed. Nine invented histories produce 31 quiet ticks with fixed clocks, a temporary SQLite database per history and explicit input appraisals. The example verifies both directions of reconsideration, compares identical initial warmth on related and unrelated subjects, and checks that all nine histories stay silent. The outcomes show what the rule does under these conditions. They are not measurements of subjective human experience.
+
+See [competing wishes](memory-priority.md) for the optional limit on simultaneous private comparisons.
