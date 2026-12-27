@@ -375,6 +375,41 @@ class Journal(AsyncSQLiteStateStore):
             (self.scope, json.dumps(record, allow_nan=False)),
         ))
 
+    async def semantic_readings(self, room: str, since: int) -> list[tuple[str, int, dict[str, Any]]]:
+        """Committed reports across documents, including an earlier selection in this scene."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, a.value
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene,
+                    json_each(i.data,'$.competition.history') a
+               WHERE s.revision>? AND json_extract(i.data,'$.room')=?
+               AND (json_type(a.value,'$.reading.claims') IS NOT NULL
+                    OR json_type(a.value,'$.reading.facts') IS NOT NULL)
+               ORDER BY s.revision, CAST(a.key AS INTEGER)""", (since, room)
+        ).fetchall())
+        return [(uid, rev, json.loads(data)) for uid, rev, data in rows]
+
+    async def past_readings(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any]]]:
+        """Retrieve only committed readings from earlier scenes of this world."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, a.value
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene,
+                    json_each(i.data,'$.competition.history') a
+               WHERE s.revision>? AND s.revision<? AND json_extract(i.data,'$.room')=?
+               AND json_extract(a.value,'$.subject')=? AND json_type(a.value,'$.reading')='object'
+               ORDER BY s.revision DESC LIMIT 8""", (since, before, room, subject)
+        ).fetchall())
+        return [(uid, rev, json.loads(data)) for uid, rev, data in reversed(rows)]
+
+    async def peer_scene(self, since: int, before: int) -> tuple[str, int, list[str]] | None:
+        """Only the immediately preceding group can offer alternatives to the current search."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT event_id, revision, objects FROM autonomous_object_scenes
+               WHERE revision>? AND revision<? ORDER BY revision DESC LIMIT 1""", (since, before)
+        ).fetchone())
+        if not row or len(objects := json.loads(row[2])) < 2:
+            return None
+        return row[0], row[1], objects
+
     async def previous_inspections(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any], str | None]]:
         """Read up to eight earlier episodes, including stage 24 records without an explicit signal ID."""
         rows = await self._run(lambda db: db.execute(

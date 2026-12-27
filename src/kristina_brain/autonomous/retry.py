@@ -23,6 +23,10 @@ def _view(state: Row, *, changed: bool = False, debited: float = 0.0) -> Row:
     return dict({k: state[k] for k in PUBLIC if k in state}, changed=changed, debited=debited)
 
 
+def discounted(gain: float, elapsed: timedelta, visits: int) -> float:
+    return round(gain * 2 ** (-elapsed.total_seconds() / (60 * HALF_LIFE_MINUTES)) / (1 + visits), 8)
+
+
 async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
                   opportunity: Row, search: Row, check: Row, *, sleeping: bool) -> Row:
     idle = _view(dict(status="idle", visits=[], spent=0.0))
@@ -80,7 +84,7 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
             return wait("pending")
 
     # The experiment discounts the current benefit with elapsed time, never with the number of ticks.
-    gain = round(basis["gain"] * 2 ** (-elapsed.total_seconds() / (60 * HALF_LIFE_MINUTES)) / (1 + len(visits)), 8)
+    gain = discounted(basis["gain"], elapsed, len(visits))
     state["gain"] = gain
     quote = await price(core, fast, now, INSPECT_COST)
     if quote is None:
