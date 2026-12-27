@@ -54,6 +54,8 @@ class Journal(AsyncSQLiteStateStore):
                 FOREIGN KEY(event_id) REFERENCES autonomous_events(id) DEFERRABLE INITIALLY DEFERRED)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_runtime(
                 id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL, stop INTEGER NOT NULL DEFAULT 0)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_outlook(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_ticks(
                 seq INTEGER PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_attention(
@@ -65,6 +67,10 @@ class Journal(AsyncSQLiteStateStore):
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_availability(
                 scope TEXT NOT NULL, subject TEXT NOT NULL, source_id TEXT NOT NULL,
                 PRIMARY KEY(scope,subject))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_inspections(
+                scene TEXT PRIMARY KEY REFERENCES autonomous_object_scenes(event_id), data TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_search(
+                scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_search(
                 scope TEXT PRIMARY KEY, data TEXT NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS autonomous_object_scenes(
@@ -74,6 +80,12 @@ class Journal(AsyncSQLiteStateStore):
                 object_id TEXT NOT NULL, outcome TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL)""")
             db.execute("""CREATE INDEX IF NOT EXISTS autonomous_consequence_history
                 ON autonomous_consequences(object_id, revision DESC)""")
+            db.execute("""CREATE INDEX IF NOT EXISTS autonomous_experience_history ON autonomous_events(
+                json_extract(result,'$.experience.subject'), json_extract(result,'$.experience.turns'))
+                WHERE json_extract(request,'$.type')='lab_observation' AND json_type(result,'$.experience')='object'""")
+            db.execute("""CREATE INDEX IF NOT EXISTS autonomous_response_link
+                ON autonomous_events(json_extract(request,'$.experience_of'))
+                WHERE json_extract(request,'$.experience_of') IS NOT NULL""")
             return str(world[0][1])
 
         async with super().ingest_transaction("lab:setup", "lab:setup"):
@@ -130,6 +142,51 @@ class Journal(AsyncSQLiteStateStore):
                 "sources": db.execute("SELECT count(*) FROM autonomous_sources").fetchone()[0],
             }
         )
+
+    async def event_cursor(self) -> int:
+        row = await self._run(lambda db: db.execute(
+            "SELECT coalesce(max(rowid),0) FROM autonomous_events"
+        ).fetchone())
+        return int(row[0])
+
+    async def observation_count(self, cursor: int, start: str, end: str) -> int | None:
+        """Count committed lab observations once. A missing original makes the interval unusable."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT count(*), count(s.id) FROM autonomous_events e
+               LEFT JOIN autonomous_sources s ON s.event_id=e.id AND s.id='mock.'||e.id AND s.body=e.request
+               WHERE e.rowid>? AND e.occurred_at BETWEEN ? AND ?
+               AND json_extract(e.request,'$.type')='lab_observation'""", (cursor, start, end)
+        ).fetchone())
+        return int(row[0]) if row[0] == row[1] else None
+
+    async def observation_timing(self, cursor: int, sleep_cursor: int, start: str, end: str) -> tuple[int, int, str] | None:
+        """Use journal order to distinguish observations at the same instant as consolidation."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT count(*), sum(rowid>?), max(occurred_at) FROM autonomous_events
+               WHERE rowid>? AND occurred_at BETWEEN ? AND ?
+               AND json_extract(request,'$.type')='lab_observation'""", (sleep_cursor, cursor, start, end)
+        ).fetchone())
+        return (int(row[0]), int(row[1]), str(row[2])) if row[0] else None
+
+    async def outlook(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_outlook WHERE scope=?", (self.scope,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_outlook(self, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Outlook requires an atomic autonomous turn")
+        data = json.dumps(record, allow_nan=False)
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_outlook VALUES(?,?)", (self.scope, data)
+        ))
+
+    async def latest_scene_is(self, uid: str, revision: int) -> bool:
+        row = await self._run(lambda db: db.execute(
+            "SELECT event_id,revision FROM autonomous_object_scenes ORDER BY rowid DESC LIMIT 1"
+        ).fetchone())
+        return bool(row and row[0] == uid and row[1] == revision)
 
     async def runtime(self) -> dict[str, Any]:
         row = await self._run(lambda db: db.execute("SELECT data FROM autonomous_runtime WHERE id=1").fetchone())
@@ -290,6 +347,96 @@ class Journal(AsyncSQLiteStateStore):
             "INSERT OR REPLACE INTO autonomous_search VALUES(?,?)", (self.scope, data),
         ))
 
+    async def inspection(self, scene: str) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_inspections WHERE scene=?", (scene,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_inspection(self, scene: str, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Inspections require an atomic turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_inspections VALUES(?,?)",
+            (scene, json.dumps(record, allow_nan=False)),
+        ))
+
+    async def object_search(self) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT data FROM autonomous_object_search WHERE scope=?", (self.scope,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def save_object_search(self, record: dict[str, Any]) -> None:
+        if self._turn_owner is not asyncio.current_task():
+            raise RuntimeError("Search checkpoints require an atomic turn")
+        await self._run(lambda db: db.execute(
+            "INSERT OR REPLACE INTO autonomous_object_search VALUES(?,?)",
+            (self.scope, json.dumps(record, allow_nan=False)),
+        ))
+
+    async def semantic_readings(self, room: str, since: int) -> list[tuple[str, int, dict[str, Any]]]:
+        """Committed reports across documents, including an earlier selection in this scene."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, a.value
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene,
+                    json_each(i.data,'$.competition.history') a
+               WHERE s.revision>? AND json_extract(i.data,'$.room')=?
+               AND (json_type(a.value,'$.reading.claims') IS NOT NULL
+                    OR json_type(a.value,'$.reading.facts') IS NOT NULL)
+               ORDER BY s.revision, CAST(a.key AS INTEGER)""", (since, room)
+        ).fetchall())
+        return [(uid, rev, json.loads(data)) for uid, rev, data in rows]
+
+    async def past_readings(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any]]]:
+        """Retrieve only committed readings from earlier scenes of this world."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, a.value
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene,
+                    json_each(i.data,'$.competition.history') a
+               WHERE s.revision>? AND s.revision<? AND json_extract(i.data,'$.room')=?
+               AND json_extract(a.value,'$.subject')=? AND json_type(a.value,'$.reading')='object'
+               ORDER BY s.revision DESC LIMIT 8""", (since, before, room, subject)
+        ).fetchall())
+        return [(uid, rev, json.loads(data)) for uid, rev, data in reversed(rows)]
+
+    async def peer_scene(self, since: int, before: int) -> tuple[str, int, list[str]] | None:
+        """Only the immediately preceding group can offer alternatives to the current search."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT event_id, revision, objects FROM autonomous_object_scenes
+               WHERE revision>? AND revision<? ORDER BY revision DESC LIMIT 1""", (since, before)
+        ).fetchone())
+        if not row or len(objects := json.loads(row[2])) < 2:
+            return None
+        return row[0], row[1], objects
+
+    async def previous_inspections(self, room: str, subject: str, since: int, before: int) -> list[tuple[str, int, dict[str, Any], str | None]]:
+        """Read up to eight earlier episodes, including stage 24 records without an explicit signal ID."""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT i.scene, s.revision, i.data, COALESCE(json_extract(i.data,'$.signal'), (
+                   SELECT m.event_id FROM brain_memory_sources m
+                   JOIN autonomous_events e ON e.id=m.event_id
+                   WHERE m.scope_id=? AND json_extract(m.record_json,'$.revision')=json_extract(i.data,'$.revision')
+                   AND json_extract(e.request,'$.availability.event_id')=i.scene LIMIT 1))
+               FROM autonomous_inspections i JOIN autonomous_object_scenes s ON s.event_id=i.scene
+               WHERE s.revision>? AND s.revision<? AND json_extract(i.data,'$.room')=?
+               AND json_extract(i.data,'$.subject')=? AND json_array_length(i.data,'$.visits')>0
+               ORDER BY s.revision DESC LIMIT 8""", (self.scope, since, before, room, subject)
+        ).fetchall())
+        return [(uid, revision, json.loads(data), signal) for uid, revision, data, signal in reversed(rows)]
+
+    async def prior_place(self, subject: str, since: int, before: int, exclude: str | None) -> tuple[str, int] | None:
+        """Latest earlier place report, never a future observation or the removed scene."""
+        row = await self._run(lambda db: db.execute(
+            """SELECT s.event_id, s.revision FROM autonomous_object_scenes s
+               JOIN autonomous_events e ON e.id=s.event_id
+               WHERE s.revision>? AND s.revision<? AND json_type(e.request,'$.place')='text'
+               AND json_extract(e.request,'$.place') IS NOT ?
+               AND EXISTS (SELECT 1 FROM json_each(s.objects) WHERE value=?)
+               ORDER BY s.revision DESC LIMIT 1""", (since, before, exclude, subject)
+        ).fetchone())
+        return (str(row[0]), int(row[1])) if row else None
+
     async def object_scene(self, uid: str) -> dict[str, Any] | None:
         row = await self._run(lambda db: db.execute(
             "SELECT revision, objects, decision FROM autonomous_object_scenes WHERE event_id=?", (uid,)
@@ -332,6 +479,37 @@ class Journal(AsyncSQLiteStateStore):
         ).rowcount)
         if count != 1:
             raise RuntimeError("Object scene already considered")
+
+    async def affect_event(self, uid: str) -> dict[str, Any]:
+        row = await self._run(lambda db: db.execute(
+            "SELECT result FROM autonomous_events WHERE id=?", (uid,)
+        ).fetchone())
+        return dict(json.loads(row[0])) if row else {}
+
+    async def linked_response(self, outcome: str) -> dict[str, Any] | None:
+        """Fetch the original response once, never the later copy made at review."""
+        rows = await self._run(lambda db: db.execute(
+            "SELECT id,result FROM autonomous_events WHERE json_extract(request,'$.experience_of')=? LIMIT 2",
+            (outcome,),
+        ).fetchall())
+        if len(rows) != 1:
+            return None
+        uid, result = rows[0]
+        view = json.loads(result).get("experience")
+        if not isinstance(view, dict) or view.get("signal") != uid or view.get("outcome") != outcome:
+            return None
+        return view
+
+    async def experience_records(self, group: tuple[str, int] | None = None) -> list[dict[str, Any]]:
+        """Latest transition or bounded settled history. A heartbeat is never a new transition."""
+        clause = """ AND json_extract(result,'$.experience.subject')=? AND json_extract(result,'$.experience.turns')=?
+                     AND json_extract(result,'$.experience.status')='checked'""" if group else ""
+        rows = await self._run(lambda db: db.execute(
+            """SELECT result FROM autonomous_events WHERE json_extract(request,'$.type')='lab_observation'
+               AND json_type(result,'$.experience')='object'""" + clause + " ORDER BY rowid DESC LIMIT ?",
+            (*(group or ()), 32 if group else 1),
+        ).fetchall())
+        return [json.loads(row[0]) for row in rows]
 
     async def contact_record(self, outcome: str | None = None) -> dict[str, Any] | None:
         """Use the existing atomic event result. No second cache of learned values."""
