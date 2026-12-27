@@ -12,6 +12,8 @@ from typing import Any
 
 from . import VERSION, AutonomousCore
 
+EXPERIMENTS = ("significance", "valuation", "anticipation", "calibration", "attribution", "selective", "discovery", "sleep-study", "outlook", "trust", "conditions", "timing", "affect", "experience", "return-study", "revision-study", "search-study", "room-study", "place-study", "retry-study", "choice-study", "content-study", "semantic-study", "verification-study", "source-study", "sequence-study", "vision-study")
+
 
 def emit(data: dict[str, Any]) -> None:
     print(json.dumps(data, ensure_ascii=False, allow_nan=False), flush=True)
@@ -56,10 +58,58 @@ async def demo(path: Path) -> None:
 
 
 async def run(mode: str, db: Path | None) -> None:
-    if mode in ("significance", "valuation", "anticipation"):
+    if mode in EXPERIMENTS:
         if db is not None:
             raise ValueError("Experiments run only in fresh temporary worlds")
-        if mode == "anticipation":
+        if mode == "vision-study":
+            from .experiment33 import experiment
+        elif mode == "sequence-study":
+            from .experiment32 import experiment
+        elif mode == "source-study":
+            from .experiment31 import experiment
+        elif mode == "verification-study":
+            from .experiment30 import experiment
+        elif mode == "semantic-study":
+            from .experiment29 import experiment
+        elif mode == "content-study":
+            from .experiment28 import experiment
+        elif mode == "choice-study":
+            from .experiment27 import experiment
+        elif mode == "retry-study":
+            from .experiment26 import experiment
+        elif mode == "place-study":
+            from .experiment25 import experiment
+        elif mode == "room-study":
+            from .experiment24 import experiment
+        elif mode == "search-study":
+            from .experiment23 import experiment
+        elif mode == "revision-study":
+            from .experiment22 import experiment
+        elif mode == "return-study":
+            from .experiment21 import experiment
+        elif mode == "experience":
+            from .experiment20 import experiment
+        elif mode == "affect":
+            from .experiment19 import experiment
+        elif mode == "timing":
+            from .experiment18 import experiment
+        elif mode == "conditions":
+            from .experiment17 import experiment
+        elif mode == "trust":
+            from .experiment16 import experiment
+        elif mode == "outlook":
+            from .experiment15 import experiment
+        elif mode == "sleep-study":
+            from .experiment14 import experiment
+        elif mode == "discovery":
+            from .experiment13 import experiment
+        elif mode == "selective":
+            from .experiment12 import experiment
+        elif mode == "attribution":
+            from .experiment11 import experiment
+        elif mode == "calibration":
+            from .experiment10 import experiment
+        elif mode == "anticipation":
             from .experiment09 import experiment
         elif mode == "valuation":
             from .experiment08 import experiment
@@ -102,21 +152,27 @@ async def run(mode: str, db: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=f"Brain Core Autonomous {VERSION} (mock only)")
-    parser.add_argument("mode", choices=("demo", "significance", "valuation", "anticipation", "events", "status", "live", "monitor", "stop"))
+    parser.add_argument("mode", choices=("demo", *EXPERIMENTS, "events", "status", "live", "monitor", "stop"))
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--room", type=Path, help="Optional local virtual room JSON for live mode")
     parser.add_argument("--panel", type=Path, help="HTML dashboard for live mode")
     parser.add_argument("--interval", type=int, default=60, help="Seconds per heartbeat")
     parser.add_argument("--timezone", default="Asia/Colombo", help="IANA time zone")
     parser.add_argument("--ticks", type=int, help="Stop after N live heartbeats (default: continuous)")
     args = parser.parse_args()
-    db = args.db or (Path("runtime/world.db") if args.mode not in ("demo", "significance", "valuation", "anticipation") else None)
+    db = args.db or (Path("runtime/world.db") if args.mode not in ("demo", *EXPERIMENTS) else None)
     try:
         if args.mode == "live" and db is not None:
             from .live import serve
+            from .room import VirtualRoom
+
+            room = VirtualRoom.model_validate_json(args.room.read_bytes()) if args.room else None
 
             panel = args.panel or (db.with_name("panel.html") if args.db is None else db.with_suffix(".html"))
-            asyncio.run(serve(db, panel, args.interval, args.timezone, limit=args.ticks, report=emit))
+            asyncio.run(serve(db, panel, args.interval, args.timezone, limit=args.ticks, report=emit, room=room))
         else:
+            if args.room:
+                raise ValueError("--room is for live mode only")
             asyncio.run(run(args.mode, db))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
