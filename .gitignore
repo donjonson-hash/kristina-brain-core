@@ -21,3 +21,4 @@ build/
 # Local Autonomous snapshots and process lock
 /runtime/
 *.db.live.lock
+.venv33/
