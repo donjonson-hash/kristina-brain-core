@@ -226,14 +226,14 @@ class AsyncEmotionalCore:
         *,
         at: datetime,
         profile: PersonaProfile,
-        hours_since_contact: float,
+        hours_since_contact: float = 0.0,  # retained for existing callers
     ) -> dict[str, Any]:
         """Project one quiet interval from a frozen snapshot, without applying an event."""
         now = at.astimezone(UTC)
         local = now.astimezone(ZoneInfo(profile.timezone))
         current = self._state_view(scope_id, raw, profile, local, now)
         projected = {
-            "state": self._drift(current, profile, now, {"hours_since_contact": hours_since_contact}),
+            "state": self._drift(current, profile, now),
             "updated_at": now.isoformat(),
             "recent_experiences": deepcopy(current["recent_experiences"]),
             "game_clock": deepcopy(current["game_clock"]),
@@ -242,7 +242,6 @@ class AsyncEmotionalCore:
 
     def _drift(
         self, current: Mapping[str, Any], p: PersonaProfile, utc_now: datetime,
-        context: Mapping[str, Any] | None,
     ) -> dict[str, float]:
         vec = dict(current["state"])
         baseline = self._default_baseline_state(p)
@@ -259,24 +258,8 @@ class AsyncEmotionalCore:
             for k in FAST_STATE_KEYS:
                 vec[k] = _clamp01(vec[k] + (baseline[k] - vec[k]) * relax_factor)
 
-        # 2. Естественная динамика паузы контакта и циркадного ритма.
-        #    Сдвиги считаются по прошедшему времени, а не за вызов: итог не должен
-        #    зависеть от того, как часто клиент вызывает heartbeat.
-        #    ОСОЗНАННОЕ ИСКЛЮЧЕНИЕ: ночной дрейф ниже ограничен одним часом на вызов
-        #    (см. комментарий там же) — для гэпов больше часа итог зависит от частоты.
-        hours_since_contact = float((context or {}).get("hours_since_contact", elapsed_hours))
-        extraversion = p.traits.extraversion
-
-        def _silence_loneliness(gap_hours: float) -> float:
-            return min(0.25, max(0.0, gap_hours - 2.0) * 0.02 * extraversion)
-
-        # Только прирост за интервал с прошлого обновления: f(gap) - f(gap - elapsed).
-        loneliness_drift = _silence_loneliness(hours_since_contact) - _silence_loneliness(
-            hours_since_contact - elapsed_hours
-        )
-        if loneliness_drift > 0.0:
-            vec["loneliness"] = _clamp01(vec["loneliness"] + loneliness_drift)
-
+        # Contact gaps carry no emotional valence. Loneliness can still change
+        # through actual experiences and relaxation to the personal baseline.
         # Ночной дрейг: СКОРОСТЬ ЗА ЧАС НОЧИ, но не больше ОДНОГО часа на вызов.
         # Это осознанное ограничение, а не упущение (батарейку за простой не сливаем):
         # дрейг моделирует АКТИВНЫЕ ночные часы, а долгий простой должен уходить в
@@ -322,7 +305,7 @@ class AsyncEmotionalCore:
     ) -> dict[str, Any]:
         """
         Эволюционирует 7 быстрых параметров с учётом:
-        1) времени с прошлого обновления (гомеостатический возврат к baseline + рост loneliness при молчании),
+        1) времени с прошлого обновления (гомеостатический возврат к baseline),
         2) циркадного окна ночи из PersonaProfile,
         3) когнитивной оценки входящего стимула (reaction + intensity),
         4) атомарной дедупликации по EmotionalEvent.
@@ -330,7 +313,7 @@ class AsyncEmotionalCore:
         p = profile or self.profile
         current = await self.get_emotional_state(scope_id, profile=p)
         utc_now = self.clock.now_utc()
-        vec = self._drift(current, p, utc_now, context)
+        vec = self._drift(current, p, utc_now)
 
         # 3. Применение входящей когнитивной реакции
         recent = list(current.get("recent_experiences", []))
