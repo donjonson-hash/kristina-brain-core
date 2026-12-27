@@ -1304,13 +1304,14 @@ class AsyncPostgresStateStore:
         memory_write: Mapping[str, Any] | None = None,
         memory_notes: Sequence[Mapping[str, Any]] = (),
         memory_cues: Sequence[str] = (),
+        memory_review: Mapping[str, Any] | None = None,
         clear_sources: bool = False,
     ) -> bool:
-        if clear_sources and (memory_write is not None or memory_notes or memory_cues):
+        if clear_sources and (memory_write is not None or memory_notes or memory_cues or memory_review is not None):
             raise ValueError("cannot append memory during a reset")
         payload = {k: v for k, v in state.items() if k != "rev"}
         serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues, postgres=True)
+        batches = _memory_batches(scope_id, memory_write, memory_notes, memory_cues, review=memory_review, postgres=True)
         async with self._connection() as conn, conn.transaction():
             if (expected_dialogue_revision is not None or clear_sources) and not await self._check_dialogue_revision(
                 conn, scope_id, expected_dialogue_revision
