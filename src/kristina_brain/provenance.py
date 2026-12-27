@@ -76,6 +76,41 @@ class MemoryInterpretation(_Record):
     meaning_id: OpaqueId | None  # Explicit null withdraws an interpretation, retaining its history.
     expected_version: int = Field(ge=0)
     basis_source_id: OpaqueId | None = None
+    valence: float | None = Field(default=None, ge=-1, le=1, allow_inf_nan=False)
+
+    @field_validator("valence", mode="before")
+    @classmethod
+    def _number(cls, value: object) -> object:
+        if value is not None and type(value) not in (int, float):
+            raise ValueError("valence requires a number")
+        return value
+
+    @model_validator(mode="after")
+    def _active(self) -> Self:
+        if self.valence is not None and (self.zone != "emotional" or self.meaning_id is None):
+            raise ValueError("valence requires an active emotional interpretation")
+        return self
+
+
+def _check_valence(note: MemoryInterpretation, entry: Row, basis: Row | None, now: datetime) -> None:
+    source = entry["source"]
+    if source["channel"] != "observation" or source["kind"] not in ("observed", "confirmed", "reported"):
+        raise ExpectationConflict("valence requires an observed, confirmed or reported incoming source")
+    occurred = datetime.fromisoformat(source["occurred_at"])
+    if occurred > now:
+        raise ExpectationConflict("cannot appraise a future source")
+    if basis is None:
+        if note.expected_version:
+            raise ExpectationConflict("a revised valence requires new evidence")
+        return
+    evidence = basis["source"]
+    if (evidence["channel"] != "observation" or evidence["kind"] not in ("observed", "confirmed")
+            or evidence["author_id"] != source["author_id"] or evidence["observer_id"] != source["observer_id"]
+            or evidence["revision"] <= source["revision"]
+            or not occurred < datetime.fromisoformat(evidence["occurred_at"]) <= now):
+        raise ExpectationConflict("valence evidence requires a later observation from the same pair")
+    if any(n.get("basis_source_id") == note.basis_source_id for n in entry["interpretations"]):
+        raise ExpectationConflict("evidence already used for this source")
 
 
 def projection(state: Row, channel: str, event_id: str, revision: int, kind: str) -> Row:
@@ -132,7 +167,9 @@ class MemoryJournal:
             raise ValueError("scope_id must be non-empty")
         return await self.store.get_expectation_state(scope_id) or {}
 
-    async def record(self, scope_id: str, source: MemorySource) -> Row:
+    async def record(
+        self, scope_id: str, source: MemorySource, *, reflect: bool = False, revisit: bool = False,
+    ) -> Row:
         source = MemorySource.model_validate(source)
         request = source.model_dump(mode="json")
         for _ in range(8):
@@ -145,8 +182,28 @@ class MemoryJournal:
             dialogue = await self.store.get_dialogue_state(scope_id) or {}
             revision = _anchor(state, dialogue, source)
             record = {**request, "schema_version": 1, "revision": revision}
-            notes, cues = route(record, dialogue, self.clock.now_utc())
+            now = self.clock.now_utc()
+            notes, cues = route(record, dialogue, now)
             options: Row = {"memory_notes": notes, "memory_cues": cues} if notes else {}
+            extra: Row = {}
+            if reflect and source.channel == "observation" and notes:
+                from .reflection import register_claim
+
+                signal = dialogue["_memory_signals"]["observation"].get("claim")
+                if signal:
+                    review, note = await register_claim(
+                        self.store, scope_id, {"source": record, "interpretations": notes}, cues, signal, now,
+                    )
+                    extra["reflection"] = review
+                    if revisit and review["reason"] == "indexed":
+                        from .revisit import remember_key
+
+                        state = remember_key(state, cues, now)
+                    if note:
+                        options["memory_review"] = note
+                        state = {**state, "reflection_basis_revision": revision}
+                else:
+                    extra["reflection"] = {"status": "defer", "reason": "no_claim"}
             heads = {
                 **state.get("source_heads", {}), "observer_id": source.observer_id,
                 source.channel: {k: record[k] for k in ("source_id", "event_id", "kind", "revision")},
@@ -155,23 +212,26 @@ class MemoryJournal:
                 scope_id, {**state, "source_heads": heads}, expected_rev=state.get("rev", 0),
                 expected_dialogue_revision=dialogue["revision"], memory_write=record, **options,
             ):
-                return {"applied": True, "source": record}
+                return {"applied": True, "source": record, **extra}
         raise ExpectationConflict("concurrent changes while recording the source")
 
     async def interpret(self, scope_id: str, note: MemoryInterpretation) -> Row:
         note = MemoryInterpretation.model_validate(note)
-        request = note.model_dump(mode="json")
+        # Omit an absent value on disk. A retry still has to match a stored zero.
+        request = note.model_dump(mode="json", exclude={"valence"} if note.valence is None else set())
         for _ in range(8):
             state = await self._state(scope_id)
             entry = await self.store.get_memory_entry(scope_id, note.source_id)
             if not entry or entry["source"]["revision"] != note.source_revision:
                 raise ExpectationConflict("missing or stale source in this relationship")
             history = entry["interpretations"]
-            if note.interpretation_id.startswith("auto.v1.") and any(n.get("router_version") for n in history):
+            if note.interpretation_id.startswith("auto.reflect.") or (
+                note.interpretation_id.startswith("auto.v1.") and any(n.get("router_version") for n in history)
+            ):
                 raise ExpectationConflict("automatic interpretation IDs are reserved")
             for previous in history:
                 if previous["interpretation_id"] == note.interpretation_id:
-                    if _same(previous, request):
+                    if previous.get("valence") == note.valence and _same(previous, request):
                         return {"applied": False, "interpretation": previous}
                     raise ExpectationConflict("interpretation_id already used for this source")
             last = next((row for row in reversed(history) if row["zone"] == note.zone), None)
@@ -179,11 +239,21 @@ class MemoryJournal:
                 raise ExpectationConflict("interpretation version changed")
             if note.meaning_id is None and (not last or last["meaning_id"] is None):
                 raise ExpectationConflict("no active interpretation to withdraw")
-            if note.basis_source_id and not await self.store.get_memory_entry(scope_id, note.basis_source_id):
-                raise ExpectationConflict("supporting source must exist in the same relationship")
+            basis = None
+            if note.basis_source_id:
+                if note.basis_source_id == note.source_id:
+                    raise ExpectationConflict("an interpretation cannot be its own evidence")
+                basis = await self.store.get_memory_entry(scope_id, note.basis_source_id)
+                if not basis:
+                    raise ExpectationConflict("supporting source must exist in the same relationship")
+            now = self.clock.now_utc().astimezone(UTC)
+            if note.valence is not None:
+                _check_valence(note, entry, basis, now)
+            if note.zone == "emotional" and last and datetime.fromisoformat(last["recorded_at"]) > now:
+                raise ExpectationConflict("cannot revise a future interpretation")
             record = {
                 **request, "version": note.expected_version + 1, "sequence": len(history) + 1,
-                "recorded_at": self.clock.now_utc().astimezone(UTC).isoformat(),
+                "recorded_at": now.isoformat(),
             }
             if await self.store.commit_expectation_state(
                 scope_id, state, expected_rev=state.get("rev", 0), memory_write=record,

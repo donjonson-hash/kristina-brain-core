@@ -31,6 +31,7 @@ class PreviewVariant(BaseModel):
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
+    memory_cues: list[str] | None = Field(default=None, max_length=16)
     variants: list[PreviewVariant] = Field(
         default_factory=lambda: [PreviewVariant(name="current")], min_length=1, max_length=16,
     )
@@ -48,12 +49,10 @@ class PolicySnapshot:
     as_of: datetime
     profile: PersonaProfile
     schedule: ProactiveScheduleRecord
-    affect_schedule: ProactiveScheduleRecord
     anchor: WorldStateAnchor
     dialogue: dict[str, Any] | None
     fast: dict[str, Any] | None
     modes: dict[str, dict[str, Any]]
     fired: dict[str, datetime | None]
-    multiplier: float | None
     homeostasis: dict[str, Any] | None
     governor: dict[str, Any] | None
