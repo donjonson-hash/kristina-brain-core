@@ -26,9 +26,10 @@ PROFILE = replace(DEFAULT_PROFILE, timezone="UTC", memory_routing=True, memory_c
 
 
 @asynccontextmanager
-async def session(folder, clock=None):
+async def session(folder, clock=None, *, criteria=False):
     clock = clock or FixedClock(datetime(2026, 1, 10, 9, tzinfo=UTC))
-    engine = BrainEngine(AsyncSQLiteStateStore(folder / "test.db"), profile=PROFILE, clock=clock)
+    engine = BrainEngine(AsyncSQLiteStateStore(folder / "test.db"), profile=replace(PROFILE, memory_criteria=criteria),
+                         clock=clock)
     await engine.start()
     try:
         yield engine
@@ -178,3 +179,110 @@ async def test_private_report_is_not_a_model_tool_result(tmp_path):
         text = response["result"]["content"][0]["text"]
         assert "effective_decision" in json.loads(text)
         assert "privateE" not in text and "privateM" not in text and "without_experience" not in text
+
+
+async def feedback(brain, first=0.58, second=0.52, *, later=True):
+    if later:
+        brain.clock.advance(minutes=1)
+    await event(brain, "freshE", "Мы перенесли вечернее чтение.", first)
+    await event(brain, "freshM", "Мы перенесли утреннее чтение.", second)
+
+
+async def test_same_scores_can_choose_or_abstain_with_the_same_fixed_control(tmp_path):
+    choices = []
+    for i, (a, b, x, y) in enumerate(((0.87, 0.63, 0.58, 0.52), (0.93, 0.57, 0.5203, 0.5803))):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        async with session(folder, criteria=True) as brain:
+            initial = await seed(brain, a, b)
+            assert initial["selected"] == "privateE" and initial["criteria"]["required_lead"] == 0.05
+            assert await rest(brain) == initial
+            await feedback(brain, x, y)
+            choices.append(await rest(brain))
+    preferred, unresolved = choices
+    assert preferred["scores"] == unresolved["scores"]
+    assert preferred["selected"] == "privateE" and unresolved["status"] == "unresolved"
+    assert all(c["criteria"]["fixed_rule"]["status"] == "unresolved" for c in choices)
+
+
+async def test_outcome_commits_only_once_and_can_be_unlearned_after_restart(tmp_path):
+    async with session(tmp_path, criteria=True) as brain:
+        await seed(brain)
+        await feedback(brain)
+        clock = brain.clock
+    async with session(tmp_path, clock, criteria=True) as a, session(tmp_path, clock, criteria=True) as b:
+        clock.advance(hours=1)
+        ticks = await asyncio.gather(a.heartbeat_tick(SCOPE), b.heartbeat_tick(SCOPE))
+        for tick in ticks:
+            report = tick["memory"]["priority"]["criteria"]
+            assert report["required_lead"] == 0.035 and report["favorable"] == 1
+        before = await a.store.get_expectation_state(SCOPE)
+        assert len(before["private_outcomes"]) == 1
+        await a.preview_proactive(SCOPE, variants=[{"name": "tomorrow", "hours_ahead": 24}])
+        await rest(b)
+        assert await a.store.get_expectation_state(SCOPE) == before
+        assert "criteria" not in (await a.heartbeat_tick("other"))["memory"]["priority"]
+    async with session(tmp_path, clock, criteria=True) as brain:
+        assert (await rest(brain))["criteria"]["required_lead"] == 0.035
+        source = await brain.memory_source(SCOPE, source_id="freshM")
+        await brain.interpret_memory(SCOPE, interpretation=MemoryInterpretation(
+            source_id="freshM", source_revision=source["source"]["revision"], expected_version=1,
+            interpretation_id="withdraw", meaning_id=None, zone="emotional",
+        ))
+        report = (await rest(brain))["criteria"]
+        assert report["required_lead"] == 0.05 and report["last_outcome"] is None
+        assert "private_outcomes" not in await brain.store.get_expectation_state(SCOPE)
+
+
+@pytest.mark.parametrize("case", ["same_time", "missing", "two_on_one_side", "boundary", "no_choice", "split"])
+async def test_incomplete_or_ambiguous_credit_has_no_effect(tmp_path, case):
+    async with session(tmp_path, criteria=True) as brain:
+        await seed(brain, 0.8 if case == "no_choice" else 0.9, 0.8 if case == "no_choice" else 0.6)
+        if case in ("missing", "split"):
+            brain.clock.advance(minutes=1)
+            await event(brain, "freshE", "Мы перенесли вечернее чтение.", 0.95)
+            if case == "split":
+                await rest(brain)
+                brain.clock.advance(minutes=1)
+                await event(brain, "freshM", "Мы перенесли утреннее чтение.", 0.2)
+        else:
+            await feedback(brain, 0.57 if case == "boundary" else 0.9, later=case != "same_time")
+            if case == "two_on_one_side":
+                await event(brain, "extra", "Мы закрыли вечернее чтение.", 0.9)
+        report = (await rest(brain))["criteria"]
+        assert report["last_outcome"] is None and report["required_lead"] == 0.05
+
+
+async def test_disable_does_not_prevent_removal_of_invalidated_lessons(tmp_path):
+    async with session(tmp_path, criteria=True) as brain:
+        await seed(brain)
+        await feedback(brain)
+        assert (await rest(brain))["criteria"]["favorable"] == 1
+        clock = brain.clock
+    async with session(tmp_path, clock) as brain:
+        await retract(brain, "privateE")
+        choice = await rest(brain)
+        assert "criteria" not in choice
+        state = await brain.store.get_expectation_state(SCOPE)
+        assert "private_outcomes" not in state and "private_comparison" not in state
+
+
+async def test_reset_during_feedback_drops_both_the_choice_and_its_lesson(tmp_path, monkeypatch):
+    async with session(tmp_path, criteria=True) as brain:
+        await seed(brain)
+        await feedback(brain)
+        commit = brain.store.commit_expectation_state
+        intercepted = False
+
+        async def interrupt(scope, payload, **kw):
+            nonlocal intercepted
+            if not intercepted and payload.get("private_outcomes"):
+                intercepted = True
+                await brain.clear_expectations(SCOPE)
+            return await commit(scope, payload, **kw)
+
+        monkeypatch.setattr(brain.store, "commit_expectation_state", interrupt)
+        choice = await rest(brain)
+        assert intercepted and choice["status"] == "none" and "criteria" not in choice
+        state = await brain.store.get_expectation_state(SCOPE) or {}
+        assert not {"private_outcomes", "private_comparison", "private_priority"} & state.keys()

@@ -24,3 +24,5 @@ The MCP decision tool omits a memory packet containing private deliberation, inc
 ## Reproduce
 
 Run `python examples/memory_priority.py` with the package installed. Ten synthetic histories use fixed clocks, an isolated SQLite database per run, and explicit emotional appraisals. They include exchanged ratings and subjects, exact and near ties, a return to an earlier interest, an independent release, and a disabled control. Source names are labels only. The exact tie uses a calibrated input to offset differences in state. The result tests a bounded decision rule, not the subjective experience of a person.
+
+See [a personal margin](memory-criteria.md) for the optional experiment with later paired appraisals.

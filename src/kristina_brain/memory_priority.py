@@ -8,18 +8,18 @@ Row = dict[str, Any]
 MIN_LEAD = 0.05
 
 
-def _rank(scores: dict[str, float]) -> Row:
+def _rank(scores: dict[str, float], lead_required: float = MIN_LEAD) -> Row:
     ranked = sorted(scores.values(), reverse=True)
     if not ranked:
         return {"status": "none", "selected": None, "lead": None}
     gap = round(ranked[0] - ranked[1], 8) if len(ranked) > 1 else None
-    if gap is not None and gap <= MIN_LEAD:
+    if gap is not None and gap <= lead_required:
         return {"status": "unresolved", "selected": None, "lead": gap}
     winner = next(key for key, value in scores.items() if value == ranked[0])
     return {"status": "selected", "selected": winner, "lead": gap}
 
 
-def choose(records: list[Row]) -> Row:
+def choose(records: list[Row], *, lead_required: float = MIN_LEAD) -> Row:
     """Use the last accepted evaluations. Arrival order and time confer no bonus."""
     scores = {}
     control = {}
@@ -34,9 +34,9 @@ def choose(records: list[Row]) -> Row:
         score = round(decision["score"] - decision["experience"], 8)
         if decision["without_experience"] == "intend":
             control[key] = score
-    result = _rank(scores)
+    result = _rank(scores, lead_required)
     return {
         **result, "scores": scores,
         "postponed": sorted(k for k in scores if k != result["selected"]),
-        "without_experience": _rank(control),
+        "without_experience": _rank(control, lead_required),
     }
