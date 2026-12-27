@@ -107,6 +107,8 @@ async def _assert_proactive_single_winner(case: unittest.TestCase, store: Any) -
     engine = BrainEngine(store, profile=_profile(), clock=clock)
     await engine.start()
     try:
+        # Supply the same independent impulse to every contender.
+        await engine.apply_experience(scope_id=scope, reaction="curiosity")
         ticks = await asyncio.gather(
             *[
                 engine.heartbeat_tick(scope, commit_proactive_send=True)

@@ -13,8 +13,11 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import AutonomousCore
+from . import AutonomousCore, timing
+from .conditions import before_wake
+from .outlook import advance_outlook
 from .panel import render
+from .room import VirtualRoom
 
 Row = dict[str, Any]
 
@@ -134,6 +137,9 @@ class Scheduler:
             period = timedelta(seconds=state["interval"])
             skipped = (now - due) // period
             # No invented observations or sleeps during downtime. Evolve once at the real time.
+            record = await self.db.outlook()
+            check = await before_wake(self.db, record, now)
+            time_check = await timing.before_wake(self.db, record, now, check)
             sample = await self.core._heartbeat(seq=state["ticks"] + 1)
             sample.update(at=now.isoformat(), missed=skipped, session=state["sessions"], seq=state["ticks"] + 1)
             state["missed"] += skipped
@@ -143,6 +149,8 @@ class Scheduler:
             if sample["sleep"]:
                 state["sleeps"] += 1
                 state["last_sleep"] = sample["at"]
+                state["last_consolidation"] = dict(sample["consolidation"], at=sample["at"])
+            await advance_outlook(self.db, state, sample, self.core._brain.profile.night_hours, record, check, time_check)
             await self.db.log_tick(state["ticks"], sample)
             await self.db.save_runtime(state)
             return sample
@@ -164,6 +172,7 @@ async def serve(
     interval: int,
     zone: str,
     *,
+    room: VirtualRoom | None = None,
     limit: int | None = None,
     report: Callable[[Row], None] | None = None,
 ) -> None:
@@ -181,7 +190,7 @@ async def serve(
     loop = asyncio.get_running_loop()
     stop = asyncio.Event()
     with owner(path):
-        async with AutonomousCore(path) as core:
+        async with AutonomousCore(path, room=room) as core:
             scheduler = Scheduler(core)
             await scheduler.begin(interval, zone)
             count = 0
