@@ -10,6 +10,7 @@ from ..revisit import FOCUS_LIFETIME, REST
 from .mock import Observation
 from .return_choice import compare
 from .significance import _candidate, _verified
+from .spatial import recall
 from .store import Journal
 
 if TYPE_CHECKING:
@@ -26,11 +27,19 @@ async def note_absence(db: Journal, event: Observation, now: datetime) -> None:
         return
     uid = event.availability.event_id
     scene = await db.object_scene(uid)
+    previous = await db.object_search()
     if (not scene or len(scene["objects"]) < 2 or not await db.latest_scene_is(uid, scene["revision"])
-            or (await db.object_search()).get("scene") == uid):
+            or previous.get("scene") == uid):
         return
     entry = await db.get_memory_entry(db.scope, "mock." + event.id)
     if entry:
+        if previous:
+            original = await db.inspection(previous["scene"])
+            pending = original.get("retry", {})
+            if pending.get("status") in ("pending", "planned", "miss"):
+                pending.update(status="cancelled", reason="scene_changed", at=now.isoformat())
+                pending.pop("next_place", None)
+                await db.save_inspection(previous["scene"], original)
         await db.save_object_search(dict(scene=uid, first=scene["revision"], signal=event.id,
                                          revision=entry["source"]["revision"], at=now.isoformat(),
                                          status="waiting", reason="rest", spent=0.0))
@@ -47,8 +56,8 @@ async def _save(db: Journal, record: Row, status: str, reason: str, **details: A
     return _view(updated, True)
 
 
-async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str | None, at: datetime) -> Row:
-    hint = await db.prior_place(subject, since, record["first"])
+async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str | None, at: datetime, room: str | None = None) -> Row:
+    hint = await db.prior_place(subject, since, record["first"], place)
     if hint:
         uid, revision = hint
         prior = await _verified(db, uid, revision, at)
@@ -60,7 +69,10 @@ async def _lookup(db: Journal, subject: str, since: int, record: Row, place: str
                 return {}
         if (prior and subject in prior[1].get("objects", []) and prior[1].get("place")
                 and prior[1]["place"] != place):
-            return dict(place=prior[1]["place"], source=uid)
+            original = prior[1]["place"]
+            if room is None:
+                return dict(place=original, source=uid)
+            return await recall(db, subject, room, uid, original, revision, record["first"], place, at)
     return {}
 
 
@@ -94,9 +106,11 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
         return await _save(db, record, "abstain", "too_costly", **fields)
     if record["status"] != "planned":
         return await _save(db, record, "planned", "preference", planned_at=now.isoformat(), **fields)
-    hint = await _lookup(db, subject, since, record, result["scene_place"], result["scene_at"])
+    hint = await _lookup(db, subject, since, record, result["scene_place"], result["scene_at"],
+                         core.room.room_id if core.room else None)
     await brain.homeostasis.save_state(db.scope, budget)
-    return await _save(db, record, "searched", "remembered_place" if hint else "no_trace",
+    reason = "remembered_place" if "place" in hint else "unconfirmed" if hint else "no_trace"
+    return await _save(db, record, "searched", reason,
                        spent=round(before - after, 8), before=before, after=after, **fields, **hint)
 
 

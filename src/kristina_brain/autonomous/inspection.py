@@ -14,12 +14,32 @@ if TYPE_CHECKING:
 
 Row = dict[str, Any]
 INSPECT_COST = 0.035
-PUBLIC = ("status", "reason", "subject", "visits", "next_place", "spent", "focus", "gain", "cost", "novelty_readiness")
+PUBLIC = ("status", "reason", "subject", "visits", "next_place", "spent", "focus", "gain", "cost", "novelty_readiness", "spatial")
 TERMINAL = {"found", "redirected", "stopped", "cancelled", "exhausted"}
 
 
 def _view(state: Row, *, changed: bool = False, debited: float = 0.0) -> Row:
     return dict({k: state[k] for k in PUBLIC if k in state}, changed=changed, debited=debited)
+
+
+async def verify(core: AutonomousCore, state: Row, record: Row, memory: Row, fast: Row,
+                 now: datetime, opportunity: Row, *, sleeping: bool) -> Row:
+    """Recheck the scene, the original preference and its spatial sources before either pass."""
+    room, db, subject = core.room, core._db, record["subject"]
+    if room is None:
+        return dict(status="cancelled", reason="context_changed")
+    if (state["room"] != room.room_id or record.get("room", room.room_id) != room.room_id
+            or state["revision"] != record["revision"]
+            or state["subject"] != subject or state["hint"] != record["place"]):
+        return dict(status="cancelled", reason="context_changed")
+    check = await assess(db, record, memory, fast, now, opportunity, sleeping=sleeping)
+    if "status" in check:
+        return check
+    hint = await _lookup(db, subject, check["since"], record, check["scene_place"], check["scene_at"], record.get("room"))
+    if (hint.get("place") != state["hint"] or hint.get("source") != record["source"]
+            or hint.get("spatial") != state.get("spatial") or hint.get("episodes") != record.get("episodes")):
+        return dict(status="cancelled", reason="unverified_hint")
+    return check
 
 
 async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
@@ -29,6 +49,10 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
     if room is None or search.get("debited"):
         return idle
     record = await db.object_search()
+    if (record.get("reason") == "unconfirmed" and search["status"] == "searched"
+            and record.get("room") == room.room_id):
+        return _view(dict(status="stopped", reason="unconfirmed", subject=record["subject"],
+                          spatial=record["spatial"], visits=[], spent=0.0))
     if record.get("reason") != "remembered_place" or record.get("status") != "searched":
         return idle
     scene, subject = record["scene"], record["subject"]
@@ -39,7 +63,9 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
         if search["status"] != "searched":
             return idle
         state = dict(room=room.room_id, scene=scene, revision=record["revision"], subject=subject,
-                     hint=record["place"], visits=[], spent=0.0)
+                     signal=record["signal"], hint=record["place"], visits=[], spent=0.0)
+        if "spatial" in record:
+            state["spatial"] = record["spatial"]
 
     async def save(status: str, reason: str, *, debit: float = 0.0, **fields: Any) -> Row:
         updated = dict(state, status=status, reason=reason, at=now.isoformat())
@@ -48,17 +74,11 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
         await db.save_inspection(scene, updated)
         return _view(updated, changed=True, debited=debit)
 
-    if (state["room"] != room.room_id or state["revision"] != record["revision"]
-            or state["subject"] != subject or state["hint"] != record["place"]):
-        return await save("cancelled", "context_changed")
-    check = await assess(db, record, memory, fast, now, opportunity, sleeping=sleeping)
+    check = await verify(core, state, record, memory, fast, now, opportunity, sleeping=sleeping)
     if check.get("status") == "waiting":
         return _view(dict(state, status="waiting", reason=check["reason"]))
     if "status" in check:
         return await save("cancelled", check["reason"])
-    hint = await _lookup(db, subject, check["since"], record, check["scene_place"], check["scene_at"])
-    if not hint or hint["source"] != record["source"] or hint["place"] != state["hint"]:
-        return await save("cancelled", "unverified_hint")
     if "at" in state and now < datetime.fromisoformat(state["at"]) + timedelta(minutes=1):
         return _view(dict(state, status="waiting", reason="pending"))
 
@@ -79,7 +99,10 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime,
     excluded = {check["scene_place"], *(v["place"] for v in visits)}
     remaining = [place for place in PLACES if place not in excluded]
     if not remaining:
-        return await save("exhausted", "no_places")
+        return await save("exhausted", "no_places", retry=dict(
+            status="pending", reason="rest", subject=subject, hint=state["hint"], visits=[], spent=0.0,
+            age_minutes=0, at=now.isoformat(),
+        ))
     place = state["hint"] if not visits else remaining[0]
     if place not in remaining or state.get("next_place", place) != place:
         return await save("cancelled", "unknown_place")
