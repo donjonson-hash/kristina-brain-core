@@ -27,3 +27,5 @@ The private report `memory.priority.criteria` includes the margin, counts, lates
 ## Reproduce
 
 Run `python examples/memory_criteria.py`. Thirteen synthetic histories cover 79 quiet ticks. The matched pair uses calibrated inputs to obtain identical final scores. Separate runs hold the later observations fixed while reversing the initial choice. Three control runs use stage 08 with no adaptation. All histories use fresh SQLite files, scripted appraisals, a fixed clock and no language model. Tests in `tests/test_memory_priority.py` also cover concurrent decisions, withdrawal, split observations, a reset during commit, restart and separation by relationship.
+
+See [what followed a pause](memory-pause.md) for the optional records of declines and unresolved choices.

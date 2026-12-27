@@ -70,8 +70,8 @@ class PersonaProfile:
     proactive_threshold: float = 0.62
     proactive_cooldown_seconds: int = 7200
     enable_slow_modes_in_decisions: bool = False  # Флаг активации влияния 12 медленных мод (вместо только shadow)
-    # Замкнутая петля самообучения (learning.py): награда из исходов проактивных
-    # сообщений, автоматический сон в тихие часы, влияние выученных синапсов на решение.
+    # Track confirmed contact windows and run automatic sleep during quiet hours.
+    # Only explicit training signals can update the bounded outreach weights.
     adaptive_learning: bool = False
     learning_reply_window_hours: float = 12.0
     learning_auto_sleep_interval_hours: float = 20.0
@@ -118,8 +118,23 @@ class PersonaProfile:
     memory_desire: bool = False
     memory_priority: bool = False
     memory_criteria: bool = False
+    memory_pause: bool = False
+    memory_timing: bool = False
+    memory_habit: bool = False
+    memory_preference: bool = False
+    memory_values: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.memory_values) is not bool or (self.memory_values and not self.memory_preference):
+            raise ValueError("memory_values requires a boolean and enabled memory_preference")
+        if type(self.memory_preference) is not bool or (self.memory_preference and not self.memory_habit):
+            raise ValueError("memory_preference requires a boolean and enabled memory_habit")
+        if type(self.memory_habit) is not bool or (self.memory_habit and not self.memory_timing):
+            raise ValueError("memory_habit requires a boolean and enabled memory_timing")
+        if type(self.memory_timing) is not bool or (self.memory_timing and not self.memory_pause):
+            raise ValueError("memory_timing requires a boolean and enabled memory_pause")
+        if type(self.memory_pause) is not bool or (self.memory_pause and not self.memory_criteria):
+            raise ValueError("memory_pause requires a boolean and enabled memory_criteria")
         if type(self.memory_criteria) is not bool or (self.memory_criteria and not self.memory_priority):
             raise ValueError("memory_criteria requires a boolean and enabled memory_priority")
         if type(self.memory_priority) is not bool or (self.memory_priority and not self.memory_desire):
@@ -249,6 +264,11 @@ class PersonaProfile:
             memory_desire=data.get("memory_desire", False),
             memory_priority=data.get("memory_priority", False),
             memory_criteria=data.get("memory_criteria", False),
+            memory_pause=data.get("memory_pause", False),
+            memory_timing=data.get("memory_timing", False),
+            memory_habit=data.get("memory_habit", False),
+            memory_preference=data.get("memory_preference", False),
+            memory_values=data.get("memory_values", False),
             memory_revisit=data.get("memory_revisit", False),
             memory_reflection=data.get("memory_reflection", False),
             memory_reappraisal=data.get("memory_reappraisal", False),
