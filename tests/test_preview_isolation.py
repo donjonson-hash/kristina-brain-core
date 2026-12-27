@@ -125,8 +125,8 @@ async def test_shared_game_night_leaves_contact_timeout_and_sleep_for_real_heart
     async with session(database, profile) as restarted:
         restarted.clock.advance(hours=5)
         live = await restarted.heartbeat_tick(pair, affect_scope=soul, game_hour=23)
-        assert live["learning"]["outcome"]["outcome"] == "ignored"
-        assert live["learning"]["auto_sleep"]["outcomes_used"] == 1
+        assert live["learning"]["outcome"]["outcome"] == "no_reply_in_window"
+        assert live["learning"]["auto_sleep"]["outcomes_used"] == 0
         assert (await restarted.store.get_proactive_contact(pair)).outcome == "ignored"
 
 

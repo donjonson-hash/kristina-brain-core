@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ..revisit import REST
-from . import retry
+from . import content, retry, verification
 from .inspection import INSPECT_COST, verify
 from .object_search import price
 from .return_choice import _readiness, compare
@@ -39,12 +39,8 @@ async def alternatives(db: Journal, record: Row, peer: tuple[str, int, list[str]
     if (not source or source[1].get("objects") != objects or source[1].get("place") != basis["scene_place"]
             or basis["scene_place"] not in PLACES):
         return None
-    head = (await db.availability_heads([uid])).get(uid)
-    if head:
-        entry = await db.get_memory_entry(db.scope, head)
-        event = await db.resolve_original(entry["source"]) if entry else None
-        if not event or event.get("availability") != dict(event_id=uid, available=True):
-            return None
+    if not await verification.available(db, uid):
+        return None
     anchor = await _candidate(db, record["subject"], basis["since"], record["first"], now)
     if not anchor:
         return None
@@ -89,6 +85,16 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
 
     def output(data: Row, debit: float = 0.0) -> tuple[Row, Row]:
         view = dict({k: data[k] for k in PUBLIC if k in data}, debited=debit)
+        history = data.get("history", [])
+        if data["status"] in PLANS:
+            projected = next(o["gain"] for o in data["options"] if o["subject"] == data["selected"])
+            view["content"] = dict(status="pending", subject=data["selected"], expected=projected, changed=False)
+        if data["status"] == "chosen" and history:
+            last = history[-1]
+            result = last.get("reading") or dict(status="unavailable", subject=last["subject"])
+            view["content"] = content.view(result, debit > 0)
+            if "verification" in last:
+                view["verification"] = verification.view(last["verification"])
         follow = pending if pending["status"] in retry.FINAL else dict(pending, status="waiting", reason="competition")
         return view, retry._view(follow)
 
@@ -105,8 +111,16 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
         return output(state)
     if pending["status"] == "cancelled":
         return await save("cancelled", "context_changed")
-    if previous == "chosen" and (not state["deferred"] or now - datetime.fromisoformat(state["at"]) < REST):
-        return output(state)
+    if previous == "chosen":
+        report = state["history"][-1].get("verification", {})
+        if report.get("status") in verification.ACTIVE:
+            progress = await verification.advance(core, original, record, memory, fast, now, opportunity, sleeping=sleeping)
+            if progress.get("reason") != "expired":
+                view, follow = output(state)
+                view["verification"] = progress
+                return view, follow
+        if not state["deferred"] or now - datetime.fromisoformat(state["at"]) < REST:
+            return output(state)
     context = await db.get_expectation_state(db.scope) or {}
     peer = await db.peer_scene(context.get("scene_cleared_at", 0), record["first"])
     current = await db.object_scene(scene)
@@ -129,6 +143,22 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
     if target not in done:
         options.append(dict(subject=target, kind="retry", gain=retry.discounted(basis["gain"], elapsed, 0)))
     options = [o for o in options if o["subject"] not in done]
+    readings = {}
+    anchors = {}
+    for option in options:
+        subject = option["subject"]
+        prior = await content.priors(db, room.room_id, subject, basis["since"], record["first"], basis["scene_at"])
+        if prior is None:
+            return await save("cancelled", "incomplete")
+        readings[subject] = prior
+        anchors[subject] = option["gain"]
+        if prior:
+            option["gain"] = content.estimate(option["gain"], prior)
+            if option["kind"] == "explore":
+                option["kind"] = "return"
+    refs = {s: [r["scene"] for r in rows] for s, rows in readings.items() if rows}
+    if previous in PLANS and refs != state.get("reading_refs", {}):
+        return await save("cancelled", "context_changed")
     subjects = [o["subject"] for o in options]
     quote = await price(core, fast, now, INSPECT_COST)
     if quote is None:
@@ -137,7 +167,8 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
     for option in options:
         option["cost"] = cost
     selected, reason = select(options)
-    details: Row = dict(options=options, selected=selected, sources=sources, deferred=[s for s in subjects if s != selected])
+    details: Row = dict(options=options, selected=selected, sources=sources, reading_refs=refs,
+                        deferred=[s for s in subjects if s != selected])
     if not selected:
         details["deferred"] = []
         return await save("abstain", reason, **details)
@@ -149,6 +180,7 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
         return output(dict(state, status="waiting", reason="pending"))
 
     place = original["hint"] if selected == target else basis["scene_place"]
+    forecast = next(o["gain"] for o in options if o["subject"] == selected)
     seen = list(room.inspect(place))
     observed = selected in seen
     debit = round(before - after, 8)
@@ -158,6 +190,13 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
         pending.update(status="found" if observed else "released", reason="observed" if observed else "single_check",
                        spent=debit, visits=[visit], at=now.isoformat())
     done = [*done, selected]
-    history = [*state.get("history", []), dict(subject=selected, at=now.isoformat(), planned_at=state["at"],
-                                               place=place, observed=observed, debit=debit)]
+    action: Row = dict(subject=selected, at=now.isoformat(), planned_at=state["at"], place=place,
+                       observed=observed, debit=debit, forecast=forecast)
+    if observed:
+        result = await content.evaluate(core, selected, forecast, readings[selected], fast["state"], anchors[selected])
+        if result["status"] == "evaluated":
+            action["reading"] = result
+    history = [*state.get("history", []), action]
+    if report := verification.notice(history):
+        action["verification"] = report
     return await save("chosen", reason, debit=debit, observed=observed, history=history, **details)

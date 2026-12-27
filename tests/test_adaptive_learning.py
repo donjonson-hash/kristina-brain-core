@@ -1,5 +1,4 @@
-"""Closed-loop self-learning (learning.py): outcome rewards, credit assignment,
-automatic sleep, and learned synapses steering the proactive decision."""
+"""Contact observations, independent sleep and explicitly directed plasticity."""
 
 from __future__ import annotations
 
@@ -21,11 +20,9 @@ from kristina_brain.autonomy import DesireEngine
 from kristina_brain.control_plane import create_control_plane_app
 from kristina_brain.learning import (
     AFFINITY_GAIN,
-    IGNORED_REWARD,
     OUTREACH_PATH_SYNAPSES,
     LearningState,
     outreach_multiplier,
-    reply_reward,
 )
 from kristina_brain.neuro import DEFAULT_SYNAPSE_WEIGHTS
 from kristina_brain.postgres_store import create_state_store
@@ -68,23 +65,12 @@ async def _reply(eng: BrainEngine, scope: str, reaction: str, intensity: float =
             source_quote="ответ",
             interest_action="keep",
             topic="t",
-            reflection="",
+            reflection="Observation for the contact test",
         ),
     )
 
 
 # -- pure functions ---------------------------------------------------------------------
-
-
-def test_reply_reward_shape() -> None:
-    fast_warm = reply_reward("warmth", 1.0, 0.1, 12.0)
-    slow_warm = reply_reward("warmth", 1.0, 11.0, 12.0)
-    assert 0.9 < fast_warm <= 1.0
-    assert 0.0 < slow_warm < fast_warm
-    assert reply_reward("frustration", 1.0, 0.1, 12.0) == -1.0
-    assert reply_reward("frustration", 1.0, 0.1, 12.0) == reply_reward("frustration", 1.0, 11.0, 12.0)
-    assert reply_reward("neutral", 0.5, 1.0, 12.0) > 0.0
-    assert reply_reward("unknown", 1.0, 0.1, 12.0) == 0.0
 
 
 def test_outreach_multiplier_is_neutral_until_trained_and_bounded() -> None:
@@ -97,13 +83,10 @@ def test_outreach_multiplier_is_neutral_until_trained_and_bounded() -> None:
     assert outreach_multiplier(down, DEFAULT_SYNAPSE_WEIGHTS, 0.15) == 0.85
 
 
-def test_desire_engine_applies_multiplier_only_to_outreach() -> None:
+def test_contact_gap_and_old_scores_cannot_manufacture_an_urge_to_write() -> None:
     state = {"energy": 0.6, "curiosity": 0.6, "loneliness": 0.4, "creativity": 0.5, "happiness": 0.6}
-    base = DesireEngine().calculate(state, {})
-    boosted = DesireEngine().calculate(state, {"learned_outreach_multiplier": 1.1})
-    for k in ("talk", "share", "ask"):
-        assert boosted[k] == pytest.approx(min(1.0, base[k] * 1.1))
-    assert boosted["be_alone"] == base["be_alone"]
+    base = DesireEngine().calculate(state)
+    assert DesireEngine().calculate(state, {"hours_since_contact": 72, "learned_outreach_multiplier": 1.15}) == base
 
 
 def test_profile_validates_learning_settings() -> None:
@@ -135,41 +118,31 @@ async def test_disabled_by_default_changes_nothing(tmp_path: Path) -> None:
         await eng.shutdown()
 
 
-# -- outcome rewards --------------------------------------------------------------------
+# -- contact observations ---------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_warm_reply_is_rewarded_exactly_once(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reaction", ["warmth", "frustration", "concern", "neutral", "curiosity"])
+@pytest.mark.parametrize("minutes", [1, 719])
+async def test_reply_is_observed_once_without_scoring(tmp_path: Path, reaction: str, minutes: int) -> None:
     eng, clock = await _engine(tmp_path)
     try:
-        await _send_proactive(eng, "u:warm")
-        clock.advance(hours=1)
-        first = await _reply(eng, "u:warm", "warmth", 0.9)
-        assert first["learning_outcome"]["outcome"] == "replied"
-        assert first["learning_outcome"]["reward"] > 0.8
-        clock.advance(minutes=5)
-        second = await _reply(eng, "u:warm", "warmth", 0.9)
-        assert second["learning_outcome"] is None  # only the first reply after the message counts
-        status = await eng.get_learning_status("u:warm")
-        assert status["pending_outcomes"] == 1
+        scope = "u:response"
+        await _send_proactive(eng, scope)
+        clock.advance(minutes=minutes)
+        first = await _reply(eng, scope, reaction, 0.9)
+        assert first["learning_outcome"] == {"outcome": "replied", "reward": 0.0, "pending_rewards": 0}
+        assert first["fast_state"]["recent_experiences"][-1]["reaction"] == reaction
+        clock.advance(minutes=1)
+        assert (await _reply(eng, scope, reaction))["learning_outcome"] is None
+        status = await eng.get_learning_status(scope)
+        assert status["pending_outcomes"] == 0 and len(status["recent_outcomes"]) == 1
     finally:
         await eng.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_irritated_reply_is_negative(tmp_path: Path) -> None:
-    eng, clock = await _engine(tmp_path)
-    try:
-        await _send_proactive(eng, "u:angry")
-        clock.advance(minutes=10)
-        res = await _reply(eng, "u:angry", "frustration", 0.9)
-        assert res["learning_outcome"]["reward"] < -0.9
-    finally:
-        await eng.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_no_reply_within_window_counts_as_ignored_once(tmp_path: Path) -> None:
+async def test_timeout_is_observed_once_without_guessing_why(tmp_path: Path) -> None:
     eng, clock = await _engine(tmp_path, learning_reply_window_hours=6.0)
     try:
         await _send_proactive(eng, "u:silent")
@@ -177,45 +150,46 @@ async def test_no_reply_within_window_counts_as_ignored_once(tmp_path: Path) -> 
         assert (await eng.heartbeat_tick("u:silent"))["learning"]["outcome"] is None  # window still open
         clock.advance(hours=4)
         hb = await eng.heartbeat_tick("u:silent")
-        assert hb["learning"]["outcome"] == {"outcome": "ignored", "reward": IGNORED_REWARD, "pending_rewards": 1}
+        assert hb["learning"]["outcome"] == {"outcome": "no_reply_in_window", "reward": 0.0, "pending_rewards": 0}
         assert (await eng.heartbeat_tick("u:silent"))["learning"]["outcome"] is None
         late = await _reply(eng, "u:silent", "warmth")
-        assert late["learning_outcome"] is None  # already judged as ignored
+        assert late["learning_outcome"] is None  # the observation window has closed
     finally:
         await eng.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_proactive_send_marks_outreach_pathway_eligible(tmp_path: Path) -> None:
-    eng, _ = await _engine(tmp_path)
+async def test_time_alone_does_not_raise_loneliness(tmp_path: Path) -> None:
+    eng, clock = await _engine(tmp_path)
     try:
-        await _send_proactive(eng, "u:credit")
-        _, synapses, _ = await eng.synapses._load_circuit("u:credit")
-        traces = {k: synapses[k].eligibility_trace for k in OUTREACH_PATH_SYNAPSES}
-        assert traces["sensor_silence_window->inter_rapport_drive"] > 0.5
-        assert traces["inter_rapport_drive->gate_proactive_outreach"] > 0.5
+        await _send_proactive(eng, "u:pause")
+        before = (await eng.emotions.get_emotional_state("u:pause"))["state"]
+        clock.advance(hours=9)
+        await eng.heartbeat_tick("u:pause")
+        after = (await eng.emotions.get_emotional_state("u:pause"))["state"]
+        assert after["loneliness"] == before["loneliness"]
     finally:
         await eng.shutdown()
 
 
-# -- automatic sleep and its effect on the decision ----------------------------------------
-
-
 @pytest.mark.asyncio
-async def test_auto_sleep_learns_from_rewards_and_raises_outreach(tmp_path: Path) -> None:
+@pytest.mark.parametrize("reaction", [None, "warmth", "frustration"])
+async def test_auto_sleep_remains_available_without_social_reward(tmp_path: Path, reaction: str | None) -> None:
     eng, clock = await _engine(tmp_path)
     try:
         scope = "u:learner"
         await _send_proactive(eng, scope)
         clock.advance(minutes=20)
-        await _reply(eng, scope, "warmth", 1.0)
-
+        if reaction:
+            await _reply(eng, scope, reaction, 1.0)
+        # Let a creative experience affect sleep even in the no-input arm.
+        await eng.apply_experience(scope_id=scope, reaction="curiosity", mode_deltas={"creativity_357": 0.45})
         clock.set_utc(NIGHT)
         hb = await eng.heartbeat_tick(scope)
         sleep = hb["learning"]["auto_sleep"]
-        assert sleep["ran"] is True and sleep["outcomes_used"] == 1 and sleep["reward_signal"] > 0.8
-        assert sleep["synapses_adjusted"] >= 2
-        assert all(sleep["synapse_deltas"][k] > 0 for k in OUTREACH_PATH_SYNAPSES if k in sleep["synapse_deltas"])
+        assert sleep["ran"] and sleep["outcomes_used"] == 0 and sleep["reward_signal"] == 0.0
+        assert sleep["synapses_adjusted"] == 0 and not sleep["synapse_deltas"]
+        assert sleep["report"]["dream_seed"] and sleep["modes_drifted"] > 0
         # The full report rides along, so a client can tell the night's dream without a second sleep.
         assert sleep["report"]["scope_id"] == scope and "dream_seed" in sleep["report"]
         assert sleep["report"]["synapse_deltas"] == sleep["synapse_deltas"]
@@ -226,7 +200,7 @@ async def test_auto_sleep_learns_from_rewards_and_raises_outreach(tmp_path: Path
         clock.set_utc(datetime(2026, 12, 2, 12, 0, tzinfo=UTC))
         day = await eng.heartbeat_tick(scope)
         assert "auto_sleep" not in day["learning"]  # never sleeps outside quiet hours
-        assert day["learning"]["outreach_multiplier"] > 1.0
+        assert day["learning"]["outreach_multiplier"] == 1.0
         status = await eng.get_learning_status(scope)
         assert status["pending_outcomes"] == 0 and status["last_auto_sleep_at"] == NIGHT.isoformat()
     finally:
@@ -234,24 +208,26 @@ async def test_auto_sleep_learns_from_rewards_and_raises_outreach(tmp_path: Path
 
 
 @pytest.mark.asyncio
-async def test_ignored_messages_teach_restraint(tmp_path: Path) -> None:
-    eng, clock = await _engine(tmp_path, learning_reply_window_hours=2.0, proactive_cooldown_seconds=0)
+@pytest.mark.parametrize("score", [-0.4, 0.9])
+async def test_legacy_contact_scores_never_reach_new_sleep(tmp_path: Path, score: float) -> None:
+    eng, clock = await _engine(tmp_path)
     try:
-        scope = "u:ignorer"
-        await _send_proactive(eng, scope)
-        clock.advance(hours=3)
-        await eng.heartbeat_tick(scope)  # judged as ignored
+        scope = "u:migrated"
+        old = {"reward_sum": score, "reward_count": 1, "recent_outcomes": [{"reward": score}]}
+        assert await eng.store.commit_learning_state(scope, old, expected_rev=0)
+        await eng.pulse_synapses(scope, {"sensor_warmth": 1.0, "sensor_silence_window": 1.0})
         clock.set_utc(NIGHT)
-        sleep = (await eng.heartbeat_tick(scope))["learning"]["auto_sleep"]
-        assert sleep["reward_signal"] == IGNORED_REWARD
-        clock.set_utc(datetime(2026, 12, 2, 12, 0, tzinfo=UTC))
-        assert (await eng.heartbeat_tick(scope))["learning"]["outreach_multiplier"] < 1.0
+        result = (await eng.heartbeat_tick(scope))["learning"]["auto_sleep"]
+        assert result["reward_signal"] == 0 and not result["synapse_deltas"]
+        stored = await eng.store.get_learning_state(scope)
+        assert stored and stored["reward_count"] == stored["reward_sum"] == 0
+        assert stored["recent_outcomes"] == old["recent_outcomes"]
     finally:
         await eng.shutdown()
 
 
 @pytest.mark.asyncio
-async def test_failed_consolidation_restores_rewards(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_failed_consolidation_releases_sleep_slot_and_preserves_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     eng, clock = await _engine(tmp_path)
     try:
         scope = "u:fail"
@@ -269,7 +245,8 @@ async def test_failed_consolidation_restores_rewards(tmp_path: Path, monkeypatch
             "error": "consolidation_failed",
         }
         status = await eng.get_learning_status(scope)
-        assert status["pending_outcomes"] == 1 and status["last_auto_sleep_at"] is None
+        assert status["pending_outcomes"] == 0 and status["last_auto_sleep_at"] is None
+        assert status["recent_outcomes"][0]["outcome"] == "replied"
     finally:
         await eng.shutdown()
 
@@ -339,7 +316,7 @@ def test_learning_status_through_the_multitenant_gateway(tmp_path: Path) -> None
         store = AsyncSQLiteStateStore(db)
         await store.initialize()
         try:
-            st = LearningState(reward_sum=1.5, reward_count=3)
+            st = LearningState(last_auto_sleep_at=NIGHT.isoformat())
             assert await store.commit_learning_state("t$acme$u:1", st.to_dict(), expected_rev=0)
         finally:
             await store.close()
@@ -354,21 +331,21 @@ def test_learning_status_through_the_multitenant_gateway(tmp_path: Path) -> None
         own = client.get("/v1/learning/u:1", headers={"X-API-Key": acme})
         assert own.status_code == 200, own.text
         assert own.json()["scope_id"] == "u:1"  # internal t$acme$ prefix is stripped
-        assert own.json()["pending_outcomes"] == 3 and own.json()["pending_reward_mean"] == 0.5
+        assert own.json()["last_auto_sleep_at"] == NIGHT.isoformat()
 
         other = client.get("/v1/learning/u:1", headers={"X-API-Key": beta})
-        assert other.status_code == 200 and other.json()["pending_outcomes"] == 0
+        assert other.status_code == 200 and other.json()["last_auto_sleep_at"] is None
 
         spoof = client.get("/v1/learning/t$acme$u:1", headers={"X-API-Key": beta})
         assert spoof.status_code == 403
         assert client.get("/v1/learning/t$acme$u:1").status_code == 403
 
 
-# -- forgetting ---------------------------------------------------------------------------
+# -- long runs and explicit training ---------------------------------------------------------------------------
 
 
 async def _days(eng: BrainEngine, clock: FixedClock, scope: str, first: int, count: int, *, warm: bool) -> list[float]:
-    """One confirmed message a day, answered warmly or ignored, then a night of learning."""
+    """One confirmed message a day, with or without a reply, then a night of sleep."""
     seen: list[float] = []
     for day in range(first, first + count):
         clock.set_utc(NOON + timedelta(days=day))
@@ -384,45 +361,33 @@ async def _days(eng: BrainEngine, clock: FixedClock, scope: str, first: int, cou
 
 
 @pytest.mark.asyncio
-async def test_a_person_who_falls_silent_is_noticed_within_two_weeks(tmp_path: Path) -> None:
+async def test_four_weeks_of_replies_then_two_weeks_of_silence(tmp_path: Path) -> None:
     eng, clock = await _engine(tmp_path, learning_reply_window_hours=3.0)
     try:
         warm = await _days(eng, clock, "u:changed", 0, 28, warm=True)
         silent = await _days(eng, clock, "u:changed", 28, 14, warm=False)
-        assert warm[-1] == 1.15
-        assert silent[-1] <= warm[-1] - 0.05
+        assert warm + silent == [1.0] * 42
+        weights = await eng.synapses.synapse_weights("u:changed")
+        for key in OUTREACH_PATH_SYNAPSES:
+            assert weights[key] == DEFAULT_SYNAPSE_WEIGHTS[key]
     finally:
         await eng.shutdown()
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shift", [0.1, 0.15, 0.3])
-async def test_weights_stop_where_the_profile_limit_is_reached(tmp_path: Path, shift: float) -> None:
+async def test_explicit_training_respects_weight_limits(tmp_path: Path, shift: float) -> None:
     eng, clock = await _engine(tmp_path, learning_max_outreach_shift=shift)
     try:
-        seen = await _days(eng, clock, "u:band", 0, 40, warm=True)
-        assert seen[-1] == pytest.approx(1.0 + shift)
+        for _ in range(12):
+            await eng.pulse_synapses("u:band", {"sensor_warmth": 0.95, "sensor_silence_window": 0.95})
+            await eng.run_sleep_consolidation("u:band", reward_signal=1.0)
+            clock.advance(hours=24)
         weights = await eng.synapses.synapse_weights("u:band")
+        assert outreach_multiplier(weights, DEFAULT_SYNAPSE_WEIGHTS, shift) == pytest.approx(1.0 + shift)
         for key in OUTREACH_PATH_SYNAPSES:
             base = DEFAULT_SYNAPSE_WEIGHTS[key]
             assert weights[key] <= base * (1.0 + shift / AFFINITY_GAIN) + 1e-9
-    finally:
-        await eng.shutdown()
-
-
-@pytest.mark.asyncio
-async def test_a_surplus_learned_before_the_limit_existed_is_cut_on_the_next_learning_night(tmp_path: Path) -> None:
-    eng, clock = await _engine(tmp_path)
-    try:
-        await eng.synapses.ensure_circuit("u:old")
-        for key in OUTREACH_PATH_SYNAPSES:
-            source, target = key.split("->")
-            await eng.synapses.register_custom_synapse(
-                "u:old", source_id=source, target_id=target, weight=0.97, plasticity=0.12
-            )
-        assert (await eng.get_learning_status("u:old"))["outreach_multiplier"] == 1.15
-        silent = await _days(eng, clock, "u:old", 0, 14, warm=False)
-        assert silent[-1] <= 1.10
     finally:
         await eng.shutdown()
 
@@ -443,15 +408,25 @@ async def test_a_manual_sleep_without_adaptive_learning_keeps_its_rule(tmp_path:
 
 
 @pytest.mark.asyncio
-async def test_a_limit_of_zero_mutes_the_shift_without_erasing_what_was_learned(tmp_path: Path) -> None:
-    eng, clock = await _engine(tmp_path)
+async def test_old_weights_are_preserved_but_cannot_steer_preview_or_live_decisions(tmp_path: Path) -> None:
+    eng, _ = await _engine(tmp_path)
     try:
-        assert (await _days(eng, clock, "u:muted", 0, 14, warm=True))[-1] > 1.1
-        eng.profile = _profile(learning_max_outreach_shift=0.0)
-        eng._forget_characters()
-        assert (await _days(eng, clock, "u:muted", 14, 2, warm=True))[-1] == 1.0
-        eng.profile = _profile()
-        eng._forget_characters()
-        assert (await eng.get_learning_status("u:muted"))["outreach_multiplier"] > 1.1
+        for scope, weight in (("u:high", 0.97), ("u:low", 0.12)):
+            await eng.synapses.ensure_circuit(scope)
+            for key in OUTREACH_PATH_SYNAPSES:
+                source, target = key.split("->")
+                await eng.synapses.register_custom_synapse(
+                    scope, source_id=source, target_id=target, weight=weight, plasticity=0.12
+                )
+        outcomes = []
+        for scope in ("u:high", "u:low"):
+            before = await eng.synapses.synapse_weights(scope)
+            preview = (await eng.preview_proactive(scope))["variants"][0]
+            tick = await eng.heartbeat_tick(scope)
+            assert (await eng.get_learning_status(scope))["outreach_multiplier"] == 1.0
+            assert tick["effective_decision"] == preview["effective_decision"]
+            assert await eng.synapses.synapse_weights(scope) == before
+            outcomes.append(tick["effective_decision"])
+        assert outcomes[0] == outcomes[1]
     finally:
         await eng.shutdown()

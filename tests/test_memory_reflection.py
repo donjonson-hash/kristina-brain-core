@@ -13,7 +13,9 @@ from kristina_brain.appraisal import Appraisal
 from kristina_brain.expectations import ExpectationConflict
 from kristina_brain.postgres_store import create_state_store
 
+# Put the proposal near the reflection boundary through intrinsic curiosity.
 PROFILE = replace(DEFAULT_PROFILE, timezone="UTC", memory_routing=True, memory_coordinator=True,
+                  traits=replace(DEFAULT_PROFILE.traits, openness=0.65),
                   memory_reappraisal=True, memory_reflection=True, proactive_threshold=0.35)
 FIRST = "Мы отменили вечернее чтение."
 UPDATE = "На самом деле мы не отменили вечернее чтение, а перенесли его в другой зал."
