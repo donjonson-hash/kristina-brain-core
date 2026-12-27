@@ -13,12 +13,15 @@ from uuid import uuid4
 
 from ..clock import ClockProvider, SystemClock
 from . import face34
+from .camera33 import Box
+from .continuity342 import Continuity
 from .live import owner
 from .mock import Sample
-from .vision33 import SCHEMA, Row, Vision
+from .pose3421 import Pose
+from .vision33 import GAP, SCHEMA, Row, Vision
 
 Vector = list[float]
-SAMPLES = 6
+SAMPLES = face34.VIEW_SIZE
 
 
 def label(value: str) -> str:
@@ -65,7 +68,11 @@ def profiles(db: sqlite3.Connection) -> dict[str, list[Vector]]:
     for row in db.execute("SELECT id,version,vectors FROM people"):
         if row["version"] != face34.VERSION:
             raise ValueError("Профиль записан другим алгоритмом. Нужна повторная регистрация.")
-        result[row["id"]] = json.loads(row["vectors"])
+        samples = json.loads(row["vectors"])
+        if (not isinstance(samples, list) or len(samples) not in
+                range(SAMPLES, face34.MAX_VIEWS * SAMPLES + 1, SAMPLES)):
+            raise ValueError("Повреждена группа образцов профиля.")
+        result[row["id"]] = samples
     return result
 
 
@@ -113,26 +120,56 @@ class PersonalVision(Vision):
 
     def __init__(self, db: sqlite3.Connection, device: int, clock: ClockProvider,
                  world: Path | None, signal: Callable[[str], str]):
+        self.continuity = Continuity()
         super().__init__(db, device, clock, world, signal)
         self.names = {r["id"]: r["name"] for r in db.execute("SELECT id,name FROM people")}
 
-    def feed(self, sample: Sample, t: float, who: str | None = None) -> list[Row]:
+    def interrupt(self) -> None:
+        self.continuity.end("interrupted", self.last)
+        super().interrupt()
+
+    def _visible_at_check(self, t: float, stable: bool) -> bool:
+        # Only reached on an actual match for the still-active profile.
+        if stable:
+            return True
+        if self.continuity.supported(t):
+            self.continuity.stats["assisted_checks"] += 1
+            return True
+        return False
+
+    def feed(self, sample: Sample, t: float, who: str | None = None, *,
+             reason: str | None = None, box: Box | None = None,
+             near_current: bool = False, pose: Pose | None = None) -> list[Row]:
         if not math.isfinite(t) or (self.last is not None and t <= self.last):
             raise ValueError("Время наблюдения должно возрастать.")
         if sample.quality != "single" or who not in self.names:
             who = None
         events: list[Row] = []
         if self.active is not None and who is not None and self.person != who:
+            self.continuity.end("profile_change", t)
             events.append(dict(event="change", id=self.active))
             self.interrupt()
+        if self.active is not None:
+            self.continuity.update(t, sample.quality, who is not None, reason, box,
+                                   near_current=near_current, pose=pose)
         if self.active is None and self.person != who:
             self.candidate = ""
             self.person = who
         if sample.quality == "single" and who is None:
-            # Unknown is neither evidence of absence nor an invitation to borrow a profile.
-            sample = Sample(quality="ambiguous")
+            # No identity evidence. Never reuse the last match, attribute an exit,
+            # or treat a blurred face as several people. Keep the original deadline.
+            gap = self.last is not None and t - self.last > GAP
+            self.last = t
+            self.candidate, self.count = "", 0
+            self._multiple.append(False)
+            if self.due is not None and (gap or t >= self.due):
+                events.append(self._observe("unknown"))
+            return events
         for event in super().feed(sample, t):
             if event["event"] == "arrival":
                 event["name"] = self.names[self.person]
+                self.continuity.update(t, sample.quality, True, reason, box, pose=pose)
+            elif event["event"] == "exit":
+                self.continuity.end("exit", t)
             events.append(event)
         return events
