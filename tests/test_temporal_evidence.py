@@ -32,12 +32,13 @@ async def test_equal_counts_transfer_order_and_reveal_an_age_counterexample():
     post, pre = (t["result"] for t in phase["trials"][:2])
     assert post["timing"]["age_minutes"] == pre["timing"]["age_minutes"]
     assert post["context_check"] == pre["context_check"]
-    assert post["timing"]["revisit"] == "open" and pre["timing"]["revisit"] == "expected"
-    assert post["choice"]["actual"] == "decline" and pre["choice"]["actual"] == "consider"
-    earlier, later, _, shifted = (t["result"] for t in age["trials"][:4])
-    assert earlier["choice"]["actual"] == "wait" and later["choice"]["actual"] == "consider"
-    assert later["timing"]["age_minutes"] == shifted["timing"]["age_minutes"]
-    assert later["next_timing"]["choice"]["status"] == "active"
+    assert "revisit" not in post["timing"] and "revisit" not in pre["timing"]
+    assert pre["timing"]["predictions"]["choice"]["estimate"] < 0.5 <= post["timing"]["predictions"]["choice"]["estimate"]
+    assert post["choice"]["actual"] == "decline" and pre["choice"]["actual"] == "wait"
+    earlier, later, shifted = (t["result"] for t in age["trials"][:3])
+    assert earlier["choice"]["actual"] == "decline" and later["choice"]["actual"] == "wait"
+    assert earlier["timing"]["age_minutes"] == shifted["timing"]["age_minutes"]
+    assert earlier["next_timing"]["choice"]["status"] == "active"
     assert shifted["choice"]["actual"] == "wait" and shifted["next_timing"]["choice"]["status"] == "rejected"
 
 

@@ -13,12 +13,13 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import affect_value, experience, mock, object_search
+from . import affect_value, competition, content, experience, inspection, mock, object_search, retry
 from .anticipation import latest_anticipation
 from .impulse import advance_interest
 from .observations import observe
 from .opportunity import seek
 from .private_intention import consider_wishes
+from .room import VirtualRoom
 from .significance import latest_valuation
 from .store import Journal
 from .synaptic import SynapticAgents
@@ -49,7 +50,8 @@ Row = dict[str, Any]
 class AutonomousCore:
     """One instance per mock world. No transport capable of external side effects."""
 
-    def __init__(self, path: Path, *, clock: ClockProvider | None = None):
+    def __init__(self, path: Path, *, clock: ClockProvider | None = None, room: VirtualRoom | None = None):
+        self.room = room
         self._db = Journal(path)
         self._agents = SynapticAgents(self._db)
         self._brain = BrainEngine(self._db, profile=PROFILE, clock=clock, llm=None)
@@ -86,6 +88,26 @@ class AutonomousCore:
                 "beliefs": state["beliefs"],
                 "awaiting": active["command"] if active else None,
             }
+
+    async def source_trust(self, source_id: str) -> Row:
+        """Estimate confirmation frequency for one source in this room, without reading any document."""
+        if not self.room:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", **memory.ledger.score(source_id))
+
+    async def semantic_memory(self) -> Row:
+        """Textual claims only. Rebuild from verified readings without opening documents."""
+        if self.room is None:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", room=self.room.room_id, locations=memory.locations, history=memory.history)
 
     async def memory(self, source_id: str) -> Row:
         async with self._db.read_snapshot():
@@ -158,7 +180,18 @@ class AutonomousCore:
         decision = await consider_wishes(self._db, memory, fast, now, seq)
         opportunity = await seek(self._db, previous, memory, fast, now)
         search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
-        if search.get("debited"):
+        check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
+        choice = await competition.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        if choice is None:
+            contest: Row = dict(status="idle")
+            follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        else:
+            contest, follow = choice
+        verification = contest.pop("verification", dict(status="idle", debited=0.0))
+        reading = contest.pop("content", dict(status="idle", changed=False))
+        if reading["changed"] and reading["status"] == "evaluated":
+            fast = await self._brain.emotions.get_emotional_state(self._scope)
+        if any(item.get("debited") for item in (search, check, follow, contest, verification)):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -189,6 +222,11 @@ class AutonomousCore:
             "private_intention": decision,
             "opportunity": opportunity,
             "object_search": search,
+            "inspection": check,
+            "retry": follow,
+            "competition": contest,
+            "content": reading,
+            "verification": verification,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }
