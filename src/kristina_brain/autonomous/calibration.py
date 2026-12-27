@@ -46,7 +46,31 @@ def _sample(record: Row | None, episode: Row, subject: str) -> Row | None:
                 raw=review["baseline_error"] if cal else review["error"], trial=cal)
 
 
-async def correction(db: Journal, base: Row, history: list[Row]) -> Row:
+def period_score(period: str, branch: Row, actual: float) -> Row:
+    """Only score an estimate issued before the outcome for this period."""
+    if branch.get("status") != "predicted":
+        return dict(period=period, status=branch.get("status", "insufficient"))
+    expected = branch["expected"]
+    return dict(period=period, status="compared", expected=expected, actual=actual,
+                error=round(actual - expected, 8), **errors(branch, actual))
+
+
+def _period_record(record: Row, period: str, episode: Row) -> Row | None:
+    """Restrict both the forecast and its prospective check to one elapsed interval."""
+    forecast, review = record["forecast"], record.get("review") or {}
+    branch = forecast.get("periods", {}).get(period)
+    if not branch or branch.get("status") != "predicted":
+        return dict(record, review=None) if (review.get("period_score") or {}).get("status") == "compared" else None
+    if "calibration" not in branch or "expected" not in branch:
+        return dict(record, review=None)
+    score = review.get("period_score")
+    if (review.get("status") != "compared" or score != period_score(period, branch, episode["actual"])
+            or review.get("at") != episode["at"] or forecast.get("at") != episode["started"]):
+        return dict(record, review=None)
+    return dict(record, forecast=dict(forecast, **branch), review=dict(review, **score))
+
+
+async def correction(db: Journal, base: Row, history: list[Row], *, period: str | None = None) -> Row:
     """Replay verified outcomes in completion order, bounded by the stage 09 window."""
     status, candidate, checks = "collecting", 0.0, 0
     run: list[Row] = []
@@ -55,6 +79,8 @@ async def correction(db: Journal, base: Row, history: list[Row]) -> Row:
     last = 0
     for episode in reversed(history):
         record = await db.anticipation_record(episode["scene"])
+        if period and record:
+            record = _period_record(record, period, episode)
         sample = _sample(record, episode, base["object_id"])
         if not sample:
             # A broken comparison breaks the streak, including any active trial.

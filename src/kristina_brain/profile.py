@@ -70,8 +70,8 @@ class PersonaProfile:
     proactive_threshold: float = 0.62
     proactive_cooldown_seconds: int = 7200
     enable_slow_modes_in_decisions: bool = False  # Флаг активации влияния 12 медленных мод (вместо только shadow)
-    # Замкнутая петля самообучения (learning.py): награда из исходов проактивных
-    # сообщений, автоматический сон в тихие часы, влияние выученных синапсов на решение.
+    # Track confirmed contact windows and run automatic sleep during quiet hours.
+    # Only explicit training signals can update the bounded outreach weights.
     adaptive_learning: bool = False
     learning_reply_window_hours: float = 12.0
     learning_auto_sleep_interval_hours: float = 20.0
