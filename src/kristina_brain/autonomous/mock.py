@@ -61,21 +61,52 @@ class Observation(Input):
 
     type: Literal["lab_observation"]
     text: str = Field(max_length=4096, pattern=r"\S")
-    reaction: Reaction
-    intensity: float = Field(strict=True, ge=0, le=1, allow_inf_nan=False)
+    reaction: Reaction = "neutral"
+    intensity: float = Field(default=0.0, strict=True, ge=0, le=1, allow_inf_nan=False)
     cues: tuple[OpaqueId, ...] = Field(default=(), max_length=16)
     expectation: LabExpectation | None = None
     resolves: LabExpectation | None = None
     availability: Availability | None = None
 
+    place: OpaqueId | None = None
+    objects: tuple[OpaqueId, ...] = Field(default=(), max_length=8)
+    consequence_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
+
+    experience_of: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,47}$")
+    contact_turns: int | None = Field(default=None, ge=0, le=8, strict=True)
+
     def journal_json(self) -> str:
-        # Compare pre-06 replay requests byte-for-byte as before.
-        return self.model_dump_json(exclude={"availability"} if self.availability is None else set())
+        # Keep replay requests from earlier releases byte-for-byte comparable.
+        skip = {k for k in ("availability", "objects", "consequence_of", "experience_of", "place") if not getattr(self, k)}
+        if self.contact_turns is None:
+            skip.add("contact_turns")
+        else:
+            skip.update(("reaction", "intensity"))
+        return self.model_dump_json(exclude=skip)
 
     @model_validator(mode="after")
     def _single_transition(self) -> Self:
-        if sum(x is not None for x in (self.expectation, self.resolves, self.availability)) > 1:
-            raise ValueError("Use a separate observation for availability, opening or resolving")
+        if "objects" in self.model_fields_set and (not self.objects or len(set(self.objects)) != len(self.objects)):
+            raise ValueError("Use one to eight distinct objects")
+        if self.place and not self.objects:
+            raise ValueError("Only a visible object scene can supply a place")
+        if self.objects and (self.reaction != "neutral" or self.intensity != 0):
+            raise ValueError("An object presentation must be neutral")
+        if "contact_turns" in self.model_fields_set:
+            if self.contact_turns is None or not self.consequence_of or {"reaction", "intensity"} & self.model_fields_set:
+                raise ValueError("Link a measured contact to one presentation without an appraisal")
+        elif not self.objects and not {"reaction", "intensity"} <= self.model_fields_set:
+            raise ValueError("Specify a reaction and intensity for non-object observations")
+        if self.consequence_of and (self.reaction in ("curiosity", "concern") or (self.reaction == "neutral") != (self.intensity == 0)):
+            raise ValueError("An outcome needs a signed appraisal or explicit neutrality")
+        if self.experience_of and (self.reaction == "neutral") != (self.intensity == 0):
+            raise ValueError("Use a nonzero reaction or explicit neutrality for a linked response")
+        if (self.objects or self.consequence_of or self.experience_of) and self.cues:
+            raise ValueError("Object learning does not accept additional cues")
+        if bool(self.objects) + sum(x is not None for x in (
+            self.expectation, self.resolves, self.availability, self.consequence_of, self.experience_of,
+        )) > 1:
+            raise ValueError("Use a separate observation for each transition")
         return self
 
 
