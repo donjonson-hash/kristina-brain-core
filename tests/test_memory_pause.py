@@ -31,9 +31,16 @@ async def offer(brain):
     return tick["memory"]["priority"]["pause"]["silence"]
 
 
-async def decline(brain):
+async def prepare_offer(brain):
     await event(brain, "book", BOOK, -1)
     brain.clock.advance(minutes=270)
+    # A small curiosity impulse from the writer's own work supplies a proposal
+    # for memory to decline. Elapsed time alone no longer creates that impulse.
+    await brain.apply_experience(scope_id=SCOPE, reaction="curiosity", intensity=0.08)
+
+
+async def decline(brain):
+    await prepare_offer(brain)
     assert (await offer(brain))["status"] == "declined"
     brain.clock.advance(minutes=10)
 
@@ -53,8 +60,7 @@ async def withdraw(brain, sid):
 async def test_live_decline_is_unique_across_workers_and_survives_restart(tmp_path):
     clock = FixedClock(START)
     async with session(tmp_path, clock) as a, session(tmp_path, clock) as b:
-        await event(a, "book", BOOK, -1)
-        clock.advance(minutes=270)
+        await prepare_offer(a)
         schedule = await a.store.get_proactive_schedule(SCOPE)
         await a.preview_proactive(SCOPE, memory_cues=["reading"])
         probe = await a.heartbeat_tick(SCOPE, memory_cues=["reading"])
@@ -106,8 +112,7 @@ async def test_no_credit_for_confounded_or_unverified_returns(tmp_path, case):
 
 async def test_scheduler_gate_still_applies_after_memory_declines(tmp_path):
     async with session(tmp_path, profile=replace(PAUSE, proactive_cooldown_seconds=21600)) as brain:
-        await event(brain, "book", BOOK, -1)
-        brain.clock.advance(minutes=270)
+        await prepare_offer(brain)
         assert (await offer(brain))["status"] == "blocked"
         assert "private_silence" not in await brain.store.get_expectation_state(SCOPE)
 
