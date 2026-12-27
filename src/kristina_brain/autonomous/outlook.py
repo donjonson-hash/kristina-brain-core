@@ -6,7 +6,7 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from . import conditions, forecast_trust
+from . import conditions, forecast_trust, timing
 from .anticipation import _estimate, _history
 from .opportunity import _inspect
 from .store import Journal
@@ -73,6 +73,7 @@ async def _issue(db: Journal, record: Row, sample: Row, night: datetime, target:
             pending["ref"] = ref
     forecast_trust.freeze(record, view)
     await conditions.freeze(db, record, pending)
+    pending["timing_version"] = timing.VERSION
     return view
 
 
@@ -102,7 +103,7 @@ async def _score(db: Journal, record: Row, sample: Row, now: datetime, sleep: Ro
 
 
 async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int, int],
-                          record: Row, check: Row | None) -> None:
+                          record: Row, check: Row | None, time_check: Row | None) -> None:
     """Run inside the scheduler transaction. No backfill and no outbound actions."""
     now = datetime.fromisoformat(sample["at"])
     local = now.astimezone(ZoneInfo(state["timezone"]))
@@ -115,6 +116,9 @@ async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int
     if pending:
         target = datetime.fromisoformat(pending["view"]["target"])
         if now < target:
+            if sample["sleep"] and pending.get("timing_version") == timing.VERSION:
+                pending["sleep_cursor"] = await db.event_cursor()
+                await db.save_outlook(record)
             return
         sleep = state.get("last_consolidation") or {}
         if (now < target + HOUR and not sample["night"]
@@ -122,6 +126,7 @@ async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int
                 and datetime.fromisoformat(pending["night"]) <= datetime.fromisoformat(sleep["at"]) < target):
             state["outlook"] = await _score(db, record, sample, now, sleep)
             conditions.review(record, state["outlook"], check)
+            timing.review(record, state["outlook"], time_check)
         else:
             record.pop("pending")
             state["outlook"] = dict(status="skipped", samples=len(record["history"]))
