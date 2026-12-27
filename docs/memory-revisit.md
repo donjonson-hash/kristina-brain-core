@@ -24,3 +24,5 @@ The private fields under `memory.reappraisal` answer distinct questions.
 - A prior policy hold always wins. Only a final message decision and a successful separate reservation can permit delivery.
 
 Run `python examples/memory_revisit.py` with the package installed. Four synthetic histories yield 32 projections. At 14:10 UTC the cue-free control proposes a question while the remembered episode leads to a pause with either rating. At 17:10 the initial rating would still lead to a pause and the revised one permits the existing question. With the feature disabled and no cue there is no recall at all, so the proposal also survives at 17:10. The difference at that hour is between two versions of the same recalled memory. The 0.35 threshold is a deliberate boundary test. With the default 0.62 threshold the impulse is too weak for contact. These projections never send messages.
+
+For a separate, optional private wish after a revision, see [Memory and desire](memory-desire.md).

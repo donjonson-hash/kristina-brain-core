@@ -309,6 +309,14 @@ class ProfilePatchRequest(BaseModel):
     memory_reappraisal: StrictBool | None = None
     memory_reflection: StrictBool | None = None
     memory_revisit: StrictBool | None = None
+    memory_desire: StrictBool | None = None
+    memory_priority: StrictBool | None = None
+    memory_criteria: StrictBool | None = None
+    memory_pause: StrictBool | None = None
+    memory_timing: StrictBool | None = None
+    memory_habit: StrictBool | None = None
+    memory_preference: StrictBool | None = None
+    memory_values: StrictBool | None = None
     scene_clock: StrictBool | None = None
     urgent_gate_hold_hours: float | None = Field(default=None, ge=0.0, le=72.0)
     creative_gate_window_hours: float | None = Field(default=None, ge=0.25, le=72.0)
@@ -713,6 +721,14 @@ def create_control_plane_app(
             "memory_reappraisal": p.memory_reappraisal,
             "memory_reflection": p.memory_reflection,
             "memory_revisit": p.memory_revisit,
+            "memory_desire": p.memory_desire,
+            "memory_priority": p.memory_priority,
+            "memory_criteria": p.memory_criteria,
+            "memory_pause": p.memory_pause,
+            "memory_timing": p.memory_timing,
+            "memory_habit": p.memory_habit,
+            "memory_preference": p.memory_preference,
+            "memory_values": p.memory_values,
             "scene_clock": p.scene_clock,
             "urgent_gate_hold_hours": p.urgent_gate_hold_hours,
             "creative_gate_window_hours": p.creative_gate_window_hours,
@@ -886,7 +902,7 @@ def create_control_plane_app(
 
     @app.get("/v1/learning/{scope_id:path}", dependencies=[Depends(verify_api_key)])
     async def learning_status(scope_id: str) -> dict[str, Any]:
-        """Состояние петли самообучения скоупа: награды, исходы, множитель проактивности."""
+        """История контактов и время сна. Числовые поля оценки отклика остаются нейтральными."""
         eng: BrainEngine = state_holder["engine"]
         return await eng.get_learning_status(scope_id)
 

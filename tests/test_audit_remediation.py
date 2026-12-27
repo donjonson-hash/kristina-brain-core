@@ -244,6 +244,8 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
             store1 = AsyncSQLiteStateStore(db_path)
             engine1 = BrainEngine(store1, profile=tokyo_profile, clock=clock)
             await engine1.start()
+            # The tutor has a question from its own work before the first delivery.
+            await engine1.apply_experience(scope_id="student-1", reaction="curiosity")
             tick1 = await engine1.heartbeat_tick("student-1", commit_proactive_send=True)
             self.assertEqual(tick1["effective_decision"]["action"], "message")
             await engine1.shutdown()
@@ -380,7 +382,8 @@ class BrainCoreAuditRemediationTests(unittest.IsolatedAsyncioTestCase):
             locale_city_label=base_profile.locale_city_label,
             night_hours=base_profile.night_hours,
             traits=base_profile.traits,
-            proactive_threshold=0.52,
+            # Separate the interested customer's score from the neutral one without a time bonus.
+            proactive_threshold=0.46,
             proactive_cooldown_seconds=base_profile.proactive_cooldown_seconds,
             enable_slow_modes_in_decisions=True,
         )

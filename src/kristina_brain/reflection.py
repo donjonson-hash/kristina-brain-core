@@ -29,7 +29,7 @@ _UNCERTAIN = re.compile(
 )
 
 
-def claim_signal(scope: str, text: str) -> Row | None:
+def claim_signal(scope: str, text: str, *, subject: bool = False) -> Row | None:
     """Private equality key over a short statement. Do not retain its words."""
     if len(text) > 240 or "\n" in text:
         return None
@@ -44,7 +44,10 @@ def claim_signal(scope: str, text: str) -> Row | None:
         return None
     claim = " ".join([m["subject"], m["action"], m["object"]])
     key = hashlib.sha256((scope + "\0" + claim).encode()).hexdigest()
-    return {"key": key, "negative": bool(m["negative"]), "correction": bool(m["marker"])}
+    signal: Row = {"key": key, "negative": bool(m["negative"]), "correction": bool(m["marker"])}
+    if subject:
+        signal["subject"] = hashlib.sha256((scope + "\0" + m["object"]).encode()).hexdigest()
+    return signal
 
 
 def _latest(entry: Row, zone: str) -> Row:
@@ -116,6 +119,8 @@ async def register_claim(
     key = "@claim." + hashlib.sha256((actor + "\0" + signal["key"]).encode()).hexdigest()
     if not signal["correction"]:
         cues.append(key)
+        if "subject" in signal:
+            cues.append("@subject." + hashlib.sha256((actor + "\0" + signal["subject"]).encode()).hexdigest())
         _latest(basis, "working")["claim_negative"] = signal["negative"]
         return {"status": "keep", "reason": "indexed"}, None
     matches = await store.find_memory_entries(scope, [key], limit=2)
