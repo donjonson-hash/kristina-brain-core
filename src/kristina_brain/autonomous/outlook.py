@@ -6,6 +6,7 @@ from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from . import conditions, forecast_trust, timing
 from .anticipation import _estimate, _history
 from .opportunity import _inspect
 from .store import Journal
@@ -70,6 +71,9 @@ async def _issue(db: Journal, record: Row, sample: Row, night: datetime, target:
             a, b = evening["decision"], future["decision"]
             view["choice"] = dict(evening=a, predicted=b, plan=a != "consider" and b == "consider")
             pending["ref"] = ref
+    forecast_trust.freeze(record, view)
+    await conditions.freeze(db, record, pending)
+    pending["timing_version"] = timing.VERSION
     return view
 
 
@@ -89,21 +93,21 @@ async def _score(db: Journal, record: Row, sample: Row, now: datetime, sleep: Ro
     if "choice" in view:
         basis = await _basis(db, sample, now)
         choice = view["choice"]
+        choice["cancelled"] = True
         if basis and basis[0] == pending["ref"]:
             assessment = _estimate({}, actual, basis[1], False)
             if assessment["status"] == "predicted":
                 choice.update(actual=assessment["decision"], cancelled=False)
-                return view
-        choice.update(cancelled=True)
+    forecast_trust.review(record, view)
     return view
 
 
-async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int, int]) -> None:
+async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int, int],
+                          record: Row, check: Row | None, time_check: Row | None) -> None:
     """Run inside the scheduler transaction. No backfill and no outbound actions."""
     now = datetime.fromisoformat(sample["at"])
     local = now.astimezone(ZoneInfo(state["timezone"]))
     context = [state["timezone"], *hours]
-    record = await db.outlook()
     if record.get("context") != context:
         record = dict(context=context, history=[])
         state["outlook"] = dict(status="collecting", samples=0)
@@ -112,12 +116,17 @@ async def advance_outlook(db: Journal, state: Row, sample: Row, hours: tuple[int
     if pending:
         target = datetime.fromisoformat(pending["view"]["target"])
         if now < target:
+            if sample["sleep"] and pending.get("timing_version") == timing.VERSION:
+                pending["sleep_cursor"] = await db.event_cursor()
+                await db.save_outlook(record)
             return
         sleep = state.get("last_consolidation") or {}
         if (now < target + HOUR and not sample["night"]
                 and sleep.get("epoch") == pending["epoch"] + 1 == sample["sleep_epoch"]
                 and datetime.fromisoformat(pending["night"]) <= datetime.fromisoformat(sleep["at"]) < target):
             state["outlook"] = await _score(db, record, sample, now, sleep)
+            conditions.review(record, state["outlook"], check)
+            timing.review(record, state["outlook"], time_check)
         else:
             record.pop("pending")
             state["outlook"] = dict(status="skipped", samples=len(record["history"]))
