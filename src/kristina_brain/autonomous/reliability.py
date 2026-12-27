@@ -9,17 +9,29 @@ from .room import PLACES
 Row = dict[str, Any]
 
 
-def estimate(confirmed: int, absent: int) -> Row:
-    return dict(confirmed=confirmed, absent=absent, probability=round((1 + confirmed) / (2 + confirmed + absent), 8))
+def estimate(confirmed: int, absent: int, recent: float = 0.5) -> Row:
+    probability = round((1 + confirmed) / (2 + confirmed + absent), 8)
+    return dict(confirmed=confirmed, absent=absent, probability=probability, recent=recent,
+                effective=round((probability + recent) / 2, 8))
 
 
 def updated(prior: Row, found: bool) -> Row:
-    return estimate(prior["confirmed"] + int(found), prior["absent"] + int(not found))
+    # Half of the recent score survives each *completed check*. Time and rereads have no vote.
+    recent = round((prior.get("recent", 0.5) + int(found)) / 2, 8)
+    return estimate(prior["confirmed"] + int(found), prior["absent"] + int(not found), recent)
+
+
+def checked(prior: Row, result: Row) -> Row:
+    # An in-flight stage 31 check must still close in its original record format.
+    evidence = dict(prior, after=result["probability"])
+    if "effective" in prior:
+        evidence.update(after_recent=result["recent"], after_effective=result["effective"])
+    return evidence
 
 
 def weigh(gain: float, prior: Row) -> float:
     """Keep a neutral prior neutral. Even well supported reports can still merit a check."""
-    return round(gain * (1.5 - float(prior["probability"])), 8)
+    return round(gain * (1.5 - float(prior["effective"] if "effective" in prior else prior["probability"])), 8)
 
 
 class Ledger:
@@ -41,7 +53,12 @@ class Ledger:
             return "message_id" not in reading and "trust" not in check
         source = reading["source_id"]
         prior = self.score(source)
-        if reading.get("prior") != prior:
+        version = reading.get("trust_version", 31)
+        if version not in (31, 32):
+            return False
+        # Replay historic receipts chronologically, preserving their earlier forecasts.
+        visible = prior if version == 32 else {k: prior[k] for k in ("confirmed", "absent", "probability")}
+        if reading.get("prior") != visible:
             return False
         if not check:
             return True
@@ -49,7 +66,7 @@ class Ledger:
         status = check.get("status")
         if status not in ("confirmed", "absent"):
             return (status in {"aligned", "noticed", "planned", "declined", "cancelled"}
-                    and trust == prior and check.get("spent") == 0 and "receipt" not in check)
+                    and trust == visible and check.get("spent") == 0 and "receipt" not in check)
         try:
             receipt = check["receipt"]
             subject = check["subject"]
@@ -68,7 +85,7 @@ class Ledger:
                     or (subject in seen) != (status == "confirmed")):
                 return False
             result = updated(prior, subject in seen)
-            if trust != dict(prior, after=result["probability"]):
+            if trust != checked(visible, result):
                 return False
             self.scores[source] = result
             return True

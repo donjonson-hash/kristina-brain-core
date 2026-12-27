@@ -707,13 +707,21 @@ def _reliability(last: dict[str, Any]) -> str:
     rows = [
         f'<div class="metric"><span>Прежние подтверждения</span><b>{trust["confirmed"]}</b></div>',
         f'<div class="metric"><span>Прежние осмотры без находки</span><b>{trust["absent"]}</b></div>',
-        '<p>Частота подтверждений со сглаживанием</p>',
-        f'<div class="metric"><span>При чтении</span><b>{_number(round(trust["probability"] * 100, 1))} %</b></div>',
     ]
-    after = trust.get("after")
-    if (check.get("status") in ("confirmed", "absent") and isinstance(after, (int, float))
-            and not isinstance(after, bool) and 0 <= after <= 1):
-        rows.append(f'<div class="metric"><span>После осмотра</span><b>{_number(round(after * 100, 1))} %</b></div>')
+    completed = check.get("status") in ("confirmed", "absent")
+    for title, key, updated in (
+        ("Частота подтверждений со сглаживанием", "probability", "after"),
+        ("Оценка с приоритетом недавних проверок", "recent", "after_recent"),
+        ("Итоговая оценка доверия", "effective", "after_effective"),
+    ):
+        initial = trust.get(key)
+        if not isinstance(initial, (int, float)) or isinstance(initial, bool) or not 0 <= initial <= 1:
+            continue
+        rows.append(f"<p>{title}</p>")
+        rows.append(f'<div class="metric"><span>При чтении</span><b>{_number(round(initial * 100, 1))} %</b></div>')
+        after = trust.get(updated)
+        if completed and isinstance(after, (int, float)) and not isinstance(after, bool) and 0 <= after <= 1:
+            rows.append(f'<div class="metric"><span>После осмотра</span><b>{_number(round(after * 100, 1))} %</b></div>')
     rows.append("<p>Пропущенные проверки не учитываются. Отсутствие предмета при осмотре не доказывает обман.</p>")
     return heading + "".join(rows) + "</section>"
 

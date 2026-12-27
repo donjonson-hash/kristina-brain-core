@@ -112,7 +112,7 @@ async def evaluate(core: AutonomousCore, subject: str, expected: float, history:
         identity = None
         if doc.source_id and doc.message_id:
             identity = doc.source_id, doc.message_id
-            report.update(source_id=doc.source_id, message_id=doc.message_id, prior=memory.ledger.score(doc.source_id))
+            report.update(source_id=doc.source_id, message_id=doc.message_id, trust_version=32, prior=memory.ledger.score(doc.source_id))
         try:
             facts, replayed = memory.apply(subject, claims, identity)
         except ValueError:
