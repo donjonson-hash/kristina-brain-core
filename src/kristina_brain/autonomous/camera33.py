@@ -68,6 +68,7 @@ class Camera:
         self._index = index
         self._describe = describe
         self.vector: list[float] | None = None
+        self.box: Box | None = None
         self._capture: Any = None
         self._cv: Any = None
         self._detector: Any = None
@@ -103,6 +104,7 @@ class Camera:
 
     def __exit__(self, typ: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
         self.vector = None
+        self.box = None
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.release()
@@ -150,6 +152,7 @@ class Camera:
 
     def sample(self) -> Sample:
         self.vector = None
+        self.box = None
         if self._capture is None:
             raise RuntimeError("Сначала откройте камеру через with Camera(...).")
         cv = self._cv
@@ -210,6 +213,7 @@ class Camera:
             region = Region.LEFT if center < 1 / 3 else Region.RIGHT if center >= 2 / 3 else Region.CENTER
             if self._describe is not None:
                 self.vector = self._describe(cv, frame, faces[0])
+                self.box = faces[0]
             return Sample(region=region, quality="single")
         except (cv.error, AttributeError, ValueError, TypeError, OverflowError):
             return Sample(quality="unknown")

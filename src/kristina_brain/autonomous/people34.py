@@ -13,8 +13,11 @@ from uuid import uuid4
 
 from ..clock import ClockProvider, SystemClock
 from . import face34
+from .camera33 import Box
+from .continuity342 import Continuity
 from .live import owner
 from .mock import Sample
+from .pose3421 import Pose
 from .vision33 import GAP, SCHEMA, Row, Vision
 
 Vector = list[float]
@@ -117,18 +120,38 @@ class PersonalVision(Vision):
 
     def __init__(self, db: sqlite3.Connection, device: int, clock: ClockProvider,
                  world: Path | None, signal: Callable[[str], str]):
+        self.continuity = Continuity()
         super().__init__(db, device, clock, world, signal)
         self.names = {r["id"]: r["name"] for r in db.execute("SELECT id,name FROM people")}
 
-    def feed(self, sample: Sample, t: float, who: str | None = None) -> list[Row]:
+    def interrupt(self) -> None:
+        self.continuity.end("interrupted", self.last)
+        super().interrupt()
+
+    def _visible_at_check(self, t: float, stable: bool) -> bool:
+        # Only reached on an actual match for the still-active profile.
+        if stable:
+            return True
+        if self.continuity.supported(t):
+            self.continuity.stats["assisted_checks"] += 1
+            return True
+        return False
+
+    def feed(self, sample: Sample, t: float, who: str | None = None, *,
+             reason: str | None = None, box: Box | None = None,
+             near_current: bool = False, pose: Pose | None = None) -> list[Row]:
         if not math.isfinite(t) or (self.last is not None and t <= self.last):
             raise ValueError("Время наблюдения должно возрастать.")
         if sample.quality != "single" or who not in self.names:
             who = None
         events: list[Row] = []
         if self.active is not None and who is not None and self.person != who:
+            self.continuity.end("profile_change", t)
             events.append(dict(event="change", id=self.active))
             self.interrupt()
+        if self.active is not None:
+            self.continuity.update(t, sample.quality, who is not None, reason, box,
+                                   near_current=near_current, pose=pose)
         if self.active is None and self.person != who:
             self.candidate = ""
             self.person = who
@@ -145,5 +168,8 @@ class PersonalVision(Vision):
         for event in super().feed(sample, t):
             if event["event"] == "arrival":
                 event["name"] = self.names[self.person]
+                self.continuity.update(t, sample.quality, True, reason, box, pose=pose)
+            elif event["event"] == "exit":
+                self.continuity.end("exit", t)
             events.append(event)
         return events
