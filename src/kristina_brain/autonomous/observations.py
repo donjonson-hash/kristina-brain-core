@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING, Any
 
 from ..appraisal import Appraisal
 from ..provenance import MemorySource
-from . import mock
+from . import affect_value, experience, mock, object_search
+from .anticipation import anticipate, review
 from .significance import subject_of
 from .valuation import measure_contact
 
@@ -49,6 +50,7 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
     )
     if not recorded["applied"]:
         raise RuntimeError("Lab source already registered")
+    extra: dict[str, Any] = {}
     if event.objects or event.consequence_of:
         entry = await core._db.get_memory_entry(scope, source_id)
         if not entry:
@@ -56,10 +58,19 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
         revision = entry["source"]["revision"]
         if event.objects:
             await core._db.record_objects(event.id, revision, event.objects)
+            if len(event.objects) == 1:
+                reserves = await brain.homeostasis.load_state(scope)
+                fast = turn["fast_state"]
+                current = dict(loneliness=fast["state"]["loneliness"], v_cognitive=reserves.energy.v_cognitive)
+                extra["anticipation"] = await anticipate(core._db, event.id, event.objects[0], revision,
+                                                         at, current, fast["is_night"],
+                                                         presentation=(extra, fast["state"]))
         elif event.consequence_of and subject:
             await core._db.link_consequence(event.consequence_of, subject, event.id, revision)
     elif event.availability:
         await core._db.index_availability(event.availability.event_id, source_id)
+        if not event.availability.available:
+            await object_search.note_absence(core._db, event, at)
     elif event.expectation:
         await brain.open_expectation(
             scope, expectation_id=event.expectation, key=event.expectation, source_event_id=event.id,
@@ -69,11 +80,23 @@ async def observe(core: AutonomousCore, event: mock.Observation) -> dict[str, An
             scope, expectation_id=event.resolves, outcome_event_id=event.id, outcome="occurred",
         )
 
-    extra = {}
     after = turn["fast_state"]["state"]
-    if event.contact_turns is not None and subject:
+    if event.contact_turns is not None and subject and event.consequence_of:
         extra["valuation"] = await measure_contact(core, subject, event.id, event.contact_turns, at)
+        extra["affect_value"] = await affect_value.review(core._db, event.consequence_of, subject, extra["valuation"])
+        baseline = after
         after = (await brain.emotions.get_emotional_state(scope))["state"]
+        if event.contact_turns and extra["valuation"]["status"] == "measured":
+            extra["contact_scales"] = dict(baseline)
+            check = await experience.review(core._db, event.consequence_of, subject, at)
+            if check:
+                extra["experience"] = check
+    elif event.experience_of:
+        extra["experience"] = await experience.freeze(core._db, event.experience_of, event.id, before, after, at)
+    if event.consequence_of:
+        comparison = await review(core._db, event.consequence_of, event.id, at, extra.get("valuation"))
+        if comparison:
+            extra["review"] = comparison
     notes = (await brain.memory_source(scope, source_id=source_id))["interpretations"]
     state = await core._db.get_expectation_state(scope) or {}
     return {
