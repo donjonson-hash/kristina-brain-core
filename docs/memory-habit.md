@@ -52,3 +52,5 @@ The two main histories also have mirrored topic order and single-exception contr
 The two-confirmation rule is a design choice. These deliberately near-boundary cases
 demonstrate a mechanism, not independent discovery of a rule, better outcomes or causation
 of a lost option by waiting. An open choice at the final tick has no guaranteed resolution.
+
+[Preserving a priority](memory-preference.md) describes the optional next comparison.
