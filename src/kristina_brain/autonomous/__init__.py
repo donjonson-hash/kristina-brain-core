@@ -13,8 +13,16 @@ from ..clock import ClockProvider
 from ..engine import BrainEngine
 from ..profile import DEFAULT_PROFILE
 from ..provenance import MemorySource
-from . import mock
+from . import affect_value, competition, content, experience, inspection, mock, object_search, retry
+from .anticipation import latest_anticipation
+from .impulse import advance_interest
+from .observations import observe
+from .opportunity import seek
+from .private_intention import consider_wishes
+from .room import VirtualRoom
+from .significance import latest_valuation
 from .store import Journal
+from .synaptic import SynapticAgents
 
 VERSION = "0.1"
 PROFILE = replace(
@@ -42,14 +50,17 @@ Row = dict[str, Any]
 class AutonomousCore:
     """One instance per mock world. No transport capable of external side effects."""
 
-    def __init__(self, path: Path, *, clock: ClockProvider | None = None):
+    def __init__(self, path: Path, *, clock: ClockProvider | None = None, room: VirtualRoom | None = None):
+        self.room = room
         self._db = Journal(path)
+        self._agents = SynapticAgents(self._db)
         self._brain = BrainEngine(self._db, profile=PROFILE, clock=clock, llm=None)
 
     async def __aenter__(self) -> Self:
         try:
             await self._brain.start()
             self._scope = self._db.scope
+            self._apply_zone(await self._db.runtime())
         except BaseException:
             await self._brain.shutdown()
             raise
@@ -60,17 +71,43 @@ class AutonomousCore:
     ) -> None:
         await self._brain.shutdown()
 
+    def _apply_zone(self, runtime: Row) -> None:
+        zone = runtime.get("timezone", "UTC")
+        if zone != self._brain.profile.timezone:
+            self._brain.apply_profile(replace(PROFILE, timezone=zone, locale_city_label=zone.split("/")[-1]))
+
     async def status(self) -> Row:
         async with self._db.read_snapshot():
             state = await self._brain.expectations(self._scope)
             active = (await self._brain.goals(self._scope))["active"]
             return {
                 "version": VERSION,
+                "runtime": await self._db.runtime(),
                 "world": self._scope,
                 **await self._db.totals(),
                 "beliefs": state["beliefs"],
                 "awaiting": active["command"] if active else None,
             }
+
+    async def source_trust(self, source_id: str) -> Row:
+        """Estimate confirmation frequency for one source in this room, without reading any document."""
+        if not self.room:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", **memory.ledger.score(source_id))
+
+    async def semantic_memory(self) -> Row:
+        """Textual claims only. Rebuild from verified readings without opening documents."""
+        if self.room is None:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", room=self.room.room_id, locations=memory.locations, history=memory.history)
 
     async def memory(self, source_id: str) -> Row:
         async with self._db.read_snapshot():
@@ -79,11 +116,15 @@ class AutonomousCore:
 
     async def process(self, data: Row) -> Row:
         event = mock.parse.validate_python(data)
-        request = event.model_dump_json()
+        request = event.journal_json() if isinstance(event, mock.Observation) else event.model_dump_json()
         async with self._db.turn():
             saved = await self._db.existing(event.id, request)
             if saved is not None:
                 return {"id": event.id, "duplicate": True, "previous_status": saved["status"]}
+            runtime = await self._db.runtime()
+            self._apply_zone(runtime)
+            if isinstance(event, mock.Tick) and runtime.get("running"):
+                raise ValueError("The live scheduler owns the clock")
             at = self._brain.clock.now_utc().isoformat()
             result = await self._apply(event)
             result.update(id=event.id, duplicate=False)
@@ -121,21 +162,78 @@ class AutonomousCore:
         )
         return eid
 
+    async def _heartbeat(self, *, seq: int | None = None) -> Row:
+        beat = await self._brain.heartbeat_tick(
+            self._scope, commit_proactive_send=False, quiet_attention=self._agents.attend,
+        )
+        sleep = beat["learning"].get("auto_sleep") or {}
+        if sleep.get("error") or beat.get("reservation_id"):
+            raise RuntimeError("Invalid offline heartbeat")
+        memory = beat["memory"]
+        # Read after consolidation. The heartbeat's homeostasis field precedes it.
+        fast = await self._brain.emotions.get_emotional_state(self._scope)
+        hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
+        modes = await self._brain.modes.snapshot_readonly(self._scope, at=self._brain.clock.now_utc())
+        now = self._brain.clock.now_utc()
+        impulse = await advance_interest(self._db, memory, fast, now, seq)
+        previous = await self._db.private_intentions()
+        decision = await consider_wishes(self._db, memory, fast, now, seq)
+        opportunity = await seek(self._db, previous, memory, fast, now)
+        search = await object_search.advance(self, memory, fast, now, opportunity, sleeping=bool(sleep.get("ran")))
+        check = await inspection.advance(self, memory, fast, now, opportunity, search, sleeping=bool(sleep.get("ran")))
+        choice = await competition.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        if choice is None:
+            contest: Row = dict(status="idle")
+            follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
+        else:
+            contest, follow = choice
+        verification = contest.pop("verification", dict(status="idle", debited=0.0))
+        reading = contest.pop("content", dict(status="idle", changed=False))
+        if reading["changed"] and reading["status"] == "evaluated":
+            fast = await self._brain.emotions.get_emotional_state(self._scope)
+        if any(item.get("debited") for item in (search, check, follow, contest, verification)):
+            hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
+        # Both samples belong to this transaction. The first already includes quiet recovery.
+        consolidation = {}
+        valuation = await latest_valuation(self._db, now)
+        if sleep.get("ran"):
+            consolidation["consolidation"] = dict(
+                epoch=hm["sleep_epoch"], before=beat["homeostasis"]["rails"]["v_cognitive"],
+                after=hm["rails"]["v_cognitive"], outcomes=sleep["outcomes_used"],
+            )
+        return {
+            "status": "tick",
+            "mood": beat["mood"],
+            "night": fast["is_night"],
+            "emotions": fast["state"],
+            "modes": {k: v.amplitude for k, v in modes.items()},
+            "sleep_epoch": hm["sleep_epoch"],
+            "rails": hm["rails"],
+            "sleep": bool(sleep.get("ran")),
+            **consolidation,
+            "working": len(memory.get("working", [])),
+            "synaptic": memory["synaptic"],
+            "anticipation": await latest_anticipation(self._db, now, night=fast["is_night"]),
+            "valuation": valuation,
+            "experience": await experience.latest(self._db, now),
+            "affect_value": await affect_value.latest(self._db, valuation),
+            "significance": memory.get("significance", dict(status="idle", reason="no_objects", changed=False)),
+            "impulse": impulse,
+            "private_intention": decision,
+            "opportunity": opportunity,
+            "object_search": search,
+            "inspection": check,
+            "retry": follow,
+            "competition": contest,
+            "content": reading,
+            "verification": verification,
+            **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
+            "sent": False,
+        }
+
     async def _apply(self, event: mock.Event) -> Row:
         if isinstance(event, mock.Tick):
-            beat = await self._brain.heartbeat_tick(self._scope, commit_proactive_send=False)
-            sleep = beat["learning"].get("auto_sleep") or {}
-            if sleep.get("error"):
-                raise RuntimeError("Sleep consolidation failed")
-            return {
-                "status": "tick",
-                "mood": beat["mood"],
-                # Sensor traffic is not a conversation. Never interpret its contact schedule as dialogue.
-                "revisit": (beat["memory"].get("revisit") or {}).get("status"),
-                "priority": (beat["memory"].get("priority") or {}).get("status"),
-                "sleep": bool(sleep.get("ran")),
-                "sent": False,
-            }
+            return await self._heartbeat()
         goals = await self._brain.goals(self._scope)
         active = goals["active"]
         tick = 1 + (goals["history"][-1]["tick"] if goals["history"] else 0)
@@ -145,6 +243,8 @@ class AutonomousCore:
             return await self._feedback(event, active, tick)
         if active:
             raise ValueError("Close the pending trial with seen, not_seen or unknown")
+        if isinstance(event, mock.Observation):
+            return await observe(self, event)
         if isinstance(event, mock.Example):
             # Explicit prior examples must never be injected by a normal encounter.
             key = mock.KEYS[event.action]
