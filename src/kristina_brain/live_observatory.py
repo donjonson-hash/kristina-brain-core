@@ -60,7 +60,7 @@ from .homeostasis import (
 )
 from .identity_graph import build_identity_reader
 from .neuro import NeuromodulatorField
-from .neuro_studio_html import NEURO_STUDIO_HTML
+from .neuro_studio_html import NEURO_STUDIO_HTML, NEURO_STUDIO_HTML_RU
 from .subagent_bus import BusSignalEnvelope, SubAgentBus
 
 SANDBOX_SCOPE = "demo:sandbox"
@@ -652,8 +652,8 @@ def create_observatory_router(
         return eng
 
     @router.get("/neuro-studio", response_class=HTMLResponse)
-    async def neuro_studio_page() -> HTMLResponse:
-        return HTMLResponse(content=NEURO_STUDIO_HTML)
+    async def neuro_studio_page(lang: str = "en") -> HTMLResponse:
+        return HTMLResponse(content=NEURO_STUDIO_HTML_RU if lang == "ru" else NEURO_STUDIO_HTML)
 
     def _live_scope_guard(
         request: Request, scope_id: str, *, sandbox_open: bool

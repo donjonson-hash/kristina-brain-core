@@ -99,6 +99,26 @@ def test_sandbox_pulse_contract_is_fail_closed_for_junk() -> None:
     assert saturated.json()["pulse"]["stimuli"] == {"sensor_conflict": 1.0, "other": 0.0}
 
 
+def test_studio_languages_share_controls_and_do_not_echo_arbitrary_lang() -> None:
+    import re
+
+    app = FastAPI()
+    app.include_router(create_observatory_router({"engine": _StubEngine()}))
+    client = TestClient(app)
+    default = client.get("/neuro-studio")
+    russian = client.get("/neuro-studio?lang=ru")
+    assert default.status_code == russian.status_code == 200
+    assert '<html lang="en"' in default.text and 'href="?lang=ru"' in default.text
+    assert '<html lang="ru"' in russian.text and 'href="?lang=en"' in russian.text
+    assert "Connectome" in default.text and "Коннектом" in russian.text
+    assert client.get("/neuro-studio?lang=en").text == default.text
+    assert client.get("/neuro-studio", params={"lang": "ru<invalid>"}).text == default.text
+    assert re.findall(r' id="([^"]+)"', default.text) == re.findall(r' id="([^"]+)"', russian.text)
+    for page in (default.text, russian.text):
+        assert page.count("await check(") == 14
+        assert "@@{" not in page
+
+
 def test_neuro_studio_live_and_sandbox_homeostasis_cycle() -> None:
     reset_scope_homeostasis("demo:sandbox")
     app = FastAPI()
