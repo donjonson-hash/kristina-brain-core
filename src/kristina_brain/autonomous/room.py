@@ -15,6 +15,14 @@ class Document(BaseModel):
 
     subject: OpaqueId
     text: str = Field(min_length=1, max_length=8192, repr=False)
+    source_id: OpaqueId | None = Field(default=None, repr=False)
+    message_id: OpaqueId | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def _attribution(self) -> Self:
+        if (self.source_id is None) != (self.message_id is None):
+            raise ValueError("A named source requires a message ID and vice versa")
+        return self
 
 
 class VirtualRoom(BaseModel):
