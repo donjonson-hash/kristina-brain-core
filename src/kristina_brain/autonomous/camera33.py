@@ -1,11 +1,14 @@
-"""Optional local camera. Only the quality and horizontal third leave the adapter."""
+"""Local camera. Stage 34 optionally extracts a descriptor from a single frame in memory."""
 from __future__ import annotations
 
+import time
 from collections import Counter
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
+from zlib import crc32
 
 from .mock import Region, Sample
 
@@ -58,10 +61,14 @@ def _boxes(raw: Any, rows: int, cols: int) -> list[Box]:
 class Camera:
     """One explicitly opened device. No identity, previews, frame history or files."""
 
-    def __init__(self, index: int = 0) -> None:
+    def __init__(self, index: int = 0, *,
+                 describe: Callable[[Any, Any, Box], list[float] | None] | None = None) -> None:
         if type(index) is not int or not 0 <= index < 2**31:
             raise ValueError("Индекс локальной камеры должен быть целым неотрицательным числом.")
         self._index = index
+        self._describe = describe
+        self.vector: list[float] | None = None
+        self.box: Box | None = None
         self._capture: Any = None
         self._cv: Any = None
         self._detector: Any = None
@@ -96,11 +103,56 @@ class Camera:
         return self
 
     def __exit__(self, typ: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None) -> None:
+        self.vector = None
+        self.box = None
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.release()
 
+    def measure_stream(self, seconds: float) -> dict[str, int | float | str]:
+        """Measure the active device before any resizing, detection or polling delay."""
+        capture, cv = self._capture, self._cv
+        if capture is None:
+            raise RuntimeError("Камера закрыта.")
+        try:
+            backend = str(capture.getBackendName())
+            fps = float(capture.get(cv.CAP_PROP_FPS))
+        except (cv.error, OSError, AttributeError, TypeError, ValueError):
+            backend, fps = "unknown", 0.
+        previous = None
+        valid = errors = invalid = repeated = changes = width = height = 0
+        start = time.monotonic()
+        while time.monotonic() - start < seconds:
+            try:
+                ok, frame = capture.read()
+            except (cv.error, OSError):
+                ok, frame = False, None
+            if not ok or frame is None:
+                errors += 1
+                previous = None
+                time.sleep(.02)
+                continue
+            if (frame.ndim != 3 or frame.shape[2] != 3 or min(frame.shape[:2]) < 48
+                    or frame.dtype.name != "uint8"):
+                invalid += 1
+                previous = None
+                continue
+            if valid and frame.shape[:2] != (height, width):
+                changes += 1
+            height, width = frame.shape[:2]
+            current = crc32(frame if frame.flags.c_contiguous else frame.tobytes())
+            repeated += int(current == previous)
+            previous = current
+            valid += 1
+        elapsed = time.monotonic() - start
+        return dict(backend=backend, width=width, height=height, valid=valid, read_errors=errors,
+                    invalid=invalid, repeated=repeated, size_changes=changes,
+                    reported_fps=round(fps, 2) if 0 < fps < 1000 else 0.,
+                    measured_fps=round(valid / max(.001, elapsed), 2))
+
     def sample(self) -> Sample:
+        self.vector = None
+        self.box = None
         if self._capture is None:
             raise RuntimeError("Сначала откройте камеру через with Camera(...).")
         cv = self._cv
@@ -159,6 +211,9 @@ class Camera:
             x, _, w, _ = faces[0]
             center = (x + w / 2) / cols
             region = Region.LEFT if center < 1 / 3 else Region.RIGHT if center >= 2 / 3 else Region.CENTER
+            if self._describe is not None:
+                self.vector = self._describe(cv, frame, faces[0])
+                self.box = faces[0]
             return Sample(region=region, quality="single")
         except (cv.error, AttributeError, ValueError, TypeError, OverflowError):
             return Sample(quality="unknown")

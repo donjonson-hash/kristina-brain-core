@@ -86,6 +86,10 @@ def journal(path: Path, device: int, *, clock: ClockProvider | None = None,
 
 
 class Vision:
+    # Anonymous mode always leaves this unset. The separate stage 34 schema
+    # requires a foreign key on every encounter and never accepts a NULL profile.
+    person: str | None = None
+
     def __init__(self, db: sqlite3.Connection, device: int, clock: ClockProvider,
                  world: Path | None, signal: Callable[[str], str]):
         self.db, self.device, self.clock, self.world, self.signal = db, device, clock, world, signal
@@ -116,7 +120,11 @@ class Vision:
         now = self.clock.now_utc()
         prior = reliability.estimate(0, 0)
         count, last_signal = 0, None
-        for row in self.db.execute("SELECT * FROM encounters WHERE device=? ORDER BY id", (self.device,)):
+        if self.person is None:
+            history = self.db.execute("SELECT * FROM encounters WHERE device=? ORDER BY id", (self.device,))
+        else:
+            history = self.db.execute("SELECT * FROM encounters WHERE person=? ORDER BY id", (self.person,))
+        for row in history:
             count += 1
             if row["receipt"] in ("printed", "pending", "simulated"):
                 last_signal = datetime.fromisoformat(row["started"])
@@ -129,10 +137,15 @@ class Vision:
         receipt = "pending" if action == "greet" else "silent"
         assert sample.region is not None
         # Claim before output. A crash after a terminal write must never replay that write.
+        fields = "device,started,region,context,decision,reason,receipt"
+        args = [self.device, now.isoformat(), sample.region.value, json.dumps(evidence), action, reason, receipt]
+        if self.person is not None:
+            fields += ",person"
+            args.append(self.person)
         with self.db:
-            self.active = self.db.execute("""INSERT INTO encounters
-                (device,started,region,context,decision,reason,receipt) VALUES(?,?,?,?,?,?,?)""",
-                (self.device, now.isoformat(), sample.region.value, json.dumps(evidence), action, reason, receipt)
+            placeholders = ",".join("?" for _ in args)
+            self.active = self.db.execute(
+                f"INSERT INTO encounters ({fields}) VALUES({placeholders})", args,
             ).lastrowid
         if action == "greet":
             receipt = self.signal(GREETING)
@@ -153,6 +166,9 @@ class Vision:
     @property
     def repeated_multiple(self) -> bool:
         return sum(self._multiple) >= 3
+
+    def _visible_at_check(self, t: float, stable: bool) -> bool:
+        return stable
 
     def feed(self, sample: Sample, t: float) -> list[Row]:
         """t is monotonic capture time. A poor frame or scheduling gap breaks evidence."""
@@ -188,7 +204,7 @@ class Vision:
             if q == "no_detection" and stable:
                 events.append(self._observe("not_detected"))
             elif t >= self.due:
-                events.append(self._observe("visible" if q == "single" and stable else "unknown"))
+                events.append(self._observe("visible" if q == "single" and self._visible_at_check(t, stable) else "unknown"))
         if q == "no_detection" and stable:
             self.blocked = False
             if self.active is not None:
