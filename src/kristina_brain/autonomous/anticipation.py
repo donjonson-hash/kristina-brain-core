@@ -6,7 +6,7 @@ from math import fsum
 from typing import Any
 
 from ..memory_coordinator import INDEX_LIMIT
-from . import discovery
+from . import affect_value, discovery
 from .attribution import decompose, reference
 from .calibration import correction, errors, period_score
 from .significance import _verified, verified_pair
@@ -161,10 +161,14 @@ def _score(f: Row, at: datetime, actual: float) -> Row:
 async def anticipate(
     db: Journal, uid: str, subject: str, revision: int, at: datetime, current: Row, night: bool,
     *, legacy: bool = False, with_reference: bool = True, selective: bool = True, discover: bool = True,
+    presentation: tuple[Row, Row] | None = None,
 ) -> Row:
     state = await db.get_expectation_state(db.scope) or {}
     since = state.get("scene_cleared_at", 0)
     history = await _history(db, subject, since, revision, at)
+    if presentation is not None:
+        extra, scales = presentation
+        extra["affect_forecast"], _ = await affect_value.prepare(db, history, current, scales)
     version = discovery.VERSION if discover else (MODEL if selective else PREVIOUS)
     ref = dict(model=version, event_id=uid, object_id=subject, revision=revision, at=at.isoformat())
     result = _estimate(ref, current, history, night)

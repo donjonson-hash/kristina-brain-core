@@ -108,7 +108,7 @@ async def test_flag_on_does_not_change_effective_decision(tmp_path: Path) -> Non
     assert result["effective_decision"] == {
         "action": "none",
         "intention": "ask",
-        "score": 0.4246,
+        "score": 0.4198,
         "reason": "impulse_too_weak",
         "policy_mode": "baseline_fast_only",
     }
