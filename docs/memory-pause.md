@@ -25,3 +25,5 @@ The report includes counts and the observed fraction of clarified cases among up
 ## Reproduce
 
 Run `python examples/memory_pause.py`. Fourteen synthetic scenarios run in separate temporary SQLite stores. The contact examples lower the proactive threshold to 0.34 to make the decision boundary observable. The internal-choice examples retain the stage 08 profile. The clocks, observations and reactions are explicit. No language model or transport is used. Some non-reserving ticks propose messages, and the example checks that no slot is claimed and no executable intention created. See `tests/test_memory_pause.py` for concurrency, restart, case isolation, retraction and schedule controls.
+
+See [timing a later choice](memory-timing.md) for the optional influence of supported waits on a subsequent priority decision.
