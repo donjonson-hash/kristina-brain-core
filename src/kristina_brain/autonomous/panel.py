@@ -649,6 +649,83 @@ def _semantic(last: dict[str, Any]) -> str:
     return heading + "".join(rows) + "</section>"
 
 
+def _verification(last: dict[str, Any]) -> str:
+    """Keep a remembered sighting separate from the result of a new inspection."""
+    item = last.get("verification")
+    if not isinstance(item, dict):
+        return ""
+    heading = '<section class="synaptic"><h2>Проверка прочитанного</h2>'
+    status = item.get("status")
+    if status == "idle":
+        return heading + "<p>Сейчас нет сведений для проверки.</p></section>"
+    labels = {
+        "aligned": "Текст совпадает с прежним осмотром. Нового осмотра не было.",
+        "noticed": "Текст расходится с прежним осмотром. Решение ещё не принято.",
+        "waiting": "Проверка отложена", "planned": "Осмотр запланирован",
+        "declined": "Решено отказаться от проверки", "cancelled": "Проверка отменена",
+        "confirmed": "Новый осмотр подтвердил указанное в тексте место.",
+        "absent": "В проверенном месте предмета нет. Текущее место неизвестно.",
+    }
+    if not isinstance(status, str) or status not in labels:
+        return heading + "<p>Данные проверки неполны.</p></section>"
+    reasons = {
+        "insufficient_reserve": "недостаточно ресурса", "too_costly": "затраты не оправданы",
+        "night": "ночное время", "busy": "ядро занято", "rest": "время отдыха",
+        "low_readiness": "низкая готовность", "context_changed": "условия изменились",
+        "incomplete": "данные неполны", "expired": "срок проверки истёк",
+        "pending": "ожидание следующего такта", "no_preference": "нет устойчивого предпочтения",
+    }
+    reason = item.get("reason")
+    detail = f" · {reasons[reason]}" if isinstance(reason, str) and reason in reasons else ""
+    rows = [f"<aside><b>{labels[status]}</b>{detail}</aside>"]
+    names = {"book": "Книга", "letter": "Письмо", "map": "Карта"}
+    places = {"table": "стол", "drawer": "ящик", "shelf": "полка"}
+    for key, title, values in (("document", "Источник", names), ("subject", "Предмет", names),
+                               ("previous", "Прежний осмотр", places), ("reported", "По тексту", places)):
+        value = item.get(key)
+        if isinstance(value, str) and value in values:
+            rows.append(f'<div class="metric"><span>{title}</span><b>{values[value]}</b></div>')
+    for key, title in (("gain", "Ожидаемая польза"), ("cost", "Цена проверки"), ("spent", "Потрачено ресурса")):
+        value = item.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and -1 <= value <= 1:
+            rows.append(f'<div class="metric"><span>{title}</span><b>{_number(value)}</b></div>')
+    return heading + "".join(rows) + "</section>"
+
+
+def _reliability(last: dict[str, Any]) -> str:
+    """Display only aggregate evidence known at reading time and any completed update."""
+    check = last.get("verification")
+    heading = '<section class="synaptic"><h2>Доверие к источнику</h2>'
+    if not isinstance(check, dict) or "trust" not in check:
+        return heading + "<p>В этом такте нет сообщения с оценкой источника.</p></section>"
+    trust = check["trust"]
+    if (not isinstance(trust, dict)
+            or not all(type(trust.get(key)) is int and trust[key] >= 0 for key in ("confirmed", "absent"))
+            or type(trust.get("probability")) not in (int, float) or not 0 <= trust["probability"] <= 1):
+        return heading + "<p>Недостаточно данных для оценки.</p></section>"
+
+    rows = [
+        f'<div class="metric"><span>Прежние подтверждения</span><b>{trust["confirmed"]}</b></div>',
+        f'<div class="metric"><span>Прежние осмотры без находки</span><b>{trust["absent"]}</b></div>',
+    ]
+    completed = check.get("status") in ("confirmed", "absent")
+    for title, key, updated in (
+        ("Частота подтверждений со сглаживанием", "probability", "after"),
+        ("Оценка с приоритетом недавних проверок", "recent", "after_recent"),
+        ("Итоговая оценка доверия", "effective", "after_effective"),
+    ):
+        initial = trust.get(key)
+        if not isinstance(initial, (int, float)) or isinstance(initial, bool) or not 0 <= initial <= 1:
+            continue
+        rows.append(f"<p>{title}</p>")
+        rows.append(f'<div class="metric"><span>При чтении</span><b>{_number(round(initial * 100, 1))} %</b></div>')
+        after = trust.get(updated)
+        if completed and isinstance(after, (int, float)) and not isinstance(after, bool) and 0 <= after <= 1:
+            rows.append(f'<div class="metric"><span>После осмотра</span><b>{_number(round(after * 100, 1))} %</b></div>')
+    rows.append("<p>Пропущенные проверки не учитываются. Отсутствие предмета при осмотре не доказывает обман.</p>")
+    return heading + "".join(rows) + "</section>"
+
+
 def _number(value: float, *, signed: bool = False) -> str:
     fmt = "+.8f" if signed and value != 0 else ".8f"
     return format(value, fmt).rstrip("0").rstrip(".").replace(".", ",").replace("-", "−")
@@ -1386,7 +1463,7 @@ def render(state: dict[str, Any]) -> str:
 <time data-period="{interval}" datetime="{escape(last["at"])}">{local(last["at"])}</time></span>
 <span id="age"></span></div></header>
 <div class="stats">{cards}</div>{_synaptic(history, local)}{_impulse(last, local)}
-{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}{_content(last)}{_semantic(last)}
+{_private_intention(last, local)}{_opportunity(last, local)}{_significance(last)}{_return_choice(last)}{_object_search(last)}{_inspection(last)}{_retry(last)}{_competition(last)}{_content(last)}{_semantic(last)}{_verification(last)}{_reliability(last)}
 {_anticipation(last, local)}{_calibration(last)}{_attribution(last)}{_selection(last)}{_discovery(last)}{_valuation(last, local)}{_affect_value(last)}{_experience(last)}
 {_consolidation(state, local)}{_outlook(state, local)}<div class="grid">
 <section><h2>Эмоциональное состояние</h2>

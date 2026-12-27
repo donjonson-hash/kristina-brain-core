@@ -89,6 +89,16 @@ class AutonomousCore:
                 "awaiting": active["command"] if active else None,
             }
 
+    async def source_trust(self, source_id: str) -> Row:
+        """Estimate confirmation frequency for one source in this room, without reading any document."""
+        if not self.room:
+            return dict(status="unavailable")
+        async with self._db.read_snapshot():
+            memory = await content.knowledge(self._db, self.room.room_id, self._brain.clock.now_utc())
+            if memory is None:
+                return dict(status="unavailable")
+            return dict(status="ready", **memory.ledger.score(source_id))
+
     async def semantic_memory(self) -> Row:
         """Textual claims only. Rebuild from verified readings without opening documents."""
         if self.room is None:
@@ -177,10 +187,11 @@ class AutonomousCore:
             follow = await retry.advance(self, memory, fast, now, opportunity, search, check, sleeping=bool(sleep.get("ran")))
         else:
             contest, follow = choice
+        verification = contest.pop("verification", dict(status="idle", debited=0.0))
         reading = contest.pop("content", dict(status="idle", changed=False))
         if reading["changed"] and reading["status"] == "evaluated":
             fast = await self._brain.emotions.get_emotional_state(self._scope)
-        if search.get("debited") or check.get("debited") or follow.get("debited") or contest.get("debited"):
+        if any(item.get("debited") for item in (search, check, follow, contest, verification)):
             hm = (await self._brain.fatigue_state(self._scope))["homeostasis"]
         # Both samples belong to this transaction. The first already includes quiet recovery.
         consolidation = {}
@@ -215,6 +226,7 @@ class AutonomousCore:
             "retry": follow,
             "competition": contest,
             "content": reading,
+            "verification": verification,
             **{key: (memory.get(key) or {}).get("status") for key in ("revisit", "priority", "desire", "reappraisal")},
             "sent": False,
         }

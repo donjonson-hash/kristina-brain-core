@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from ..revisit import REST
-from . import content, retry
+from . import content, retry, verification
 from .inspection import INSPECT_COST, verify
 from .object_search import price
 from .return_choice import _readiness, compare
@@ -39,12 +39,8 @@ async def alternatives(db: Journal, record: Row, peer: tuple[str, int, list[str]
     if (not source or source[1].get("objects") != objects or source[1].get("place") != basis["scene_place"]
             or basis["scene_place"] not in PLACES):
         return None
-    head = (await db.availability_heads([uid])).get(uid)
-    if head:
-        entry = await db.get_memory_entry(db.scope, head)
-        event = await db.resolve_original(entry["source"]) if entry else None
-        if not event or event.get("availability") != dict(event_id=uid, available=True):
-            return None
+    if not await verification.available(db, uid):
+        return None
     anchor = await _candidate(db, record["subject"], basis["since"], record["first"], now)
     if not anchor:
         return None
@@ -97,6 +93,8 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
             last = history[-1]
             result = last.get("reading") or dict(status="unavailable", subject=last["subject"])
             view["content"] = content.view(result, debit > 0)
+            if "verification" in last:
+                view["verification"] = verification.view(last["verification"])
         follow = pending if pending["status"] in retry.FINAL else dict(pending, status="waiting", reason="competition")
         return view, retry._view(follow)
 
@@ -113,8 +111,16 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
         return output(state)
     if pending["status"] == "cancelled":
         return await save("cancelled", "context_changed")
-    if previous == "chosen" and (not state["deferred"] or now - datetime.fromisoformat(state["at"]) < REST):
-        return output(state)
+    if previous == "chosen":
+        report = state["history"][-1].get("verification", {})
+        if report.get("status") in verification.ACTIVE:
+            progress = await verification.advance(core, original, record, memory, fast, now, opportunity, sleeping=sleeping)
+            if progress.get("reason") != "expired":
+                view, follow = output(state)
+                view["verification"] = progress
+                return view, follow
+        if not state["deferred"] or now - datetime.fromisoformat(state["at"]) < REST:
+            return output(state)
     context = await db.get_expectation_state(db.scope) or {}
     peer = await db.peer_scene(context.get("scene_cleared_at", 0), record["first"])
     current = await db.object_scene(scene)
@@ -191,4 +197,6 @@ async def advance(core: AutonomousCore, memory: Row, fast: Row, now: datetime, o
         if result["status"] == "evaluated":
             action["reading"] = result
     history = [*state.get("history", []), action]
+    if report := verification.notice(history):
+        action["verification"] = report
     return await save("chosen", reason, debit=debit, observed=observed, history=history, **details)
