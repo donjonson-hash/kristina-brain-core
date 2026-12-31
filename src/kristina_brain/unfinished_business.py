@@ -13,12 +13,17 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
 from .learning_situation import SECTION, mood_view
 from .motivation import (
-    ActionInitiationGate, GateParams, MotivationParams, advance, consume, initial_state,
+    ActionInitiationGate,
+    GateParams,
+    advance,
+    consume,
+    initial_state,
     wish_from_need,
 )
 
@@ -41,7 +46,7 @@ def discounted_gain(gain: float, elapsed_minutes: float, attempts: int) -> float
     return round(gain * 2 ** (-max(0.0, elapsed_minutes) / HALF_LIFE_MINUTES) / (1 + attempts), 8)
 
 
-def apply_reaction(fast_state: dict, reaction: str, intensity: float) -> dict:
+def apply_reaction(fast_state: dict[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     deltas = REACTION_DELTAS.get(reaction, REACTION_DELTAS["neutral"])
     for key in FAST_STATE_KEYS:
         fast_state[key] = max(0.0, min(1.0, fast_state.get(key, 0.5) + intensity * deltas.get(key, 0.0)))
@@ -60,13 +65,13 @@ class UnfinishedBusiness:
         self.closed: bool = False
         self.closed_by: str | None = None
         self.attempts: int = 0
-        self.attempt_log: list[dict] = []
-        self.need: dict | None = None
-        self.motiv: dict = initial_state()
+        self.attempt_log: list[dict[str, Any]] = []
+        self.need: dict[str, Any] | None = None
+        self.motiv: dict[str, Any] = initial_state()
         self.gate = ActionInitiationGate(GateParams())
-        self.log: list[dict] = []
+        self.log: list[dict[str, Any]] = []
         self.first_refusal_at: float | None = None
-        self.availability: list[dict] = []
+        self.availability: list[dict[str, Any]] = []
         self.stop_reason: str | None = None      # ПЕРВАЯ причина остановки (находка Р-5)
         self.stop_reasons: list[str] = []      # все причины по порядку
 
@@ -80,7 +85,7 @@ class UnfinishedBusiness:
             "failed_kind": "refused_by_environment", "resolved": False, "resolved_by": None,
         }
 
-    def close_externally(self, *, by: str, at_minutes: float) -> dict:
+    def close_externally(self, *, by: str, at_minutes: float) -> dict[str, Any]:
         """Дело закрыто извне — например, подтверждением компетенции области."""
         was_open = not self.closed
         self.closed = True
@@ -93,7 +98,7 @@ class UnfinishedBusiness:
         self.log.append(rec)
         return rec
 
-    def close_by_success(self, *, at_minutes: float) -> dict:
+    def close_by_success(self, *, at_minutes: float) -> dict[str, Any]:
         was_open = not self.closed
         self.closed = True
         self.closed_by = "success"
@@ -105,7 +110,7 @@ class UnfinishedBusiness:
         return rec
 
     # --- заданная первая попытка (поправка А1) -----------------------------
-    def start_attempt(self, *, at_minutes: float, outcome: str) -> dict:
+    def start_attempt(self, *, at_minutes: float, outcome: str) -> dict[str, Any]:
         """Заданная сценарием первая попытка: дело считается начатым.
 
         Поправка А1 к предрегистрации: без неё возникал порочный круг — первая попытка
@@ -142,7 +147,7 @@ class UnfinishedBusiness:
         return rec
 
     # --- один такт ----------------------------------------------------------
-    def tick(self, *, now_minutes: float, available: bool, outcome_if_attempted: str | None) -> dict:
+    def tick(self, *, now_minutes: float, available: bool, outcome_if_attempted: str | None) -> dict[str, Any]:
         """Один такт: наблюдение, желание, оценка, решение, попытка, исход.
 
         outcome_if_attempted: 'success' | 'refused' — чем кончится попытка, если её
@@ -195,9 +200,8 @@ class UnfinishedBusiness:
         rec["worthwhile"] = worthwhile
 
         # 6. Решение о попытке принимает гейт действия ядра.
-        attempt_made = False
         if not self.closed and available and rest_ok and worthwhile:
-            gate_input = dict(
+            gate_input: dict[str, Any] = dict(
                 desire=wish_score, intent=float(self.motiv.get("intent", 0.0)),
                 plan=float(self.motiv.get("plan", 0.0)), urgency=0.2,
                 benefit=gain_t, effort=self.cost,
@@ -208,7 +212,6 @@ class UnfinishedBusiness:
             proposal = self.gate.propose()
             if proposal is not None:
                 self.gate.acknowledge()
-                attempt_made = True
                 outcome = outcome_if_attempted or "refused"
                 self.attempts += 1
                 attempt = {
@@ -254,7 +257,7 @@ class UnfinishedBusiness:
         self.log.append(rec)
         return rec
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, Any]:
         returns = [a for a in self.attempt_log if a["attempt_no"] >= 2]
         return {
             "subject": self.subject,

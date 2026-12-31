@@ -7,13 +7,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from kristina_brain.unfinished_business import UnfinishedBusiness              # noqa: E402
+from kristina_brain.unfinished_business import UnfinishedBusiness  # noqa: E402
 
 BASE = dict(energy=0.7, happiness=0.5, curiosity=0.8, anxiety=0.1,
             loneliness=0.2, creativity=0.5, irritation=0.1)
 
 
-def test_stop_reasons_accumulate_all_reasons_in_order():
+def test_stop_reasons_accumulate_all_reasons_in_order() -> None:
     """Поле stop_reasons хранит все причины по порядку, а stop_reason — первую."""
     b = UnfinishedBusiness(fast_state=BASE, subject="t")
     b.start_attempt(at_minutes=0.0, outcome="refused")
@@ -29,7 +29,7 @@ def test_stop_reasons_accumulate_all_reasons_in_order():
     assert len(s["stop_reasons"]) >= 2            # все причины, не одна
 
 
-def test_stop_reasons_are_unique_and_ordered():
+def test_stop_reasons_are_unique_and_ordered() -> None:
     """Причины не дублируются и идут в порядке первого появления."""
     b = UnfinishedBusiness(fast_state=BASE, subject="t2")
     b.start_attempt(at_minutes=0.0, outcome="refused")
@@ -41,7 +41,7 @@ def test_stop_reasons_are_unique_and_ordered():
     assert len(s["stop_reasons"]) == len(set(s["stop_reasons"]))   # без дублей
 
 
-def test_stop_reason_distinguishes_unavailable_from_too_costly():
+def test_stop_reason_distinguishes_unavailable_from_too_costly() -> None:
     b = UnfinishedBusiness(fast_state=BASE, subject="t3")
     b.start_attempt(at_minutes=0.0, outcome="refused")
     for i in range(1, 20):

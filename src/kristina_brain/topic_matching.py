@@ -27,8 +27,9 @@ import hashlib
 import math
 import os
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Mapping, Sequence
+from typing import Any
 
 import httpx
 
@@ -99,7 +100,7 @@ def cosine(a: Sequence[float], b: Sequence[float]) -> float:
         for x in vec:
             if not isinstance(x, (int, float)) or not math.isfinite(float(x)):
                 raise ValueError(f"cosine: нечисловое или нечисловое-значение в векторе: {x!r}")
-    dot = sum(float(x) * float(y) for x, y in zip(a, b))
+    dot = sum(float(x) * float(y) for x, y in zip(a, b, strict=True))
     na = math.sqrt(sum(float(x) * float(x) for x in a))
     nb = math.sqrt(sum(float(y) * float(y) for y in b))
     if na == 0.0 or nb == 0.0:
@@ -118,13 +119,14 @@ class EmbeddingsClient:
     def __init__(self, *, model: str | None = None, host: str | None = None, timeout: float = 20.0,
                  max_cache_size: int = 2048) -> None:
         self.model = model or os.getenv("BRAIN_EMBEDDINGS_MODEL", EMBEDDINGS_MODEL_DEFAULT).strip()
-        self.host = (host or os.getenv("BRAIN_EMBEDDINGS_HOST", EMBEDDINGS_HOST_DEFAULT)).strip().rstrip("/")
+        host_value: str = host or os.getenv("BRAIN_EMBEDDINGS_HOST", EMBEDDINGS_HOST_DEFAULT) or EMBEDDINGS_HOST_DEFAULT
+        self.host = host_value.strip().rstrip("/")
         self.timeout = timeout
         self.max_cache_size = max(1, int(max_cache_size))
         self._cache: dict[str, list[float]] = {}
 
     async def embed(self, text: str) -> list[float]:
-        key = hashlib.sha256(f"{self.model}\n{text}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(f"{self.model}\n{text}".encode()).hexdigest()
         if key in self._cache:
             return self._cache[key]
         async with httpx.AsyncClient(timeout=self.timeout) as client:

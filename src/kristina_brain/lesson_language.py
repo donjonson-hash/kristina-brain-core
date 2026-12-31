@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from itertools import product
+from typing import Any
 
 VERSION = "lesson-language.v1"
 MATERIAL_VERSION = "lesson-material.prereg-20261230-v1"
@@ -77,7 +78,7 @@ def parse_message(text: str) -> tuple[str, str, str] | None:
     return (parts[0], parts[1], parts[2])
 
 
-def teaching_material() -> dict:
+def teaching_material() -> dict[str, Any]:
     """Учебная часть: только то, что получает учитель (документ §4)."""
     return {
         "signs": dict(ALL_SIGNS),
@@ -90,7 +91,7 @@ def teaching_material() -> dict:
     }
 
 
-def check_constraints() -> dict:
+def check_constraints() -> dict[str, Any]:
     """Проверки, объявленные в документе §4, до запуска."""
     teaching_signs = {s for c in TEACHING_COMBOS for s in c}
     return {

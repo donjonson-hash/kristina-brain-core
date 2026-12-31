@@ -22,9 +22,8 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
-
-from .lesson_language import message, reference_meaning
+from collections.abc import Mapping
+from typing import Any
 
 VERSION = "teacher.v1"
 
@@ -133,7 +132,8 @@ class OllamaTeacher(BaseTeacher):
         r = httpx.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
         r.raise_for_status()
         data = r.json()
-        return (data.get("message") or {}).get("content", "").strip()
+        content = (data.get("message") or {}).get("content", "")
+        return str(content).strip()
 
     def teach(self, *, test_messages: tuple[str, ...] = ()) -> dict[str, Any]:
         self._assert_no_test_material(self._material, test_messages)

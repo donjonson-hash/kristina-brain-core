@@ -16,8 +16,8 @@
 """
 from __future__ import annotations
 
-import hashlib
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .autonomous.day02_choice import select as core_select
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
@@ -55,7 +55,7 @@ K_LEARN_NEW: float = 3.0
 W0_LEARN_NEW: float = 0.25
 
 
-def apply_reaction(fast_state: dict, reaction: str, intensity: float) -> dict:
+def apply_reaction(fast_state: dict[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     """Эмоция: сдвиг 7 параметров по REACTION_DELTAS ядра (как emotions.evolve)."""
     deltas = REACTION_DELTAS.get(reaction, REACTION_DELTAS["neutral"])
     for key in FAST_STATE_KEYS:
@@ -64,7 +64,7 @@ def apply_reaction(fast_state: dict, reaction: str, intensity: float) -> dict:
     return fast_state
 
 
-def mood_view(fast_state: Mapping[str, Any]) -> dict:
+def mood_view(fast_state: Mapping[str, Any]) -> dict[str, Any]:
     """Срез состояния, который видят контуры желания и оценки (как в ядре)."""
     return {
         "curiosity": float(fast_state.get("curiosity", 0.5)),
@@ -80,15 +80,15 @@ class LearningSituation:
     def __init__(self, fast_state: Mapping[str, Any], *, need_id_prefix: str = "need") -> None:
         self.fast_state = {k: float(fast_state.get(k, 0.5)) for k in FAST_STATE_KEYS}
         self.vocab = None
-        self.need: dict | None = None
+        self.need: dict[str, Any] | None = None
         self._need_seq = 0
         self._need_prefix = need_id_prefix
-        self.log: list[dict] = []
+        self.log: list[dict[str, Any]] = []
         self.recognized_deficit: bool = False
         self.observed_basis: list[str] = []
 
     # --- 1. эмоция ----------------------------------------------------------
-    def emotion_stage(self, reaction: str, intensity: float) -> dict:
+    def emotion_stage(self, reaction: str, intensity: float) -> dict[str, Any]:
         before = dict(self.fast_state)
         apply_reaction(self.fast_state, reaction, intensity)
         rec = {
@@ -101,7 +101,7 @@ class LearningSituation:
 
     # --- 2. наблюдаемый исход неудачной собственной попытки -> потребность --
     def observe_failed_attempt(self, *, message: str, unknown_signs: list[str], at: str,
-                               acquired_count: int) -> dict:
+                               acquired_count: int) -> dict[str, Any]:
         """Потребность открывается ТОЛЬКО по наблюдаемому исходу неудачной
         собственной попытки (правило ядра, day02_choice.record_attempt) И ТОЛЬКО
         при непустом усвоенном (премиса Дона, предрегистрация
@@ -150,7 +150,7 @@ class LearningSituation:
         self.log.append(rec)
         return rec
 
-    def confirm_competence(self, *, at: str, uid: str) -> dict:
+    def confirm_competence(self, *, at: str, uid: str) -> dict[str, Any]:
         """Подтверждение компетенции закрывает потребность ЭТОЙ области."""
         closed = False
         if self.need and not self.need.get("resolved"):
@@ -163,7 +163,7 @@ class LearningSituation:
         return rec
 
     # --- 3. желание ---------------------------------------------------------
-    def desire_stage(self) -> dict:
+    def desire_stage(self) -> dict[str, Any]:
         wish = wish_from_need(self.need, mood_view(self.fast_state))
         rec = {"stage": "desire", "wish": dict(wish)}
         self.log.append(rec)
@@ -171,7 +171,7 @@ class LearningSituation:
 
     # --- 4. мысль: варианты с именованными вкладами -------------------------
     def thought_stage(self, *, new_material_available: bool, has_acquired_skill: bool,
-                      helper_available: bool, acquired_count: int) -> dict:
+                      helper_available: bool, acquired_count: int) -> dict[str, Any]:
         """Оценка вариантов с именованными вкладами.
 
         acquired_count — число усвоенных единиц: записи словаря знаков плюс усвоенные слова
@@ -200,7 +200,7 @@ class LearningSituation:
             "do_other": True,
             "pause": True,
         }
-        options: list[dict] = []
+        options: list[dict[str, Any]] = []
         for action in ACTION_LABEL:
             if not eligibility[action]:
                 # Вариант недоступен. Отсутствие попытки не означает отказ.
@@ -255,7 +255,7 @@ class LearningSituation:
         return rec
 
     # --- 5. решение (то же правило ничьей, что в ядре) ----------------------
-    def decide(self, options: list[dict], *, seed: str, episode: int) -> dict:
+    def decide(self, options: list[dict[str, Any]], *, seed: str, episode: int) -> dict[str, Any]:
         choice, reason = core_select(options, seed, episode)
         rec = {
             "stage": "decision",
@@ -267,7 +267,7 @@ class LearningSituation:
         return rec
 
     # --- обратная связь учителя НЕ меняет состояние -------------------------
-    def apply_teacher_feedback(self, text: str) -> dict:
+    def apply_teacher_feedback(self, text: str) -> dict[str, Any]:
         before = dict(self.fast_state)
         rec = {
             "stage": "teacher_feedback", "text": text,
@@ -277,5 +277,5 @@ class LearningSituation:
         self.log.append(rec)
         return rec
 
-    def state_view(self) -> dict:
+    def state_view(self) -> dict[str, Any]:
         return {k: round(v, 6) for k, v in self.fast_state.items()}

@@ -7,18 +7,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from kristina_brain.emotions import FAST_STATE_KEYS                      # noqa: E402
-from kristina_brain.learned_relief_mapping import (                      # noqa: E402
-    MIN_DIFFERENCE, MIN_OBSERVATIONS, ReliefLearner,
+from kristina_brain.emotions import FAST_STATE_KEYS  # noqa: E402
+from kristina_brain.learned_relief_mapping import (  # noqa: E402
+    MIN_DIFFERENCE,
+    MIN_OBSERVATIONS,
+    ReliefLearner,
 )
 
 
-def feed(learner, deltas, need_closed, n=1):
+def feed(learner: ReliefLearner, deltas: dict[str, float], need_closed: bool, n: int = 1) -> None:
     for _ in range(n):
         learner.observe(deltas=deltas, need_closed=need_closed)
 
 
-def test_learns_growth_is_relief_when_closure_follows_growth():
+def test_learns_growth_is_relief_when_closure_follows_growth() -> None:
     lr = ReliefLearner()
     for _ in range(6):
         lr.observe(deltas={"curiosity": 0.16, "loneliness": -0.08}, need_closed=True)
@@ -29,7 +31,7 @@ def test_learns_growth_is_relief_when_closure_follows_growth():
     assert m["derived"] is True
 
 
-def test_learns_different_mapping_from_different_environment():
+def test_learns_different_mapping_from_different_environment() -> None:
     a = ReliefLearner()
     b = ReliefLearner()
     for _ in range(6):
@@ -41,7 +43,7 @@ def test_learns_different_mapping_from_different_environment():
     assert b.derive()["good_up"] == ["happiness"]
 
 
-def test_no_link_yields_no_mapping():
+def test_no_link_yields_no_mapping() -> None:
     lr = ReliefLearner()
     for i in range(12):
         lr.observe(deltas={"curiosity": 0.05 if i % 2 == 0 else -0.05},
@@ -51,7 +53,7 @@ def test_no_link_yields_no_mapping():
     assert m["derived"] is False
 
 
-def test_insufficient_observations_yields_no_conclusion():
+def test_insufficient_observations_yields_no_conclusion() -> None:
     lr = ReliefLearner()
     lr.observe(deltas={"curiosity": 0.1}, need_closed=True)
     lr.observe(deltas={"curiosity": -0.1}, need_closed=False)
@@ -60,7 +62,7 @@ def test_insufficient_observations_yields_no_conclusion():
     assert m["per_key"]["curiosity"]["verdict"] == "недостаточно наблюдений"
 
 
-def test_value_uses_only_derived_keys():
+def test_value_uses_only_derived_keys() -> None:
     lr = ReliefLearner()
     for _ in range(6):
         lr.observe(deltas={"curiosity": 0.16}, need_closed=True)
@@ -76,5 +78,5 @@ def test_value_uses_only_derived_keys():
     assert v2["value"] == 0.0
 
 
-def test_declared_constants_are_named():
+def test_declared_constants_are_named() -> None:
     assert MIN_OBSERVATIONS == 4 and MIN_DIFFERENCE == 0.25

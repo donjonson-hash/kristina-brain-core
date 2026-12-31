@@ -2,10 +2,22 @@
 import copy
 import itertools
 import unittest
+
 from kristina_brain.autonomous.day02 import ROOM
-from kristina_brain.autonomous.day02_choice import (initial, candidates, select, perform, example, catalogue,
-                                                     record_episode, record_attempt, confirm_competence, deficits_view,
-                                                     visible_topics, LINK_WEIGHT)
+from kristina_brain.autonomous.day02_choice import (
+    LINK_WEIGHT,
+    candidates,
+    catalogue,
+    confirm_competence,
+    deficits_view,
+    example,
+    initial,
+    perform,
+    record_attempt,
+    record_episode,
+    select,
+    visible_topics,
+)
 from kristina_brain.autonomous.room import VirtualRoom
 
 MOOD=dict(curiosity=.8,energy=.8,anxiety=.1,happiness=.5)
@@ -13,16 +25,20 @@ MOOD=dict(curiosity=.8,energy=.8,anxiety=.1,happiness=.5)
 def options(mem,mood=MOOD,blocked=False,retrieve=True,room=None):
     data=candidates(mem,mood,topics=visible_topics(room),retrieve_method=retrieve)
     for o in data:
-        yes=not blocked or o['kind']=='pause'; cost=o['nominal']
+        yes=not blocked or o['kind']=='pause'
+        cost=o['nominal']
         o.update(eligible=yes,cost=cost if yes else None,net=round(o['benefit']-cost,8) if yes else None,block=None if yes else 'resource')
     return data
 
 
 def trace(room,seed,steps=50):
-    mem=initial(room.inspect('table')); out=[]
+    mem=initial(room.inspect('table'))
+    out=[]
     for e in range(1,steps+1):
-        opts=options(mem,room=room); action,why=select(opts,str(seed),e)
-        if action is None:break
+        opts=options(mem,room=room)
+        action,why=select(opts,str(seed),e)
+        if action is None:
+            break
         before=copy.deepcopy(mem)
         result=perform(mem,action,room,f'f{e}',f't{e}')
         out.append((before,action,result,why))
@@ -34,40 +50,64 @@ class Choices(unittest.TestCase):
         self.assertEqual(example(self.room.read('guide'))['example_section'],'География')
         self.assertEqual(catalogue(self.room.read('catalogue'))['Живопись'],'drawer')
     def test_exposed_not_hidden_and_swap(self):
-        alternate=copy.deepcopy(ROOM);alternate['drawer'],alternate['shelf']=alternate['shelf'],alternate['drawer']
+        alternate=copy.deepcopy(ROOM)
+        alternate['drawer'],alternate['shelf']=alternate['shelf'],alternate['drawer']
         other=VirtualRoom.model_validate(alternate)
-        m=initial(self.room.inspect('table'));n=initial(other.inspect('table'))
-        self.assertEqual(m,n);self.assertEqual(candidates(m,MOOD),candidates(n,MOOD))
-        self.assertNotIn('album',m['seen']['table']);self.assertNotIn('atlas',m['seen']['table']);self.assertEqual(set(m['seen']),{'table'});self.assertEqual(m['methods'],[]);self.assertEqual(m['episodes'],[]);self.assertEqual(m['addresses'],[]);self.assertEqual(m['needs'],[]);self.assertIsNone(m['goal'])
+        m=initial(self.room.inspect('table'))
+        n=initial(other.inspect('table'))
+        self.assertEqual(m,n)
+        self.assertEqual(candidates(m,MOOD),candidates(n,MOOD))
+        self.assertNotIn('album',m['seen']['table'])
+        self.assertNotIn('atlas',m['seen']['table'])
+        self.assertEqual(set(m['seen']),{'table'})
+        self.assertEqual(m['methods'],[])
+        self.assertEqual(m['episodes'],[])
+        self.assertEqual(m['addresses'],[])
+        self.assertEqual(m['needs'],[])
+        self.assertIsNone(m['goal'])
         action=next(o for o in options(m) if o['id']=='inspect:drawer')
         self.assertNotEqual(perform(m,action,self.room,'first','t')['observed_items'],perform(n,action,other,'first','t')['observed_items'])
     def test_permutations_and_resource_vs_pause(self):
-        mem=initial(self.room.inspect('table')); data=options(mem,room=self.room)
+        mem=initial(self.room.inspect('table'))
+        data=options(mem,room=self.room)
         expected=select(data,'fixture',1)
-        for permutation in itertools.islice(itertools.permutations(data),1000):self.assertEqual(select(list(permutation),'fixture',1),expected)
-        blocked=options(mem,blocked=True,room=self.room); self.assertEqual(select(blocked,'fixture',1),(None,'no_eligible_activity'))
-        low=options(mem,dict(curiosity=.001,energy=.001,anxiety=.99,happiness=.001),room=self.room);self.assertEqual(select(low,'fixture',1)[0]['id'],'pause:rest')
+        for permutation in itertools.islice(itertools.permutations(data),1000):
+            self.assertEqual(select(list(permutation),'fixture',1),expected)
+        blocked=options(mem,blocked=True,room=self.room)
+        self.assertEqual(select(blocked,'fixture',1),(None,'no_eligible_activity'))
+        low=options(mem,dict(curiosity=.001,energy=.001,anxiety=.99,happiness=.001),room=self.room)
+        self.assertEqual(select(low,'fixture',1)[0]['id'],'pause:rest')
     def test_no_guide_no_method_no_hidden_read(self):
         m=initial(tuple(x for x in self.room.table if x!='guide'))
         self.assertFalse(any(o['id']=='read:guide' for o in options(m,room=self.room)))
-        with self.assertRaises(ValueError):perform(m,dict(kind='read',subject='guide',id='read:guide'),self.room,'bad','t')
+        with self.assertRaises(ValueError):
+            perform(m,dict(kind='read',subject='guide',id='read:guide'),self.room,'bad','t')
         self.assertEqual(m['methods'],[])
     def test_reachable_targeted_learning_and_direct_without_learning(self):
         targeted=direct=None
-        no_guide=copy.deepcopy(ROOM);no_guide['table'].remove('guide');no_guide['documents']=[d for d in no_guide['documents'] if d['subject']!='guide'];control=VirtualRoom.model_validate(no_guide)
+        no_guide=copy.deepcopy(ROOM)
+        no_guide['table'].remove('guide')
+        no_guide['documents']=[d for d in no_guide['documents'] if d['subject']!='guide']
+        control=VirtualRoom.model_validate(no_guide)
         for seed in range(200):
             mem,rows=trace(self.room,seed)
-            for before,action,result,why in rows:
-                if result.get('targeted_learning'):targeted=(seed,before,action,result,rows)
+            for before,action,result,_why in rows:
+                if result.get('targeted_learning'):
+                    targeted=(seed,before,action,result,rows)
             _,control_rows=trace(control,seed)
-            for before,action,result,why in control_rows:
-                if result.get('goal_completed') and action['kind']=='inspect' and not before['methods']:direct=(seed,before,action,result)
-            if targeted and direct:break
-        self.assertIsNotNone(targeted);self.assertIsNotNone(direct)
+            for before,action,result,_why in control_rows:
+                if result.get('goal_completed') and action['kind']=='inspect' and not before['methods']:
+                    direct=(seed,before,action,result)
+            if targeted and direct:
+                break
+        self.assertIsNotNone(targeted)
+        self.assertIsNotNone(direct)
         _,before,action,result,rows=targeted
-        self.assertTrue(result['method_applied_verified']);self.assertEqual(action['kind'],'method')
+        self.assertTrue(result['method_applied_verified'])
+        self.assertEqual(action['kind'],'method')
         self.assertEqual(len(set(result['provenance'])),4)
-        self.assertTrue(any(u[2].get('goal_formed') for u in rows));self.assertTrue(any(u[2].get('method_observed') and u[0]['goal'] for u in rows))
+        self.assertTrue(any(u[2].get('goal_formed') for u in rows))
+        self.assertTrue(any(u[2].get('method_observed') and u[0]['goal'] for u in rows))
         self.assertTrue(all(before['methods'][0]['source']!=x[0].get('goal',{}).get('source') for x in rows if x[0].get('goal')))
         self.assertFalse(direct[3]['method_applied_verified'])
     def test_method_retrieval_is_optional_and_does_not_delete_memory(self):

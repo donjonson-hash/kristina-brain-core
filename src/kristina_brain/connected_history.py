@@ -9,16 +9,19 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .acquired_vocab import AcquiredVocab
-from .emotions import FAST_STATE_KEYS
 from .experienced_value import ExperiencedMatter, measure_effect
 from .learning_situation import LearningSituation
 from .lesson_language import (
-    ALL_SIGNS, TEST_COMBOS, message, reference_meaning, teaching_material,
+    ALL_SIGNS,
+    message,
+    reference_meaning,
+    teaching_material,
 )
-from .motivation import ActionInitiationGate, GateParams, advance, consume, initial_state
+from .motivation import ActionInitiationGate, GateParams, initial_state
 from .skill_executor import execute
 
 VERSION = "connected-history.v1"
@@ -26,7 +29,7 @@ VERSION = "connected-history.v1"
 SECTION = "lesson-language"
 
 
-def initial_fast_state() -> dict:
+def initial_fast_state() -> dict[str, Any]:
     return dict(energy=0.7, happiness=0.5, curiosity=0.8, anxiety=0.3,
                 loneliness=0.2, creativity=0.5, irritation=0.4)
 
@@ -43,15 +46,15 @@ class ConnectedHistory:
         self.motiv = initial_state()
         self.gate = ActionInitiationGate(GateParams())
         self.matter = ExperiencedMatter(subject=subject, fast_state=self.fast_state)
-        self.steps: list[dict] = []
-        self.need: dict | None = None
+        self.steps: list[dict[str, Any]] = []
+        self.need: dict[str, Any] | None = None
         self.need_closed_by: str | None = None
         self.attempts = 0
-        self.closing_history: list[dict] = []
+        self.closing_history: list[dict[str, Any]] = []
 
     # --- шаг 0: учитель даёт первый материал ПО СВОЕЙ ИНИЦИАТИВЕ -------------
     def teacher_initiative_lesson(self, *, at_minutes: float,
-                                  combo: tuple[str, str, str] = ("тар", "на", "бун")) -> dict:
+                                  combo: tuple[str, str, str] = ("тар", "на", "бун")) -> dict[str, Any]:
         """Первое знание приходит от учителя, а не из потребности ядра.
 
         Премиса Дона: «Знания у Кристины не могут появиться из ниоткуда, только учитель
@@ -80,7 +83,7 @@ class ConnectedHistory:
         return rec
 
     # --- шаг 1: предъявлено сообщение с незнакомым обозначением ---------------
-    def present_unknown_message(self, *, combo: tuple[str, str, str], at_minutes: float) -> dict:
+    def present_unknown_message(self, *, combo: tuple[str, str, str], at_minutes: float) -> dict[str, Any]:
         msg = message(combo)
         # Эталонный разбор вычислим только если все знаки известны языку;
         # для незнакомого обозначения эталона не существует — и это честный факт.
@@ -113,7 +116,7 @@ class ConnectedHistory:
 
     # --- шаг 2: желание и выбор действия -------------------------------------
     def desire_and_choice(self, *, lesson_available: bool, has_skill: bool,
-                          at_minutes: float) -> dict:
+                          at_minutes: float) -> dict[str, Any]:
         self.situation.fast_state = dict(self.fast_state)
         desire = self.situation.desire_stage()
         wish = desire["wish"]
@@ -132,7 +135,7 @@ class ConnectedHistory:
         return rec
 
     # --- шаг 3: урок и усвоение ----------------------------------------------
-    def take_lesson(self, *, at_minutes: float) -> dict:
+    def take_lesson(self, *, at_minutes: float) -> dict[str, Any]:
         material = teaching_material()
         report = self.vocab.apply_lesson(material, lesson_id=f"ch-{self.subject}",
                                          at=str(at_minutes))
@@ -141,7 +144,7 @@ class ConnectedHistory:
         self.steps.append(rec)
         return rec
 
-    def hide_acquired(self, *, at_minutes: float) -> dict:
+    def hide_acquired(self, *, at_minutes: float) -> dict[str, Any]:
         ok = self.vocab.hide_acquired()
         rec = {"step": "hide_acquired", "at_minutes": at_minutes, "hidden": ok,
                "vocab": self.vocab.stats()}
@@ -149,7 +152,7 @@ class ConnectedHistory:
         return rec
 
     # --- шаг 4: применение усвоенного навыка к новому сообщению --------------
-    def apply_skill_to_new_message(self, *, combo: tuple[str, str, str], at_minutes: float) -> dict:
+    def apply_skill_to_new_message(self, *, combo: tuple[str, str, str], at_minutes: float) -> dict[str, Any]:
         msg = message(combo)
         expect = reference_meaning(combo)
         attempt = execute(self.vocab, msg, expect_meaning=expect)
@@ -171,7 +174,7 @@ class ConnectedHistory:
 
     # --- шаг 5: измеренный эффект попытки -> ценность дела -------------------
     def record_effect(self, *, delta: Mapping[str, float], at_minutes: float,
-                      action: str, outcome: str, closed_need: bool) -> dict:
+                      action: str, outcome: str, closed_need: bool) -> dict[str, Any]:
         after = dict(self.fast_state)
         for k, d in delta.items():
             after[k] = max(0.0, min(1.0, float(after.get(k, 0.5)) + d))
@@ -191,7 +194,7 @@ class ConnectedHistory:
     # --- шаг 5: обобщённая попытка с объявленным эффектом и подтверждением ----
     def perform_attempt(self, *, at_minutes: float, combo: tuple[str, str, str],
                         delta: Mapping[str, float], outcome: str,
-                        confirm_competence: bool) -> dict:
+                        confirm_competence: bool) -> dict[str, Any]:
         """Попытка с объявленной дельтой измеренного эффекта и объявленным флагом
         подтверждения компетенции (нужно для сценария частичного успеха)."""
         msg = message(combo)
@@ -219,7 +222,7 @@ class ConnectedHistory:
     # --- шаг 6: попытка, где компетенцию подтверждает САМО ядро -------------
     def perform_attempt_self_confirmed(self, *, at_minutes: float, combo: tuple[str, str, str],
                                         delta: Mapping[str, float], outcome: str,
-                                        competence: Any = None) -> dict:
+                                        competence: Any = None) -> dict[str, Any]:
         """Флаг подтверждения компетенции извне НЕ передаётся: решение принимает ядро
         по собственной истории исходов (SelfCompetence)."""
         msg = message(combo)
@@ -261,7 +264,7 @@ class ConnectedHistory:
         from .experienced_value import learned_closing_actions
         return learned_closing_actions(self.closing_history)
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, Any]:
         return {
             "subject": self.subject, "cost": self.cost,
             "attempts": self.attempts,

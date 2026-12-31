@@ -7,7 +7,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
 from .experienced_value import measure_effect
@@ -23,7 +24,7 @@ SCENARIOS = {
 }
 
 
-def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity: float) -> dict:
+def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     """Применяет REACTION_DELTAS ядра к состоянию — тот же механизм, что в unfinished_business."""
     deltas = REACTION_DELTAS.get(reaction, REACTION_DELTAS["neutral"])
     out = {k: float(fast_state.get(k, 0.5)) for k in FAST_STATE_KEYS}
@@ -32,7 +33,7 @@ def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity:
     return out
 
 
-def effect_from_core_reaction(before: Mapping[str, Any], reaction: str, intensity: float) -> dict:
+def effect_from_core_reaction(before: Mapping[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     """Эффект попытки: состояние меняется механизмом ядра, затем измеряется формулой _balance."""
     after = apply_core_reaction(before, reaction, intensity)
     effect = measure_effect(before, after)

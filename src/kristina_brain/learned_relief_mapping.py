@@ -9,7 +9,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS
 
@@ -26,16 +27,16 @@ class ReliefLearner:
                  min_difference: float = MIN_DIFFERENCE) -> None:
         self.min_observations = int(min_observations)
         self.min_difference = float(min_difference)
-        self.history: list[dict] = []
+        self.history: list[dict[str, Any]] = []
 
-    def observe(self, *, deltas: Mapping[str, float], need_closed: bool) -> dict:
+    def observe(self, *, deltas: Mapping[str, float], need_closed: bool) -> dict[str, Any]:
         """Одно наблюдение: сдвиги состояния по ключам и исход — закрылась ли потребность."""
         rec = {"deltas": {k: float(deltas.get(k, 0.0)) for k in FAST_STATE_KEYS},
                "need_closed": bool(need_closed)}
         self.history.append(rec)
         return rec
 
-    def derive(self) -> dict:
+    def derive(self) -> dict[str, Any]:
         """Вывод отображения по собственной истории исходов."""
         per_key: dict[str, Any] = {}
         good_up: list[str] = []
@@ -53,9 +54,13 @@ class ReliefLearner:
                 diff = (rate_up or 0.0) - (rate_down or 0.0)
                 if abs(diff) >= self.min_difference:
                     if diff > 0:
-                        verdict = "рост — облегчение"; chosen = "up"; good_up.append(key)
+                        verdict = "рост — облегчение"
+                        chosen = "up"
+                        good_up.append(key)
                     else:
-                        verdict = "снижение — облегчение"; chosen = "down"; good_down.append(key)
+                        verdict = "снижение — облегчение"
+                        chosen = "down"
+                        good_down.append(key)
                 else:
                     verdict = "разницы нет — ключ не участвует"
             per_key[key] = {
@@ -73,10 +78,10 @@ class ReliefLearner:
             "derived": bool(good_up or good_down),
         }
 
-    def value_with_learned_mapping(self, before: Mapping[str, Any], after: Mapping[str, Any]) -> dict:
+    def value_with_learned_mapping(self, before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
         """Ценность дела по отображению, выведенному ядром."""
         m = self.derive()
-        def g(state, key):
+        def g(state: Mapping[str, Any], key: str) -> float:
             return float(state.get(key, 0.5))
         relief = 0.0
         parts = {}

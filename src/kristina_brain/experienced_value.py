@@ -13,7 +13,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS
 
@@ -25,7 +26,7 @@ RELIEF_DOWN = ("irritation", "anxiety")  # снижение — облегчен
 COST_DOWN = ("energy",)               # падение — затрата
 
 
-def measure_effect(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict:
+def measure_effect(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """Эффект попытки по формуле ядра _balance, применённой к FAST_STATE_KEYS."""
     def g(state: Mapping[str, Any], key: str) -> float:
         return float(state.get(key, 0.5))
@@ -75,16 +76,16 @@ class ExperiencedMatter:
         self.subject = subject
         self.fast_state = {k: float(fast_state.get(k, 0.5)) for k in FAST_STATE_KEYS}
         self.assigned_gain = assigned_gain      # хранится ОТДЕЛЬНО и в ценность из опыта не входит
-        self.effects: list[dict] = []
-        self.attempts: list[dict] = []
-        self.need: dict | None = None
+        self.effects: list[dict[str, Any]] = []
+        self.attempts: list[dict[str, Any]] = []
+        self.need: dict[str, Any] | None = None
         self.closed = False
         self.closed_by: str | None = None
-        self.closing_history: list[dict] = []
+        self.closing_history: list[dict[str, Any]] = []
 
     # --- потребность: открывается только наблюдаемым исходом неудачной попытки ---
     def observe_outcome(self, *, at_minutes: float, action: str, outcome: str,
-                        state_after: Mapping[str, Any], closed_need: bool) -> dict:
+                        state_after: Mapping[str, Any], closed_need: bool) -> dict[str, Any]:
         """Одна попытка: измеряем состояние до и после, копим эффект, ведём историю."""
         before = dict(self.fast_state)
         effect = measure_effect(before, state_after)
@@ -124,7 +125,7 @@ class ExperiencedMatter:
         self.closed = True
         self.closed_by = by
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, Any]:
         return {
             "subject": self.subject,
             "attempts": len(self.attempts),

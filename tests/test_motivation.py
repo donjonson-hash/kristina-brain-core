@@ -13,8 +13,18 @@ from kristina_brain.autonomous.day02 import ROOM
 from kristina_brain.autonomous.day02_choice import candidates, initial, visible_topics
 from kristina_brain.autonomous.room import VirtualRoom
 from kristina_brain.motivation import (
-    ActionInitiationGate, GateParams, MotivationParams, STATUS_HOLD, STATUS_RELEASE, STATUS_WISH,
-    advance, close_loop, consume, from_expectation_state, initial_state, wish_from_need,
+    STATUS_HOLD,
+    STATUS_RELEASE,
+    STATUS_WISH,
+    ActionInitiationGate,
+    GateParams,
+    MotivationParams,
+    advance,
+    close_loop,
+    consume,
+    from_expectation_state,
+    initial_state,
+    wish_from_need,
 )
 
 MOOD = dict(curiosity=0.8, energy=0.7, anxiety=0.1, happiness=0.5)
@@ -319,6 +329,7 @@ class DeterminismAndIsolationTests(unittest.TestCase):
 
     def test_motivation_module_has_no_wall_clock(self):
         import inspect
+
         from kristina_brain import motivation
         src = inspect.getsource(motivation)
         for banned in ('time.time', 'datetime.now', 'monotonic'):

@@ -14,7 +14,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .autonomous.day02_choice import select as core_select
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
@@ -39,7 +40,7 @@ GATE_DT = 0.25
 GATE_TICKS = 40
 
 
-def apply_reaction(fast_state: dict, reaction: str, intensity: float) -> dict:
+def apply_reaction(fast_state: dict[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     deltas = REACTION_DELTAS.get(reaction, REACTION_DELTAS["neutral"])
     for key in FAST_STATE_KEYS:
         fast_state[key] = max(0.0, min(1.0, fast_state.get(key, 0.5) + intensity * deltas.get(key, 0.0)))
@@ -49,7 +50,7 @@ def apply_reaction(fast_state: dict, reaction: str, intensity: float) -> dict:
 def evaluate_options(fast_state: Mapping[str, Any], *, wish_score: float,
                       alternative_attractiveness: float,
                       new_material_available: bool = True, has_acquired_skill: bool = True,
-                      helper_available: bool = True) -> list[dict]:
+                      helper_available: bool = True) -> list[dict[str, Any]]:
     """Оценка пяти действий с именованными вкладами. Формулы объявлены в предрегистрации."""
     mood = mood_view(fast_state)
     curiosity, energy, anxiety, happiness = (mood[k] for k in ("curiosity", "energy", "anxiety", "happiness"))
@@ -70,7 +71,7 @@ def evaluate_options(fast_state: Mapping[str, Any], *, wish_score: float,
         "do_other": True,
         "pause": True,
     }
-    options: list[dict] = []
+    options: list[dict[str, Any]] = []
     for action in ACTION_LABEL:
         if not eligible[action]:
             options.append(dict(id=f"{action}:{SECTION}", kind=action, subject=SECTION,
@@ -96,7 +97,7 @@ def evaluate_options(fast_state: Mapping[str, Any], *, wish_score: float,
     return options
 
 
-def leader_of(options: list[dict]) -> tuple[str | None, float]:
+def leader_of(options: list[dict[str, Any]]) -> tuple[str | None, float]:
     """Лидер среди доступных, кроме паузы — как в правиле выбора ядра."""
     eligible = [o for o in options if o["eligible"] and o["kind"] != "pause"]
     if not eligible:
@@ -106,7 +107,7 @@ def leader_of(options: list[dict]) -> tuple[str | None, float]:
     return leaders[0]["kind"], best
 
 
-def best_in_linked(options: list[dict]) -> tuple[str | None, float]:
+def best_in_linked(options: list[dict[str, Any]]) -> tuple[str | None, float]:
     linked = [o for o in options if o["eligible"] and o["kind"] in NEED_LINKED_ACTIONS]
     if not linked:
         return None, 0.0
@@ -116,7 +117,7 @@ def best_in_linked(options: list[dict]) -> tuple[str | None, float]:
 
 
 def run_choice_cell(fast_state: Mapping[str, Any], *, with_need: bool,
-                    alternative_attractiveness: float, seed: str) -> dict:
+                    alternative_attractiveness: float, seed: str) -> dict[str, Any]:
     """Одна ячейка опыта 1. Единственное различие между ветвями — with_need."""
     state = {k: float(fast_state.get(k, 0.5)) for k in FAST_STATE_KEYS}
     apply_reaction(state, "frustration", 0.6)      # одинаково в обеих ветвях
@@ -152,7 +153,7 @@ def run_choice_cell(fast_state: Mapping[str, Any], *, with_need: bool,
     }
 
 
-def run_gate_experiment(*, with_need: bool, brake: bool = False) -> dict:
+def run_gate_experiment(*, with_need: bool, brake: bool = False) -> dict[str, Any]:
     """Опыт 2: желание подаётся на вход гейта действия ядра."""
     # Желание от пережитой потребности считается так же, как в опыте 1.
     state = dict(energy=0.7, happiness=0.5, curiosity=0.8, anxiety=0.1,

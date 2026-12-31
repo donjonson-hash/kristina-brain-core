@@ -13,7 +13,8 @@ MIN_ATTEMPTS и COMPETENCE_THRESHOLD. Само решение принимает
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 VERSION = "self-competence.v1"
 
@@ -30,12 +31,12 @@ class SelfCompetence:
         self.section = section
         self.min_attempts = int(min_attempts)
         self.threshold = float(threshold)
-        self.history: list[dict] = []
+        self.history: list[dict[str, Any]] = []
         self.confirmed: bool = False
         self.confirmed_at_attempt: int | None = None
-        self.last_decision: dict | None = None
+        self.last_decision: dict[str, Any] | None = None
 
-    def record_outcome(self, *, action: str, success: bool, at_minutes: float) -> dict:
+    def record_outcome(self, *, action: str, success: bool, at_minutes: float) -> dict[str, Any]:
         """Записать наблюдаемый исход собственной попытки."""
         self.history.append({"action": action, "success": bool(success), "at_minutes": at_minutes})
         return {"action": action, "success": bool(success), "at_minutes": at_minutes}
@@ -48,7 +49,7 @@ class SelfCompetence:
     def attempts(self) -> int:
         return len(self.history)
 
-    def decide(self) -> dict:
+    def decide(self) -> dict[str, Any]:
         """Решение ядра о подтверждении компетенции по собственной истории."""
         n = self.attempts()
         rate = self.success_rate()
@@ -69,7 +70,7 @@ class SelfCompetence:
         }
         return dict(self.last_decision)
 
-    def summary(self) -> dict:
+    def summary(self) -> dict[str, Any]:
         return {
             "section": self.section,
             "attempts": self.attempts(),
@@ -84,7 +85,7 @@ class SelfCompetence:
 
 
 def competence_from_history(outcomes: Sequence[bool], *, min_attempts: int = MIN_ATTEMPTS,
-                            threshold: float = COMPETENCE_THRESHOLD) -> dict:
+                            threshold: float = COMPETENCE_THRESHOLD) -> dict[str, Any]:
     """Чистая функция: решение о компетенции по последовательности исходов."""
     sc = SelfCompetence(min_attempts=min_attempts, threshold=threshold)
     for i, ok in enumerate(outcomes):

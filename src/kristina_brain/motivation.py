@@ -25,7 +25,6 @@
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,8 +58,8 @@ def hill(x: float, K: float, n: float) -> float:
     if x <= 0.0:
         return 0.0
     K = max(K, 1e-9)
-    xn = x ** n
-    return xn / (K ** n + xn)
+    xn: float = float(x ** n)
+    return float(xn / (K ** n + xn))
 
 
 @dataclass(frozen=True)
@@ -113,7 +112,7 @@ def wish_from_need(
     energy = float(mood.get("energy", 0.5))
     anxiety = float(mood.get("anxiety", 0.5))
 
-    open_need = bool(need) and not bool(need.get("resolved"))
+    open_need = bool(need) and not bool((need or {}).get("resolved"))
     if not open_need:
         return dict(status=STATUS_RELEASE, reason=REASON_NO_OPEN_NEED, score=0.0, interest=0.0,
                     readiness=0.0, from_reflection=0.0, from_deficit=0.0,
@@ -136,8 +135,8 @@ def wish_from_need(
         status, reason = STATUS_HOLD, REASON_UNCERTAINTY
     return dict(status=status, reason=reason, score=round(score, 8), interest=round(interest, 8),
                 readiness=round(readiness, 8), from_reflection=round(from_reflection, 8),
-                from_deficit=round(from_deficit, 8), need_id=need.get("id"),
-                need_section=need.get("section"))
+                from_deficit=round(from_deficit, 8), need_id=(need or {}).get("id"),
+                need_section=(need or {}).get("section"))
 
 
 def advance(

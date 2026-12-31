@@ -8,8 +8,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
 from .experienced_value import measure_effect
@@ -37,14 +38,14 @@ class EnvironmentEvent:
             norm_fit=self.norm_fit, valence_hint=self.valence_hint, intensity=self.intensity,
         ).normalized()
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {"name": self.name, "novelty": self.novelty, "relevance": self.relevance,
                 "valence_hint": self.valence_hint, "intensity": self.intensity,
                 "norm_fit": self.norm_fit, "controllability": self.controllability,
                 "certainty": self.certainty}
 
 
-def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity: float) -> dict:
+def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     deltas = REACTION_DELTAS.get(reaction, REACTION_DELTAS["neutral"])
     out = {k: float(fast_state.get(k, 0.5)) for k in FAST_STATE_KEYS}
     for key in FAST_STATE_KEYS:
@@ -52,7 +53,7 @@ def apply_core_reaction(fast_state: Mapping[str, Any], reaction: str, intensity:
     return out
 
 
-def react_to_event(fast_state: Mapping[str, Any], event: EnvironmentEvent) -> dict:
+def react_to_event(fast_state: Mapping[str, Any], event: EnvironmentEvent) -> dict[str, Any]:
     """Полная цепочка: событие среды -> реакция по правилу ядра -> сдвиг -> эффект."""
     ap = event.appraisal()
     verdict = map_appraisal_to_reaction(ap)          # правило ядра

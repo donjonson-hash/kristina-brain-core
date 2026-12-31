@@ -12,8 +12,9 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
 from .experienced_value import measure_effect
@@ -57,7 +58,7 @@ def _valence(text: str) -> float:
     return 0.0
 
 
-def event_from_text(text: str, experience: CoreExperience) -> dict:
+def event_from_text(text: str, experience: CoreExperience) -> dict[str, Any]:
     """Вычисляет наблюдаемые свойства события из текста среды и истории ядра."""
     words = set(significant_words(text))
     known = experience.known_words
@@ -83,7 +84,7 @@ def event_from_text(text: str, experience: CoreExperience) -> dict:
     }
 
 
-def react_to_text(fast_state: Mapping[str, Any], text: str, experience: CoreExperience) -> dict:
+def react_to_text(fast_state: Mapping[str, Any], text: str, experience: CoreExperience) -> dict[str, Any]:
     """Полная цепочка: текст среды -> свойства, вычисленные ядром -> реакция -> эффект."""
     props = event_from_text(text, experience)
     ap = AppraisalVector(

@@ -7,7 +7,6 @@ import copy
 import hashlib
 import json
 import re
-from datetime import datetime
 from typing import Any
 
 from .room import PLACES, VirtualRoom
@@ -339,7 +338,7 @@ def candidates(memory: Row, mood: Row, *, topics: dict[str, str] | None = None, 
                                                 card_source=goal['source'], target=goal['target'],
                                                 evidence_probability=1.0, alternatives_unknown=unknown))
                     topic_places.setdefault(m['topic'], set()).add(place)
-        for opt_id, slot in grouped.items():
+        for _opt_id, slot in grouped.items():
             primary = slot['sources'][0]
             add(slot['kind'], slot['subject'], slot['benefit'], slot['basis'],
                 method_source=primary['method_source'], method_sources=[s['method_source'] for s in slot['sources']],
@@ -397,7 +396,7 @@ def perform(memory: Row, action: Row, room: VirtualRoom, uid: str, at: str) -> R
             result['method_observed'] = True
             result['method_kind'] = method['kind']
     elif kind == 'intend':
-        if memory['goal'] or not any(r['id']==action['card_id'] and card(r['text'], item) and card(r['text'], item)['target']==subject
+        if memory['goal'] or not any(r['id']==action['card_id'] and (_found_card := card(r['text'], item)) and _found_card['target']==subject
                                    for item,r in memory['reads'].items()):
             raise ValueError('unobserved goal')
         memory['goal'] = dict(id=uid, target=subject, section=action['section'], source=action['card_id'],

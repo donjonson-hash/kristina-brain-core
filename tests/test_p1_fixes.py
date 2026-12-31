@@ -10,8 +10,13 @@ import unittest
 
 from kristina_brain.autonomous.day02 import ROOM
 from kristina_brain.autonomous.day02_choice import (
-    LINK_WEIGHT, candidates, confirm_competence, external_close_goal, initial, perform,
-    record_attempt, visible_topics,
+    LINK_WEIGHT,
+    candidates,
+    external_close_goal,
+    initial,
+    perform,
+    record_attempt,
+    visible_topics,
 )
 from kristina_brain.autonomous.room import VirtualRoom
 
@@ -27,7 +32,7 @@ def linked_room():
     return VirtualRoom.model_validate(room)
 
 
-def need_open(mem, section='Живопись'):
+def need_open(mem, section='Живопись') -> None:
     mem['needs'] = [dict(id='n0', section=section, opened_at='t0', attempt_source='f0',
                          failed_kind='inspect', resolved=False, resolved_by=None)]
 

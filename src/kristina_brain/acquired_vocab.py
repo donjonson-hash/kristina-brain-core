@@ -15,7 +15,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 VERSION = "acquired-vocab.v1"
 
@@ -39,7 +40,7 @@ class AcquiredVocab:
 
     # --- усвоение -----------------------------------------------------------
     def apply_lesson(self, material: Mapping[str, Any], *, lesson_id: str, at: str,
-                     source: str = SOURCE_LESSON) -> dict:
+                     source: str = SOURCE_LESSON) -> dict[str, Any]:
         """Усвоить соответствия и правило из учебного материала.
 
         Возвращает отчёт о том, что именно сохранено (абсолютные числа).
@@ -59,7 +60,7 @@ class AcquiredVocab:
         self.lesson_id = lesson_id
         return {"signs_saved": saved, "rule_saved": bool(rule), "form_saved": bool(self.form)}
 
-    def apply_answers_only(self, answers: Mapping[str, str], *, lesson_id: str, at: str) -> dict:
+    def apply_answers_only(self, answers: Mapping[str, str], *, lesson_id: str, at: str) -> dict[str, Any]:
         """Ветвь «готовые ответы»: сохранены конкретные ответы, но не правило.
 
         Ключ — знаковое сообщение целиком, значение — готовый разбор.
@@ -117,7 +118,7 @@ class AcquiredVocab:
         return self._hidden is not None
 
     # --- сериализация (переживает перезапуск) -------------------------------
-    def to_state(self) -> dict:
+    def to_state(self) -> dict[str, Any]:
         return {
             "version": VERSION,
             "entries": {k: dict(v) for k, v in self.entries.items()},
@@ -140,7 +141,7 @@ class AcquiredVocab:
         return True
 
     # --- сводка для отчёта --------------------------------------------------
-    def stats(self) -> dict:
+    def stats(self) -> dict[str, Any]:
         by_source: dict[str, int] = {}
         for row in self.entries.values():
             by_source[row["source"]] = by_source.get(row["source"], 0) + 1

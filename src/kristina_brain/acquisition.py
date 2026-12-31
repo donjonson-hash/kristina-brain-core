@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 VERSION = "acquisition.v1"
 
@@ -64,7 +64,7 @@ def parse_teacher_text(text: str) -> dict[str, Any]:
     }
 
 
-def acquire_from_teacher_text(vocab, text: str, *, lesson_id: str, at: str,
+def acquire_from_teacher_text(vocab: Any, text: str, *, lesson_id: str, at: str,
                               source: str = SOURCE_TEACHER_TEXT) -> dict[str, Any]:
     """Усвоить соответствия и правило ИЗ ТЕКСТА объяснения учителя."""
     parsed = parse_teacher_text(text)
@@ -111,7 +111,7 @@ class SelfAcquirer:
         rec = {"message": message, "observed_meaning": observed_meaning,
                "signs": parts, "meaning_parts": meanings, "used": False}
         if len(parts) == 3 and len(meanings) == 3:
-            for sign, val in zip(parts, meanings):
+            for sign, val in zip(parts, meanings, strict=True):
                 self.votes.setdefault(sign, {})
                 self.votes[sign][val] = self.votes[sign].get(val, 0) + 1
             rec["used"] = True
@@ -134,7 +134,7 @@ class SelfAcquirer:
             "observations_total": len(self.observations),
         }
 
-    def acquire(self, vocab, *, lesson_id: str, at: str) -> dict[str, Any]:
+    def acquire(self, vocab: Any, *, lesson_id: str, at: str) -> dict[str, Any]:
         """Перенести выведенные соответствия в носитель усвоения."""
         inferred = self.infer()
         saved = 0

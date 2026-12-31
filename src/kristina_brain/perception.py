@@ -14,8 +14,9 @@ curiosity/warmth/concern/frustration/neutral) и применяется чере
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 Row = dict[str, Any]
 
@@ -44,7 +45,7 @@ class AppraisalVector:
     valence_hint: float = 0.0
     intensity: float = 0.0
 
-    def normalized(self) -> "AppraisalVector":
+    def normalized(self) -> AppraisalVector:
         return AppraisalVector(
             novelty=_clamp01(self.novelty),
             relevance=_clamp01(self.relevance),

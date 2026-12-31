@@ -7,9 +7,9 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
-from .emotions import FAST_STATE_KEYS
 from .experienced_value import measure_effect
 
 VERSION = "full-relief-mapping.v1"
@@ -20,9 +20,9 @@ GOOD_DOWN = ("loneliness", "anxiety", "irritation")        # снижение �
 RESOURCE = ("energy",)                                     # падение — затрата
 
 
-def measure_effect_full(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict:
+def measure_effect_full(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """Отображение, охватывающее все семь ключей состояния ядра."""
-    def g(state, key):
+    def g(state: Mapping[str, Any], key: str) -> float:
         return float(state.get(key, 0.5))
 
     relief_parts = {}
@@ -43,7 +43,7 @@ def measure_effect_full(before: Mapping[str, Any], after: Mapping[str, Any]) -> 
     }
 
 
-def compare_mappings(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict:
+def compare_mappings(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
     """Оба отображения на одной и той же паре состояний."""
     old = measure_effect(before, after)
     new = measure_effect_full(before, after)
