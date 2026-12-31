@@ -1,9 +1,10 @@
 """Target scores, competition, independent alignment routes and sampling denominators."""
 from unittest import TestCase
 
+from test_calibration341 import pose
+
 from kristina_brain.autonomous import face34
 from kristina_brain.autonomous.stability3424 import _Phase
-from test_calibration341 import pose
 
 
 class StabilityScores(TestCase):
