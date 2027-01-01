@@ -13,10 +13,11 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from test_calibration341 import FACE, pose
+
 from kristina_brain.autonomous import people_cli, stability3424
 from kristina_brain.autonomous.people34 import SAMPLES, register, session, storage
 from kristina_brain.clock import FixedClock
-from test_calibration341 import FACE, pose
 
 
 class DistanceCliTests(TestCase):

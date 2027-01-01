@@ -12,6 +12,7 @@ from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 import test_face34 as portraits
+
 from kristina_brain.autonomous import camera33, face34, people_cli, stability3424
 from kristina_brain.autonomous.people34 import SAMPLES, register, storage
 

@@ -5,10 +5,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
+from test_people34 import FACE, A, B
+
 from kristina_brain.autonomous.continuity342 import Continuity
 from kristina_brain.autonomous.people34 import SAMPLES, register, session, storage
 from kristina_brain.clock import FixedClock
-from test_people34 import FACE, A, B
 
 BOX = (100, 50, 160, 160)
 

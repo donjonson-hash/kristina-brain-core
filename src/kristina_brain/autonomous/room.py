@@ -17,6 +17,9 @@ class Document(BaseModel):
     text: str = Field(min_length=1, max_length=8192, repr=False)
     source_id: OpaqueId | None = Field(default=None, repr=False)
     message_id: OpaqueId | None = Field(default=None, repr=False)
+    # Видимая тематическая метка предложения: доступна ядру ДО открытия содержания.
+    # Связь с прежним вопросом проверяется по этой метке, без чтения текста.
+    topic: str | None = Field(default=None, max_length=96)
 
     @model_validator(mode="after")
     def _attribution(self) -> Self:

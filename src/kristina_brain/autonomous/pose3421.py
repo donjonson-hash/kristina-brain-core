@@ -21,7 +21,7 @@ def measure(cv: Any, crop: Any, eyes: Pair) -> Pose:
     Contrast is a visibility cue only. Shadows, glasses and landmark error
     also change it. Neither low nor high contrast establishes an eye state.
     """
-    import numpy as np
+    import numpy as np  # type: ignore[import-not-found]  # numpy is optional: only the vision path needs it
 
     if crop.ndim != 2 or crop.dtype != np.uint8:
         raise ValueError("Expected an 8-bit grayscale face crop")

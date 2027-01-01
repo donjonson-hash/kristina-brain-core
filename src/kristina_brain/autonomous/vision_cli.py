@@ -10,8 +10,8 @@ import time
 from collections import Counter
 from contextlib import closing
 from datetime import UTC, datetime
-from tempfile import NamedTemporaryFile
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfoNotFoundError
 
 from .camera33 import Camera

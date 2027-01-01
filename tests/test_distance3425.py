@@ -1,9 +1,10 @@
 """Check that changing image scale is distinguishable from lighting, motion and missing data."""
 from unittest import TestCase
 
+from test_calibration341 import pose
+
 from kristina_brain.autonomous import distance3425 as distance
 from kristina_brain.autonomous.stability3424 import _Phase
-from test_calibration341 import pose
 
 
 class MapTests(TestCase):

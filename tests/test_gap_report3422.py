@@ -7,10 +7,11 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+from test_calibration341 import FACE, pose
+
 from kristina_brain.autonomous import people34, people_cli
 from kristina_brain.autonomous.vision33 import GREETING
 from kristina_brain.clock import FixedClock
-from test_calibration341 import FACE, pose
 
 
 class GapReportTests(TestCase):
