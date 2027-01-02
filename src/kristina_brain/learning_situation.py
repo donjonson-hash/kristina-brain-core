@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Mapping
 
 from .autonomous.day02_choice import select as core_select
 from .emotions import FAST_STATE_KEYS, REACTION_DELTAS
@@ -58,6 +58,12 @@ W0_LEARN_NEW: float = 0.25
 # Ожидание — отдельная величина со своим смыслом (слово Дона 2 января 2027), в настроение не
 # подмешивается. При ожидании 0.5 вклад равен нулю и поведение прежнее до последнего знака.
 VES_OZHIDANIYA: float = 0.10
+
+# Объявлено предрегистрацией PREREG-NEIROMEDIATORY-20270102 §2 до кода: вклады нейромедиаторов в
+# выгоду действия, как отдельные величины, не подмешиваемые в настроение (слово Дона 2 января).
+# При значениях по умолчанию (DA 0.50, NE 0.20, 5HT 0.60, OX 0.50, GABA 0.30) все вклады нулевые и
+# поведение ядра совпадает с прежним до последнего знака.
+VES_NEIROMEDIATORA: float = 0.10
 
 
 def apply_reaction(fast_state: dict[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
@@ -177,7 +183,8 @@ class LearningSituation:
     # --- 4. мысль: варианты с именованными вкладами -------------------------
     def thought_stage(self, *, new_material_available: bool, has_acquired_skill: bool,
                       helper_available: bool, acquired_count: int,
-                      expectation: float | None = None) -> dict[str, Any]:
+                      expectation: float | None = None,
+                      neurotransmitters: Mapping[str, float] | None = None) -> dict[str, Any]:
         """Оценка вариантов с именованными вкладами.
 
         acquired_count — число усвоенных единиц: записи словаря знаков плюс усвоенные слова
@@ -238,7 +245,22 @@ class LearningSituation:
                     ozhidanie_vklad = VES_OZHIDANIYA * (o - 0.5)
                 elif action == "ask_helper":
                     ozhidanie_vklad = -VES_OZHIDANIYA * (o - 0.5)
-            benefit = base + desire_addition + ozhidanie_vklad
+            neyro_vklad = 0.0
+            if neurotransmitters:
+                nt = {str(k).upper(): float(v) for k, v in dict(neurotransmitters).items()}
+                da = nt.get("DA", 0.50); ne = nt.get("NE", 0.20)
+                sht = nt.get("5HT", nt.get("SHT", 0.60)); ox = nt.get("OX", 0.50); gaba = nt.get("GABA", 0.30)
+                if action == "apply_skill":
+                    neyro_vklad += VES_NEIROMEDIATORA * (da - 0.5)
+                elif action == "learn_new":
+                    neyro_vklad += 0.5 * VES_NEIROMEDIATORA * (da - 0.5)
+                elif action == "ask_helper":
+                    neyro_vklad += VES_NEIROMEDIATORA * (ne - 0.2) + VES_NEIROMEDIATORA * (ox - 0.5)
+                elif action == "pause":
+                    neyro_vklad += VES_NEIROMEDIATORA * (ne - 0.2) + VES_NEIROMEDIATORA * (gaba - 0.3)
+                    if sht < 0.25:
+                        neyro_vklad += VES_NEIROMEDIATORA
+            benefit = base + desire_addition + ozhidanie_vklad + neyro_vklad
             net = benefit - COST[action]
             basis = "база состояния" + (" + желание от пережитой потребности" if desire_addition else "")
             contrib = dict(base_benefit=round(base, 8),
@@ -264,6 +286,8 @@ class LearningSituation:
             "learn_new_from_acquired": round(learn_new_factor - W0_LEARN_NEW, 8),
             "expectation": (None if expectation is None else round(max(0.0, min(1.0, float(expectation))), 8)),
             "expectation_weight": VES_OZHIDANIYA,
+            "neurotransmitters": (None if neurotransmitters is None else dict(neurotransmitters)),
+            "neurotransmitter_weight": VES_NEIROMEDIATORA,
             "eligibility": eligibility, "options": options,
         }
         self.log.append(rec)

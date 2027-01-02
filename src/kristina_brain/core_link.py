@@ -254,3 +254,72 @@ def sostoyanie_gomeostaza() -> dict[str, Any]:
         svedeniya["нейромедиаторы"] = f"недоступны: {exc}"
     svedeniya["режимы"] = [str(r) for r in getattr(gm, "CognitiveRegime", [])] or None
     return svedeniya
+
+
+# --- Нейромедиаторы от прожитого (PREREG-NEIROMEDIATORY-OT-PROZHITOGO-20270102 §2) ---
+
+IZMENENIYA_OT_SOBYTIY: dict[str, dict[str, float]] = {
+    "неудача_применения": {"DA": -0.10, "NE": 0.10},
+    "удачное_применение": {"DA": 0.10, "5HT": 0.05, "OX": 0.05},
+    "получено_новое_знание": {"DA": 0.05, "NE": -0.05},
+    "запрошено_новое_обучение": {"NE": 0.05, "OX": 0.05},
+}
+
+
+def obnovit_pul(pul: Mapping[str, float], sobytie: str) -> dict[str, Any]:
+    """Обновить пул нейромедиаторов ядра по событию контура — правила объявлены до кода."""
+    bylo = {k: float(v) for k, v in dict(pul).items()}
+    stalo = dict(bylo)
+    izmeneniya: dict[str, float] = {}
+    for k, delta in IZMENENIYA_OT_SOBYTIY.get(sobytie, {}).items():
+        novoe = max(0.0, min(1.0, bylo.get(k, 0.5) + delta))
+        izmeneniya[k] = round(novoe - bylo.get(k, 0.5), 8)
+        stalo[k] = round(novoe, 8)
+    return dict(событие=sobytie, пул_до=bylo, пул_после=stalo, применённые_изменения=izmeneniya,
+                правила_объявлены="PREREG-NEIROMEDIATORY-OT-PROZHITOGO-20270102 §2")
+
+
+def znacheniya_po_umolchaniyu() -> dict[str, float]:
+    """Пул нейромедиаторов ядра по умолчанию — из homeostasis.NeurotransmitterPool."""
+    from . import homeostasis as gm
+    return gm.NeurotransmitterPool().to_mapping()
+
+
+# --- Порог и сила подкрепления от нейромедиаторов (PREREG-POROG-I-PODKREPLENIE-20270102 §2) ---
+
+VES_POROGA: float = 0.10
+
+
+def porog_soversheniya(pul: Mapping[str, float]) -> dict[str, Any]:
+    """Порог совершения действия сдвигается нейромедиаторами — объявлено до кода.
+
+    Дофамин выше 0.5 снижает порог (действовать легче), ниже повышает. Норадреналин выше 0.35
+    повышает порог для apply_skill и снижает для ask_helper. Серотонин ниже 0.25 повышает порог
+    для всех действий, кроме паузы. При значениях по умолчанию сдвига нет.
+    """
+    nt = {str(k).upper(): float(v) for k, v in dict(pul).items()}
+    da = nt.get("DA", 0.50); ne = nt.get("NE", 0.20); sht = nt.get("5HT", nt.get("SHT", 0.60))
+    bazovyy = 0.5
+    sdvigi = {
+        "apply_skill": -VES_POROGA * (da - 0.5) + (VES_POROGA * (ne - 0.35) if ne > 0.35 else 0.0),
+        "ask_helper": (VES_POROGA * (0.35 - ne) if ne > 0.35 else 0.0),
+        "pause": 0.0,
+    }
+    if sht < 0.25:
+        for k in sdvigi:
+            if k != "pause":
+                sdvigi[k] += VES_POROGA
+    porogi = {k: round(max(0.0, min(1.0, bazovyy + v)), 8) for k, v in sdvigi.items()}
+    return dict(базовый_порог=bazovyy, пороги=porogi, сдвиги={k: round(v, 8) for k, v in sdvigi.items()},
+                нейромедиаторы=dict(DA=da, NE=ne, **{"5HT": sht}), вес=VES_POROGA)
+
+
+def sila_podkrepleniya(pul: Mapping[str, float]) -> dict[str, Any]:
+    """Сила подкрепления от опыта: множитель от 0.5 до 1.5, середина 1.0 — объявлено до кода."""
+    nt = {str(k).upper(): float(v) for k, v in dict(pul).items()}
+    da = nt.get("DA", 0.50); ne = nt.get("NE", 0.20)
+    udacha = 1.0 + 1.0 * max(-0.5, min(0.5, (da - 0.5)))
+    neudacha = 1.0 + 1.0 * max(-0.5, min(0.5, (ne - 0.35)))
+    return dict(множитель_удачи=round(udacha, 8), множитель_неудачи=round(neudacha, 8),
+                середина=1.0, диапазон=(0.5, 1.5),
+                нейромедиаторы=dict(DA=da, NE=ne))
