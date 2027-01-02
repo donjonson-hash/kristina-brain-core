@@ -1,0 +1,82 @@
+{
+  "pilot": "pilot-ozhidanie-v-vybore.v1",
+  "started_at": "2027-01-02T09:06:57.215162+00:00",
+  "preregistration": "PREREG-OZHIDANIE-V-VYBORE-20270102.md",
+  "вес_объявлен": 0.1,
+  "граница_объявлена": "Локальный репозиторий живой линии. Живой сервер не затрагивается.",
+  "results": {
+    "ОВ1": {
+      "заявка": "ожидание доходит до выбора и видно в оценке вариантов",
+      "переданное_ожидание": 0.2,
+      "вес": 0.1,
+      "выбранное_действие": "apply_skill",
+      "выполнена": true
+    },
+    "ОВ2": {
+      "заявка": "ожидание меняет выбор там, где способно",
+      "ячеек": 25,
+      "различий": 7,
+      "примеры": [
+        {
+          "happiness": 0.1,
+          "anxiety": 0.7,
+          "pri_0_2": "pause",
+          "pri_0_8": "apply_skill"
+        },
+        {
+          "happiness": 0.1,
+          "anxiety": 0.9,
+          "pri_0_2": "pause",
+          "pri_0_8": "apply_skill"
+        },
+        {
+          "happiness": 0.3,
+          "anxiety": 0.7,
+          "pri_0_2": "pause",
+          "pri_0_8": "apply_skill"
+        },
+        {
+          "happiness": 0.3,
+          "anxiety": 0.9,
+          "pri_0_2": "pause",
+          "pri_0_8": "apply_skill"
+        },
+        {
+          "happiness": 0.5,
+          "anxiety": 0.9,
+          "pri_0_2": "pause",
+          "pri_0_8": "apply_skill"
+        }
+      ],
+      "выполнена": true
+    },
+    "ОВ3": {
+      "заявка": "при ожидании 0.2 выбор смещается к ask_helper, при 0.8 к apply_skill",
+      "vygody_pri_0_2": {
+        "apply_skill": 0.095,
+        "ask_helper": 0.0925
+      },
+      "vygody_pri_0_8": {
+        "apply_skill": 0.155,
+        "ask_helper": 0.0325
+      },
+      "vybrano_pri_0_2": "apply_skill",
+      "vybrano_pri_0_8": "apply_skill",
+      "выполнена": true
+    },
+    "ОВ4": {
+      "заявка": "при ожидании 0.5 поведение совпадает с выбором без ожидания",
+      "bez_ozhidaniya": "apply_skill",
+      "pri_0_5": "apply_skill",
+      "выполнена": true
+    },
+    "сводка_заявок": {
+      "ОВ1": true,
+      "ОВ2": true,
+      "ОВ3": true,
+      "ОВ4": true
+    },
+    "невыполненные": []
+  },
+  "finished_at": "2027-01-02T09:06:57.215834+00:00"
+}

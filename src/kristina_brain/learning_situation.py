@@ -54,6 +54,11 @@ K_LEARN_NEW: float = 3.0
 # тяга к новому при пустом усвоенном обнулилась бы, а это путь, который Дон отклонил.
 W0_LEARN_NEW: float = 0.25
 
+# Объявлено предрегистрацией PREREG-OZHIDANIE-V-VYBORE-20270102 §2 до кода: вклад ожидания в выгоду.
+# Ожидание — отдельная величина со своим смыслом (слово Дона 2 января 2027), в настроение не
+# подмешивается. При ожидании 0.5 вклад равен нулю и поведение прежнее до последнего знака.
+VES_OZHIDANIYA: float = 0.10
+
 
 def apply_reaction(fast_state: dict[str, Any], reaction: str, intensity: float) -> dict[str, Any]:
     """Эмоция: сдвиг 7 параметров по REACTION_DELTAS ядра (как emotions.evolve)."""
@@ -171,7 +176,8 @@ class LearningSituation:
 
     # --- 4. мысль: варианты с именованными вкладами -------------------------
     def thought_stage(self, *, new_material_available: bool, has_acquired_skill: bool,
-                      helper_available: bool, acquired_count: int) -> dict[str, Any]:
+                      helper_available: bool, acquired_count: int,
+                      expectation: float | None = None) -> dict[str, Any]:
         """Оценка вариантов с именованными вкладами.
 
         acquired_count — число усвоенных единиц: записи словаря знаков плюс усвоенные слова
@@ -225,7 +231,14 @@ class LearningSituation:
             else:  # pause
                 base = 0.0
             desire_addition = wish_score if action in NEED_LINKED_ACTIONS else 0.0
-            benefit = base + desire_addition
+            ozhidanie_vklad = 0.0
+            if expectation is not None:
+                o = max(0.0, min(1.0, float(expectation)))
+                if action == "apply_skill":
+                    ozhidanie_vklad = VES_OZHIDANIYA * (o - 0.5)
+                elif action == "ask_helper":
+                    ozhidanie_vklad = -VES_OZHIDANIYA * (o - 0.5)
+            benefit = base + desire_addition + ozhidanie_vklad
             net = benefit - COST[action]
             basis = "база состояния" + (" + желание от пережитой потребности" if desire_addition else "")
             contrib = dict(base_benefit=round(base, 8),
@@ -249,6 +262,8 @@ class LearningSituation:
             "acquired_count": acquired_count,
             "learn_new_factor": round(learn_new_factor, 8),
             "learn_new_from_acquired": round(learn_new_factor - W0_LEARN_NEW, 8),
+            "expectation": (None if expectation is None else round(max(0.0, min(1.0, float(expectation))), 8)),
+            "expectation_weight": VES_OZHIDANIYA,
             "eligibility": eligibility, "options": options,
         }
         self.log.append(rec)

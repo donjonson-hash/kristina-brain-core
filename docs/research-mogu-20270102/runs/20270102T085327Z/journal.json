@@ -1,0 +1,562 @@
+{
+  "pilot": "pilot-svyaz-s-yadrom.v1",
+  "started_at": "2027-01-02T08:53:27.505042+00:00",
+  "preregistration": "PREREG-SVYAZ-S-YADROM-20270102.md",
+  "реакции_объявлены": {
+    "неудача_применения": {
+      "reaction": "frustration",
+      "intensity": 0.5
+    },
+    "удачное_применение": {
+      "reaction": "warmth",
+      "intensity": 0.5
+    },
+    "получено_новое_знание": {
+      "reaction": "curiosity",
+      "intensity": 0.6
+    },
+    "запрошено_новое_обучение": {
+      "reaction": "concern",
+      "intensity": 0.4
+    }
+  },
+  "граница_объявлена": "Локальный репозиторий живой линии. Живой сервер и живая Кристина не затрагиваются.",
+  "results": {
+    "жизнь_неудач": {
+      "ishody": [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+      ],
+      "sobytiya": [
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.5,
+            "curiosity": 0.8,
+            "anxiety": 0.3,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.4
+          },
+          "настроение_после": {
+            "energy": 0.675,
+            "happiness": 0.45,
+            "curiosity": 0.8,
+            "anxiety": 0.34,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.49
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.675,
+            "happiness": 0.45,
+            "curiosity": 0.8,
+            "anxiety": 0.34,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.49
+          },
+          "настроение_после": {
+            "energy": 0.65,
+            "happiness": 0.4,
+            "curiosity": 0.8,
+            "anxiety": 0.38,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.58
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.65,
+            "happiness": 0.4,
+            "curiosity": 0.8,
+            "anxiety": 0.38,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.58
+          },
+          "настроение_после": {
+            "energy": 0.625,
+            "happiness": 0.35,
+            "curiosity": 0.8,
+            "anxiety": 0.42,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.67
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.625,
+            "happiness": 0.35,
+            "curiosity": 0.8,
+            "anxiety": 0.42,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.67
+          },
+          "настроение_после": {
+            "energy": 0.6,
+            "happiness": 0.3,
+            "curiosity": 0.8,
+            "anxiety": 0.46,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.76
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.6,
+            "happiness": 0.3,
+            "curiosity": 0.8,
+            "anxiety": 0.46,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.76
+          },
+          "настроение_после": {
+            "energy": 0.575,
+            "happiness": 0.25,
+            "curiosity": 0.8,
+            "anxiety": 0.5,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.85
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "неудача_применения",
+          "реакция_ядра": "frustration",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.575,
+            "happiness": 0.25,
+            "curiosity": 0.8,
+            "anxiety": 0.5,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.85
+          },
+          "настроение_после": {
+            "energy": 0.55,
+            "happiness": 0.2,
+            "curiosity": 0.8,
+            "anxiety": 0.54,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.94
+          },
+          "применённые_дельты": {
+            "irritation": 0.09,
+            "anxiety": 0.04,
+            "happiness": -0.05,
+            "energy": -0.025
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        }
+      ],
+      "vybory": [
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new"
+      ],
+      "itog_nastroeniya": {
+        "energy": 0.55,
+        "happiness": 0.2,
+        "curiosity": 0.8,
+        "anxiety": 0.54,
+        "loneliness": 0.2,
+        "creativity": 0.5,
+        "irritation": 0.94
+      },
+      "kon_ur_fast_state": {
+        "energy": 0.55,
+        "happiness": 0.2,
+        "curiosity": 0.8,
+        "anxiety": 0.54,
+        "loneliness": 0.2,
+        "creativity": 0.5,
+        "irritation": 0.94
+      }
+    },
+    "жизнь_удач": {
+      "ishody": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "sobytiya": [
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.5,
+            "curiosity": 0.8,
+            "anxiety": 0.3,
+            "loneliness": 0.2,
+            "creativity": 0.5,
+            "irritation": 0.4
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.575,
+            "curiosity": 0.8,
+            "anxiety": 0.26,
+            "loneliness": 0.13,
+            "creativity": 0.5,
+            "irritation": 0.36
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": -0.07,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.575,
+            "curiosity": 0.8,
+            "anxiety": 0.26,
+            "loneliness": 0.13,
+            "creativity": 0.5,
+            "irritation": 0.36
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.65,
+            "curiosity": 0.8,
+            "anxiety": 0.22,
+            "loneliness": 0.06,
+            "creativity": 0.5,
+            "irritation": 0.32
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": -0.07,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.65,
+            "curiosity": 0.8,
+            "anxiety": 0.22,
+            "loneliness": 0.06,
+            "creativity": 0.5,
+            "irritation": 0.32
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.725,
+            "curiosity": 0.8,
+            "anxiety": 0.18,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.28
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": -0.06,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.725,
+            "curiosity": 0.8,
+            "anxiety": 0.18,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.28
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.8,
+            "curiosity": 0.8,
+            "anxiety": 0.14,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.24
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": 0.0,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.8,
+            "curiosity": 0.8,
+            "anxiety": 0.14,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.24
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.875,
+            "curiosity": 0.8,
+            "anxiety": 0.1,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.2
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": 0.0,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        },
+        {
+          "событие": "удачное_применение",
+          "реакция_ядра": "warmth",
+          "интенсивность": 0.5,
+          "настроение_до": {
+            "energy": 0.7,
+            "happiness": 0.875,
+            "curiosity": 0.8,
+            "anxiety": 0.1,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.2
+          },
+          "настроение_после": {
+            "energy": 0.7,
+            "happiness": 0.95,
+            "curiosity": 0.8,
+            "anxiety": 0.06,
+            "loneliness": 0.0,
+            "creativity": 0.5,
+            "irritation": 0.16
+          },
+          "применённые_дельты": {
+            "happiness": 0.075,
+            "loneliness": 0.0,
+            "anxiety": -0.04,
+            "irritation": -0.04
+          },
+          "источник_дельт": "emotions.REACTION_DELTAS"
+        }
+      ],
+      "vybory": [
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new"
+      ],
+      "itog_nastroeniya": {
+        "energy": 0.7,
+        "happiness": 0.95,
+        "curiosity": 0.8,
+        "anxiety": 0.06,
+        "loneliness": 0.0,
+        "creativity": 0.5,
+        "irritation": 0.16
+      },
+      "kon_ur_fast_state": {
+        "energy": 0.7,
+        "happiness": 0.95,
+        "curiosity": 0.8,
+        "anxiety": 0.06,
+        "loneliness": 0.0,
+        "creativity": 0.5,
+        "irritation": 0.16
+      }
+    },
+    "СЯ1": {
+      "заявка": "настроение рождается от событий контура, по каждому названы реакция и дельты",
+      "событий": 12,
+      "все_с_провенансом": true,
+      "пример": {
+        "событие": "неудача_применения",
+        "реакция_ядра": "frustration",
+        "интенсивность": 0.5,
+        "настроение_до": {
+          "energy": 0.7,
+          "happiness": 0.5,
+          "curiosity": 0.8,
+          "anxiety": 0.3,
+          "loneliness": 0.2,
+          "creativity": 0.5,
+          "irritation": 0.4
+        },
+        "настроение_после": {
+          "energy": 0.675,
+          "happiness": 0.45,
+          "curiosity": 0.8,
+          "anxiety": 0.34,
+          "loneliness": 0.2,
+          "creativity": 0.5,
+          "irritation": 0.49
+        },
+        "применённые_дельты": {
+          "irritation": 0.09,
+          "anxiety": 0.04,
+          "happiness": -0.05,
+          "energy": -0.025
+        },
+        "источник_дельт": "emotions.REACTION_DELTAS"
+      },
+      "выполнена": true
+    },
+    "СЯ2": {
+      "заявка": "дельты из таблицы ядра, сверка до последнего знака",
+      "расхождений": 0,
+      "примеры": [],
+      "выполнена": true
+    },
+    "СЯ3": {
+      "заявка": "настроение меняет поведение контура",
+      "выбора_различий": 0,
+      "выбора_неудач": [
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new"
+      ],
+      "выбора_удач": [
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new",
+        "learn_new"
+      ],
+      "настроение_неудач": {
+        "energy": 0.55,
+        "happiness": 0.2,
+        "curiosity": 0.8,
+        "anxiety": 0.54,
+        "loneliness": 0.2,
+        "creativity": 0.5,
+        "irritation": 0.94
+      },
+      "настроение_удач": {
+        "energy": 0.7,
+        "happiness": 0.95,
+        "curiosity": 0.8,
+        "anxiety": 0.06,
+        "loneliness": 0.0,
+        "creativity": 0.5,
+        "irritation": 0.16
+      },
+      "выполнена": false,
+      "примечание": "если различий 0 — это отрицательный результат, а не замалчивание"
+    },
+    "СЯ4": {
+      "заявка": "неудачи и удачи двигают настроение в разные стороны",
+      "happiness_после_неудач": 0.2,
+      "happiness_после_удач": 0.95,
+      "anxiety_после_неудач": 0.54,
+      "anxiety_после_удач": 0.06,
+      "выполнена": true
+    },
+    "сводка_заявок": {
+      "СЯ1": true,
+      "СЯ2": true,
+      "СЯ3": false,
+      "СЯ4": true
+    },
+    "невыполненные": [
+      "СЯ3"
+    ]
+  },
+  "finished_at": "2027-01-02T08:53:27.505473+00:00"
+}
