@@ -355,13 +355,31 @@ def candidates(memory: Row, mood: Row, *, topics: dict[str, str] | None = None, 
 
 
 def select(options: list[Row], seed: str, episode: int) -> tuple[Row | None, str]:
-    """Symmetric reproducible tie draw, independent of enumeration order. Pause wins zero gain."""
+    """Symmetric reproducible tie draw, independent of enumeration order. Pause wins zero gain.
+
+    ИЗМЕНЕНО 2 января 2027 по решению Дона (перенос из исследовательской сборки
+    Brain-Core-Learning-With-Teacher-0.1, PREREG-PAUZY-FIX-20270102 §2.1, объявлена ДО кода):
+    действие, объявленное недоступным (eligible=False), не возвращается выбором НИКОГДА, включая
+    паузу. Прежнее поведение «при best <= 0 возвращается пауза» сохраняется дословно, когда пауза
+    ДОСТУПНА. Меняется ровно один случай: best <= 0 и пауза объявлена недоступной (потолком серии)
+    — тогда выбирается наименее плохое из доступных действий, причина в журнале
+    pause_unavailable_least_bad. Прежде здесь возвращалась пауза по признаку kind без проверки её
+    eligible, и объявленный контракт «потолок серии действует» для паузы не действовал — измерено
+    2 января 2027 в исследовательской линии: серия пауз 12 подряд при потолке серии 3.
+    """
     eligible = [o for o in options if o['eligible'] and o['kind'] != 'pause']
     if not eligible:
         return None, 'no_eligible_activity'
     best = max(o['net'] for o in eligible)
     if best <= 0:
-        return next(o for o in options if o['kind'] == 'pause'), 'cost_or_preference'
+        pause_option = next((o for o in options if o['kind'] == 'pause'), None)
+        if pause_option is not None and pause_option.get('eligible'):
+            return pause_option, 'cost_or_preference'
+        least_bad = sorted([o for o in eligible if o['net'] == best], key=lambda o: o['id'])
+        if len(least_bad) == 1:
+            return least_bad[0], 'pause_unavailable_least_bad'
+        index = int(hashlib.sha256(f'{seed}:{episode}'.encode()).hexdigest(), 16) % len(least_bad)
+        return least_bad[index], 'pause_unavailable_least_bad_tie_draw'
     leaders = sorted([o for o in eligible if o['net'] == best], key=lambda o:o['id'])
     if len(leaders) == 1:
         return leaders[0], 'net_benefit'
