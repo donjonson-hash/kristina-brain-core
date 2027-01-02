@@ -323,3 +323,28 @@ def sila_podkrepleniya(pul: Mapping[str, float]) -> dict[str, Any]:
     return dict(множитель_удачи=round(udacha, 8), множитель_неудачи=round(neudacha, 8),
                 середина=1.0, диапазон=(0.5, 1.5),
                 нейромедиаторы=dict(DA=da, NE=ne))
+
+
+# --- Режимы ядра в контуре (PREREG-REZHIMY-I-PRYAMOE-VLIYANIE-20270102 §2) ---
+
+REZHIMY_YADRA: dict[str, dict[str, float]] = {
+    "full_agency":     {"порог": 1.0, "предпочтение_паузы": 0.0, "рефлекс": 0.0},
+    "economy_focus":   {"порог": 1.0, "предпочтение_паузы": 0.15, "рефлекс": 0.0},
+    "biorobot_reflex": {"порог": 1.0, "предпочтение_паузы": 0.0, "рефлекс": 1.0},
+    "torpor":          {"порог": 2.0, "предпочтение_паузы": 0.25, "рефлекс": 0.0},
+}
+
+
+def vliyanie_rezhima(rezhim: str) -> dict[str, Any]:
+    """Вклад режима ядра в поведение контура — правила объявлены до кода."""
+    if rezhim not in REZHIMY_YADRA:
+        raise ValueError(f"необъявленный режим: {rezhim!r}")
+    pravila = dict(REZHIMY_YADRA[rezhim])
+    return dict(режим=rezhim, правила=pravila, источник="homeostasis.CognitiveRegime ядра")
+
+
+def rezhim_yadra_dlya_kontura() -> dict[str, Any]:
+    """Прочитать доступные режимы ядра из homeostasis.CognitiveRegime."""
+    from . import homeostasis as gm
+    rezhimy = [str(r) for r in getattr(gm, "CognitiveRegime", [])]
+    return dict(режимы_ядра=rezhimy, объявленные_правила=sorted(REZHIMY_YADRA))
